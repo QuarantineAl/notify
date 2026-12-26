@@ -19,7 +19,8 @@ Why and how:
 | Date | Decision |
 |---|---|
 | 2026-12-26 | Our own notification service, `notify`, for every app; Wishora first. Novu, paid services and a copy in each app turned down (the design says why). |
-| 2026-12-26 | Wishora moves to the shared Postgres first; notify comes after. |
+| 2026-12-26 | Wishora moves to the shared Postgres first. Wishora's notify work starts on dev once dev is on Postgres (D-2); prod gets notify after its own cutover (Q-2). |
+| 2026-12-26 | Until prod is on Postgres, everything in Wishora that needs Postgres (pg-boss, the worker, the outbox) stays off when `DATABASE_HOST` is unset. A release to `main` then never has to wait for the cutover. |
 | 2026-12-26 | The website stays on Next.js, the phone app on Expo (Wishora ADR 0003). New apps decide per app. |
 | 2026-12-26 | `QuarantineAl/notify` is public, Apache-2.0, like the core platform. Its image and packages are public, so QualitechAl needs no package token. |
 | 2026-12-26 | Email stays as it is today. Notify sends through SMTP; moving to SES later is a change of settings. |
@@ -62,7 +63,7 @@ Why and how:
 | [ ] D-2 | platform-quarantine + wishora | Dev moved to Postgres: settings and data in one step; previews on their own database or schema | D-1, W-A7 |
 | [ ] Q-1 | QualitechAl/platform | Take the core release with C-1 and C-3; one restore drill passes; timed rehearsal of the move on the prod server (prod's data never leaves it) | C-1, C-3, D-2 |
 | [ ] Q-2 | QualitechAl/platform + wishora | **Owner** picks the maintenance window; prod cutover (W-A9), database settings added inside the window | Q-1 |
-| [ ] W-A10 | wishora | pg-boss, `wishora-worker`, schedules as jobs, shared rate limits, settings signal | W-A5 (dev), Q-2 (prod) |
+| [ ] W-A10 | wishora | pg-boss, `wishora-worker`, schedules as jobs, shared rate limits, settings signal | D-2 (on by itself only where `DATABASE_HOST` is set) |
 
 ## Stage 2: notify, with the bell on web and phone
 

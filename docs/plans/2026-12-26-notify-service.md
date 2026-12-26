@@ -101,7 +101,7 @@ published (public). Wishora uses it only later (roadmap D-3, W-B1).
 ### N-5: email, digests, preferences
 
 - [ ] One SMTP adapter (nodemailer, as Wishora). The provider is only
-      settings: Resend's SMTP first (what Wishora uses today), SES's SMTP
+      settings: whatever SMTP account an organization has first, SES's SMTP
       later (owner, 2026-12-26: moving is a change of settings, not code).
 - [ ] Digest job per person and app; immediate mail for types that ask
       for it.
