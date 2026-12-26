@@ -5,8 +5,8 @@
 Moved here from QuarantineAl/platform on 2026-12-26, when this
 repository was made. Where each step stands: [ROADMAP.md](../ROADMAP.md).
 
-**Goal:** the notify service and its two client packages, steps N1, N6 and
-N7 of the spec.
+**Goal:** the notify service and its two client packages, roadmap steps N-1, N-2, N-4 and
+N-5.
 
 **Spec:** QuarantineAl/platform
 `docs/superpowers/specs/2026-12-26-notify-design.md`.
@@ -47,7 +47,7 @@ change in the same pull request, with one version.
 
 ## Tasks
 
-### N1: service skeleton (no channels but in-app)
+### N-1 and N-2: service skeleton (no channels but in-app)
 
 - [ ] Start the repository on the engineering standards
       (QuarantineAl/engineering-standards, `scenarios/new-project.md`):
@@ -87,7 +87,7 @@ change in the same pull request, with one version.
 Done when the tests and CI are green and the image and both packages are
 published (public). Wishora uses it only later (roadmap D-3, W-B1).
 
-### N6: phone push
+### N-4: phone push
 
 - [ ] `devices` endpoints; one row per installation, token replaced on
       change.
@@ -98,7 +98,7 @@ published (public). Wishora uses it only later (roadmap D-3, W-B1).
 - [ ] Second adapter (FCM and APNs directly) is *not* built now; the
       interface makes room for it.
 
-### N7: email, digests, preferences
+### N-5: email, digests, preferences
 
 - [ ] One SMTP adapter (nodemailer, as Wishora). The provider is only
       settings: Resend's SMTP first (what Wishora uses today), SES's SMTP
@@ -108,7 +108,7 @@ published (public). Wishora uses it only later (roadmap D-3, W-B1).
 - [ ] Preferences endpoints; signed unsubscribe link and
       `List-Unsubscribe-Post`.
 
-### Load test (end of N5, with Wishora)
+### N-3: load test (with Wishora, after W-B4)
 
 k6 against dev: 2,000 open streams, 200 events per second for 10 minutes,
 one 5,000-person event. Pass: no 5xx, publish p95 under 100 ms, stream
