@@ -64,6 +64,12 @@ change in the same pull request, with one version.
       `collapseKey` upsert, one fan-out job per event, batched inserts.
 - [ ] `PUT /v1/types`: validate templates (every language renders with
       sample params) before saving.
+- [ ] `PUT /v1/keys`: an app's public keys for its ForwardAuth tokens;
+      tokens signed by any current key are accepted (rotation: add, switch,
+      drop).
+- [ ] Fan-out job: notification rows and `pg_notify` in one transaction,
+      so a stream's signal never comes before the rows. `collapseKey` kept
+      per recipient; `once` for one-time types.
 - [ ] `/v1/me/*` behind the app token (`X-Notify-Token`, 60 s, checked
       against the app's public key in `apps`).
 - [ ] SSE: one `LISTEN notify` connection per copy, signals only, ids as
@@ -78,7 +84,8 @@ change in the same pull request, with one version.
 - [ ] CI: lint, types, tests, image to `ghcr.io/quarantineal/notify`,
       packages to GitHub Packages, both on a tag.
 
-Done when Wishora's dev can publish and read through the platform snippet.
+Done when the tests and CI are green and the image and both packages are
+published (public). Wishora uses it only later (roadmap D-3, W-B1).
 
 ### N6: phone push
 

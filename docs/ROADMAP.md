@@ -52,16 +52,16 @@ Why and how:
 | [ ] W-A2 | wishora | Neutral SQL: no `rowid`, `.changes`, SQLite error parsing, case-sensitive `LIKE` | W-A1 for the modules it touches |
 | [ ] W-A3 | wishora | `ROLE=api\|worker\|all`, `JobRunner`, rate-limit and settings-cache interfaces, pending uploads tracked in the database | — |
 | [ ] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule | W-A1 |
-| [ ] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; release | — |
+| [ ] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release | — |
 | [ ] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release | — |
 | [ ] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release | — |
-| [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2 | W-A1–A4 |
+| [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2; still runs on SQLite without `DATABASE_HOST` | W-A1–A4 |
 | [ ] W-A6 | wishora | Postgres in CI for e2e and race tests | W-A5 |
-| [ ] D-1 | platform-quarantine | Take the core release with C-1 (and C-2 when out); Wishora `needs_db`, `db_password`, compose on `quarantine-db` | C-1, W-A5 released to dev |
+| [ ] D-1 | platform-quarantine | Take the core release with C-1 (and C-2 when out); Wishora `needs_db`, `db_password`, backend on `quarantine-db`; no database settings yet | C-1, W-A5 released to dev |
 | [ ] W-A7 | wishora | Move script (SQLite to Postgres, counts and checksums) | W-A5 |
-| [ ] D-2 | platform-quarantine + wishora | Dev moved to Postgres; timed rehearsal on a copy of prod | D-1, W-A7 |
-| [ ] Q-1 | QualitechAl/platform | Take the core release with C-1 and C-3; one restore drill passes | C-1, C-3 |
-| [ ] Q-2 | QualitechAl/platform + wishora | **Owner** picks the maintenance window; prod cutover (W-A9) | Q-1, D-2 |
+| [ ] D-2 | platform-quarantine + wishora | Dev moved to Postgres: settings and data in one step; previews on their own database or schema | D-1, W-A7 |
+| [ ] Q-1 | QualitechAl/platform | Take the core release with C-1 and C-3; one restore drill passes; timed rehearsal of the move on the prod server (prod's data never leaves it) | C-1, C-3, D-2 |
+| [ ] Q-2 | QualitechAl/platform + wishora | **Owner** picks the maintenance window; prod cutover (W-A9), database settings added inside the window | Q-1 |
 | [ ] W-A10 | wishora | pg-boss, `wishora-worker`, schedules as jobs, shared rate limits, settings signal | W-A5 (dev), Q-2 (prod) |
 
 ## Stage 2: notify, with the bell on web and phone
@@ -69,12 +69,12 @@ Why and how:
 | Step | Repository | What | Needs |
 |---|---|---|---|
 | [ ] N-1 | notify | Start on the engineering standards; workspaces; CI | — |
-| [ ] N-2 | notify | Service skeleton: events, types, list, count, read, SSE; `notify-client` and `notify-react`; image and packages published | N-1 |
+| [ ] N-2 | notify | Service skeleton: events, types, keys, list, count, read, SSE; `notify-client` and `notify-react`; tests and CI green; image and packages published (public) | N-1 |
 | [ ] C-4 | platform | C9 machine users delivered to the caller; C8 SSE through Traefik, measured | — |
 | [ ] C-5 | platform | `notify` in the catalog, `/api/notify` ForwardAuth snippet, dashboard; release | N-2, C-4 |
-| [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora`; `/api/notify` labels; `wishora-worker` | C-5, W-A10 |
+| [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora` and makes Wishora's signing key; `env_file` for the persistent copy only (previews never reach notify); `/api/notify` labels; `wishora-worker` | C-5, W-A10 |
 | [ ] W-B1 | wishora | Outbox, relay, type registration; dual write next to today's table | D-2, D-3 |
-| [ ] W-B2 | wishora | `/api/auth/notify-token` for ForwardAuth (cookie and bearer) | D-3 |
+| [ ] W-B2 | wishora | `/api/auth/notify-token` for ForwardAuth (cookie and bearer), public key sent to notify; 401 without a key (previews) | D-3 |
 | [ ] W-B3 | wishora | Backfill unread notifications | W-B1 |
 | [ ] W-B4 | wishora | Website bell and list from notify, SSE instead of the 30 s poll | W-B2, W-B3 |
 | [ ] W-B5 | wishora | Phone app bell and list from notify | W-B4 |
