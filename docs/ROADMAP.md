@@ -1,0 +1,99 @@
+# Roadmap: Postgres for Wishora, then notify for every app
+
+The one list of steps across all repositories, in order. Tick a box and add
+the pull request when a step is merged. Started 2026-12-26.
+
+Why and how:
+
+| What | Where |
+|---|---|
+| Notify's design, scaling, costs | QuarantineAl/platform `docs/superpowers/specs/2026-12-26-notify-design.md` |
+| What the core platform needs | QuarantineAl/platform `docs/superpowers/plans/2026-12-26-notify-platform.md` |
+| Building notify | [plans/2026-12-26-notify-service.md](plans/2026-12-26-notify-service.md) |
+| Wishora's steps (A1–A10, B1–B8) | QualitechAl/wishora `docs/NOTIFY.md`; the Postgres reasoning in `docs/SCALING.md` |
+| Dev server (Wishora's dev and previews) | QuarantineAl/platform-quarantine `docs/superpowers/plans/2026-12-26-wishora-postgres-and-notify-dev.md` |
+| Prod server (thewishora.com) | QualitechAl/platform `docs/NOTIFY-AND-POSTGRES-PLAN.md` |
+
+## Decided
+
+| Date | Decision |
+|---|---|
+| 2026-12-26 | Our own notification service, `notify`, for every app; Wishora first. Novu, paid services and a copy in each app turned down (the design says why). |
+| 2026-12-26 | Wishora moves to the shared Postgres first; notify comes after. |
+| 2026-12-26 | The website stays on Next.js, the phone app on Expo (Wishora ADR 0003). New apps decide per app. |
+| 2026-12-26 | `QuarantineAl/notify` is public, Apache-2.0, like the core platform. Its image and packages are public, so QualitechAl needs no package token. |
+| 2026-12-26 | Email stays as it is today. Notify sends through SMTP; moving to SES later is a change of settings. |
+| 2026-12-26 | Firebase and the Apple account come after the Postgres move. `expo-notifications` and `expo-device` are approved; they are added in the step that uses them (W-B6), not before. |
+| 2026-12-26 | Every other recommendation in the design accepted by the owner. |
+
+## How to pick up the next step
+
+1. Take the first unticked step whose "Needs" are all ticked. Steps in
+   different stages with no link between them can run side by side (one
+   agent each).
+2. Work in that step's repository, on a branch from its default branch
+   (`develop` for Wishora, `main` for the others), following its
+   `CLAUDE.md` and `.ai/` rules.
+3. Open a draft pull request. When it is merged, tick the box here (a
+   small pull request to this repository) with the PR's link.
+4. Things only a person can do (secrets, server commands, accounts) are
+   marked **Owner**. An agent writes down exactly what is needed and stops.
+
+## Stage 0: plans
+
+- [ ] P-1 Plans merged: QuarantineAl/platform#89, QuarantineAl/platform-quarantine#242, QualitechAl/platform#37, QualitechAl/wishora#330, and this repository's first pull request
+- [ ] P-2 Website preview and app build only on request: QualitechAl/wishora#331; `/preview-web` and `/build-app` tried on a PR
+
+## Stage 1: Wishora on Postgres
+
+| Step | Repository | What | Needs |
+|---|---|---|---|
+| [ ] W-A1 | wishora | Async services and transactions, one PR per module: shared + auth, events, gifts and reservations, occasions, account, metrics, admin | — |
+| [ ] W-A2 | wishora | Neutral SQL: no `rowid`, `.changes`, SQLite error parsing, case-sensitive `LIKE` | W-A1 for the modules it touches |
+| [ ] W-A3 | wishora | `ROLE=api\|worker\|all`, `JobRunner`, rate-limit and settings-cache interfaces, pending uploads tracked in the database | — |
+| [ ] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule | W-A1 |
+| [ ] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; release | — |
+| [ ] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release | — |
+| [ ] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release | — |
+| [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2 | W-A1–A4 |
+| [ ] W-A6 | wishora | Postgres in CI for e2e and race tests | W-A5 |
+| [ ] D-1 | platform-quarantine | Take the core release with C-1 (and C-2 when out); Wishora `needs_db`, `db_password`, compose on `quarantine-db` | C-1, W-A5 released to dev |
+| [ ] W-A7 | wishora | Move script (SQLite to Postgres, counts and checksums) | W-A5 |
+| [ ] D-2 | platform-quarantine + wishora | Dev moved to Postgres; timed rehearsal on a copy of prod | D-1, W-A7 |
+| [ ] Q-1 | QualitechAl/platform | Take the core release with C-1 and C-3; one restore drill passes | C-1, C-3 |
+| [ ] Q-2 | QualitechAl/platform + wishora | **Owner** picks the maintenance window; prod cutover (W-A9) | Q-1, D-2 |
+| [ ] W-A10 | wishora | pg-boss, `wishora-worker`, schedules as jobs, shared rate limits, settings signal | W-A5 (dev), Q-2 (prod) |
+
+## Stage 2: notify, with the bell on web and phone
+
+| Step | Repository | What | Needs |
+|---|---|---|---|
+| [ ] N-1 | notify | Start on the engineering standards; workspaces; CI | — |
+| [ ] N-2 | notify | Service skeleton: events, types, list, count, read, SSE; `notify-client` and `notify-react`; image and packages published | N-1 |
+| [ ] C-4 | platform | C9 machine users delivered to the caller; C8 SSE through Traefik, measured | — |
+| [ ] C-5 | platform | `notify` in the catalog, `/api/notify` ForwardAuth snippet, dashboard; release | N-2, C-4 |
+| [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora`; `/api/notify` labels; `wishora-worker` | C-5, W-A10 |
+| [ ] W-B1 | wishora | Outbox, relay, type registration; dual write next to today's table | D-2, D-3 |
+| [ ] W-B2 | wishora | `/api/auth/notify-token` for ForwardAuth (cookie and bearer) | D-3 |
+| [ ] W-B3 | wishora | Backfill unread notifications | W-B1 |
+| [ ] W-B4 | wishora | Website bell and list from notify, SSE instead of the 30 s poll | W-B2, W-B3 |
+| [ ] W-B5 | wishora | Phone app bell and list from notify | W-B4 |
+| [ ] N-3 | notify | Load test with Wishora on dev; replace the design's estimates with numbers | W-B4 |
+
+## Stage 3: push, email, prod
+
+| Step | Repository | What | Needs |
+|---|---|---|---|
+| [ ] O-1 | — | **Owner**: Firebase project for Wishora; Apple developer account; both keys uploaded to Expo | Stage 1 done |
+| [ ] N-4 | notify | Phone push: devices, Expo sender, receipts | N-2 |
+| [ ] W-B6 | wishora | Phone app push: add `expo-notifications` and `expo-device`, permission, device registration, open `href` on tap | N-4, O-1, W-B5 |
+| [ ] N-5 | notify | Email over SMTP, digests, preferences, unsubscribe | N-2 |
+| [ ] W-B7 | wishora | Notification emails through notify; preferences on web and phone | N-5, W-B4 |
+| [ ] Q-3 | QualitechAl/platform | notify on prod; **Owner** runs `machine onboard` and adds the Expo token; W-B1–B7 switched on in prod one at a time, each after a week on dev | Q-2, W-B4 at least |
+| [ ] W-B8 | wishora | Stop writing the old notifications table; drop it one release later | Q-3 |
+| [ ] T-1 | termini | The second app on notify | Q-3 |
+
+## Later, only when the design's triggers are hit
+
+Replicas and rolling deploys (C1, C2), PgBouncer (C3), notify's own
+Postgres server, Valkey (C7), NATS JetStream. See the design's *Scaling*.
