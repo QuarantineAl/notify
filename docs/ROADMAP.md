@@ -14,29 +14,29 @@ Why and how:
 | Dev server (Wishora's dev and previews) | QuarantineAl/platform-quarantine `docs/superpowers/plans/2026-12-26-wishora-postgres-and-notify-dev.md` |
 | Prod server (thewishora.com) | QualitechAl/platform `docs/NOTIFY-AND-POSTGRES-PLAN.md` |
 
-## Decided
+## Where the decisions are
 
-| Date | Decision |
-|---|---|
-| 2026-12-26 | Our own notification service, `notify`, for every app; Wishora first. Novu, paid services and a copy in each app turned down (the design says why). |
-| 2026-12-26 | Wishora moves to the shared Postgres first. Wishora's notify work starts on dev once dev is on Postgres (D-2); prod gets notify after its own cutover (Q-2). |
-| 2026-12-26 | Until prod is on Postgres, everything in Wishora that needs Postgres (pg-boss, the worker, the outbox) stays off when `DATABASE_HOST` is unset. A release to `main` then never has to wait for the cutover. |
-| 2026-12-26 | The website stays on Next.js, the phone app on Expo (Wishora ADR 0003). New apps decide per app. |
-| 2026-12-26 | `QuarantineAl/notify` is public, Apache-2.0, like the core platform. Its image and packages are public, so QualitechAl needs no package token. |
-| 2026-12-26 | Email stays as it is today. Notify sends through SMTP; moving to SES later is a change of settings. |
-| 2026-12-26 | Firebase and the Apple account come after the Postgres move. `expo-notifications` and `expo-device` are approved; they are added in the step that uses them (W-B6), not before. |
-| 2026-12-26 | Every other recommendation in the design accepted by the owner. |
+Each decision is written once, where it is explained; this list only
+points there. All were taken by the owner on 2026-12-26.
+
+- notify itself, the repository being public, email over SMTP, and
+  Firebase and the Apple account after the Postgres move: the design's
+  *Decided* section.
+- Postgres before notify, and Postgres-only parts off on SQLite: Wishora
+  `docs/NOTIFY.md`, *Why this order*.
+- Notifications through notify; Next.js for the website and Expo for
+  phones: Wishora ADRs 0002 and 0003.
+- The two push packages: Wishora `docs/MOBILE.md`, owner decision 7.
 
 ## How to pick up the next step
 
 1. Take the first unticked step whose "Needs" are all ticked. Steps in
    different stages with no link between them can run side by side (one
    agent each).
-2. Work in that step's repository, on a branch from its default branch
-   (`develop` for Wishora, `main` for the others), following its
-   `CLAUDE.md` and `.ai/` rules.
-3. Open a draft pull request. When it is merged, tick the box here (a
-   small pull request to this repository) with the PR's link.
+2. Work in that step's repository, following its `CLAUDE.md` and `.ai/`
+   rules (they say how to branch and open pull requests).
+3. When the step's pull request is merged, tick the box here (a small
+   pull request to this repository) with its link.
 4. Things only a person can do (secrets, server commands, accounts) are
    marked **Owner**. An agent writes down exactly what is needed and stops.
 
