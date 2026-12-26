@@ -42,8 +42,8 @@ Why and how:
 
 ## Stage 0: plans
 
-- [ ] P-1 Plans merged: QuarantineAl/platform#89, QuarantineAl/platform-quarantine#242, QualitechAl/platform#37, QualitechAl/wishora#330, and this repository's first pull request
-- [ ] P-2 Website preview and app build only on request: QualitechAl/wishora#331; `/preview-web` and `/build-app` tried on a PR
+- [x] P-1 Plans merged: QuarantineAl/platform#89, QuarantineAl/platform-quarantine#242, QualitechAl/platform#37, QualitechAl/wishora#330, and this repository's first pull request (#1), 2026-12-26
+- [x] P-2 Website preview and app build only on request: QualitechAl/wishora#331 and the fix #332; `/preview-web` on #330 (preview up, then removed when it merged), the button built `develop`, 2026-12-26. `/build-app` reached the build and reported on the PR; that APK build was killed for memory while a preview and a deploy ran at the same time on dev-vm
 
 ## Stage 1: Wishora on Postgres
 
