@@ -102,7 +102,7 @@ published (public). Wishora uses it only later (roadmap D-3, W-B1).
 
 - [ ] One SMTP adapter (nodemailer, as Wishora). The provider is only
       settings: whatever SMTP account an organization has first, SES's SMTP
-      later (owner, 2026-12-26: moving is a change of settings, not code).
+      later (the design's *Email in detail*).
 - [ ] Digest job per person and app; immediate mail for types that ask
       for it.
 - [ ] Preferences endpoints; signed unsubscribe link and
