@@ -53,7 +53,7 @@ points there. All were taken by the owner on 2026-12-26.
 | [ ] W-A2 | wishora | Neutral SQL: no `rowid`, `.changes`, SQLite error parsing, case-sensitive `LIKE` | W-A1 for the modules it touches |
 | [ ] W-A3 | wishora | `ROLE=api\|worker\|all`, `JobRunner`, rate-limit and settings-cache interfaces, pending uploads tracked in the database | — |
 | [ ] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule | W-A1 |
-| [ ] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release | — |
+| [x] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release. QuarantineAl/platform#91, released in v1.18.0 (#93), 2026-12-27 | — |
 | [ ] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release | — |
 | [ ] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release | — |
 | [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2; still runs on SQLite without `DATABASE_HOST` | W-A1–A4 |
@@ -71,7 +71,7 @@ points there. All were taken by the owner on 2026-12-26.
 |---|---|---|---|
 | [ ] N-1 | notify | Start on the engineering standards; workspaces; CI | — |
 | [ ] N-2 | notify | Service skeleton: events, types, keys, list, count, read, SSE; `notify-client` and `notify-react`; tests and CI green; image and packages published (public) | N-1 |
-| [ ] C-4 | platform | C9 machine users delivered to the caller; C8 SSE through Traefik, measured | — |
+| [x] C-4 | platform | C9 machine users delivered to the caller; C8 SSE through Traefik, measured. QuarantineAl/platform#92 (with `QUARANTINE_PREVIEW`, so previews never load delivered credentials), released in v1.18.0 (#93), 2026-12-27 | — |
 | [ ] C-5 | platform | `notify` in the catalog, `/api/notify` ForwardAuth snippet, dashboard; release | N-2, C-4 |
 | [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora` and makes Wishora's signing key; `env_file` for the persistent copy only (previews never reach notify); `/api/notify` labels; `wishora-worker` | C-5, W-A10 |
 | [ ] W-B1 | wishora | Outbox, relay, type registration; dual write next to today's table | D-2, D-3 |
