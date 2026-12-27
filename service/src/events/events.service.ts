@@ -1,0 +1,84 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { PgBoss } from 'pg-boss';
+import { AppsService } from '../apps/apps.service.js';
+import { paramsValidator } from '../apps/params-schema.js';
+import { NotifyError } from '../common/notify-error.js';
+import { DATABASE } from '../db/db.module.js';
+import type { Database } from '../db/database.js';
+import { idempotencyKeys } from '../db/schema.js';
+import { BOSS, FAN_OUT } from '../jobs/jobs.module.js';
+import type { PostEvent } from './events.contract.js';
+import type { FanOutJob } from './fan-out.js';
+
+export interface Accepted {
+  eventId: string | null;
+  duplicate: boolean;
+}
+
+@Injectable()
+export class EventsService {
+  constructor(
+    @Inject(DATABASE) private readonly database: Database,
+    @Inject(BOSS) private readonly boss: PgBoss,
+    private readonly apps: AppsService,
+  ) {}
+
+  // Checks the event, then records its key and its fan-out job in one
+  // transaction: an event lands once, and never without its job (IDEM-01,
+  // TXN-01). The same key again is answered as a duplicate, not an error, so
+  // a relay that retries after a lost answer just moves on.
+  async publish(callerApp: string, event: PostEvent): Promise<Accepted> {
+    if (event.app !== callerApp) {
+      throw new NotifyError('forbidden', 'app-mismatch', `This machine user publishes as ${callerApp}`);
+    }
+    const type = await this.apps.eventType(event.app, event.type);
+    if (!type)
+      throw new NotifyError('invalid', 'unknown-type', `No type ${event.type}; register it with PUT /v1/types`);
+
+    const params = paramsValidator(type.paramsSchema).safeParse(event.params);
+    if (!params.success) {
+      throw new NotifyError(
+        'invalid',
+        'invalid-params',
+        'The params do not match the type',
+        params.error.issues.map((issue) => ({ path: ['params', ...issue.path].join('.'), message: issue.message })),
+      );
+    }
+    if (type.once && !event.collapseKey) {
+      throw new NotifyError('invalid', 'collapse-key-needed', `${event.type} is sent once per collapse key`);
+    }
+    if (event.recipients.some((recipient) => 'contact' in recipient)) {
+      // Contacts get email or SMS only, which come with N-5. Refused rather
+      // than dropped, so no mail is silently lost.
+      throw new NotifyError('invalid', 'contacts-not-supported', 'Recipients without an account need email (not yet)');
+    }
+
+    const inApp = event.channels?.inApp ?? type.channels.inApp;
+    const recipients = [...new Set(event.recipients.map((recipient) => ('sub' in recipient ? recipient.sub : '')))];
+
+    return this.database.transaction(async ({ db, sql: executor }) => {
+      const [row] = await db
+        .insert(idempotencyKeys)
+        .values({ app: event.app, key: event.idempotencyKey })
+        .onConflictDoNothing()
+        .returning({ id: idempotencyKeys.id });
+      if (!row) return { eventId: null, duplicate: true };
+      // Nothing to show in the bell: the key is kept, so a retry is still a
+      // duplicate, but no job is made. Email and push come with N-4 and N-5.
+      if (!inApp) return { eventId: row.id, duplicate: false };
+      const job: FanOutJob = {
+        eventId: row.id,
+        app: event.app,
+        tenant: event.tenant ?? '',
+        type: event.type,
+        recipients,
+        href: event.href,
+        params: params.data,
+        collapseKey: event.collapseKey ?? null,
+        once: type.once,
+      };
+      await this.boss.send(FAN_OUT, job, { db: executor });
+      return { eventId: row.id, duplicate: false };
+    });
+  }
+}
