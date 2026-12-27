@@ -52,7 +52,7 @@ points there. All were taken by the owner on 2026-12-26.
 | [x] W-A1 | wishora | Async services and transactions, one PR per module: shared + auth, events, gifts and reservations, occasions, account, metrics, admin. QualitechAl/wishora#336, #337, #338, #339, #340, #341, #342, 2026-12-27 | — |
 | [x] W-A2 | wishora | Neutral SQL: no `rowid`, `.changes`, SQLite error parsing, case-sensitive `LIKE`. QualitechAl/wishora#343, 2026-12-27 | W-A1 for the modules it touches |
 | [ ] W-A3 | wishora | `ROLE=api\|worker\|all`, `JobRunner`, rate-limit and settings-cache interfaces, pending uploads tracked in the database | — |
-| [ ] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule | W-A1 |
+| [x] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule. Locks for now (`FOR UPDATE` and transaction advisory locks on Postgres); the unique indexes go into the Postgres baseline in W-A5. QualitechAl/wishora#344, #345, #346, #347, #348, #349, 2026-12-27 | W-A1 |
 | [x] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release. QuarantineAl/platform#91, released in v1.18.0 (#93), 2026-12-27 | — |
 | [x] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release. QuarantineAl/platform#94 (opt-in with `sandbox_db: own`; the app's compose file passes `DATABASE_NAME_<APP>`), released in v1.19.0 (#95), 2026-12-27 | — |
 | [ ] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release | — |
