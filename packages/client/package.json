@@ -1,0 +1,37 @@
+{
+  "name": "@quarantineal/notify-client",
+  "version": "0.1.0",
+  "description": "Publish to notify from an app's back end: outbox table, relay and typed events",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QuarantineAl/notify.git",
+    "directory": "packages/client"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --project unit",
+    "test:db": "vitest run --project db"
+  },
+  "peerDependencies": {
+    "drizzle-orm": ">=0.45.0 <1"
+  }
+}
