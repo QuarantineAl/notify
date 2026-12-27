@@ -78,6 +78,25 @@ export class InboxService {
       .limit(limit);
   }
 
+  // For the stream: rows changed in the last seconds at or below an id it
+  // already passed. A row's id is taken when it is written but shows only
+  // when its transaction commits, so a lower id can appear after a higher
+  // one; this finds those.
+  async recent(person: Person, upToSeq: number, seconds: number): Promise<{ id: string; seq: number }[]> {
+    return this.database.db
+      .select({ id: notifications.id, seq: notifications.seq })
+      .from(notifications)
+      .where(
+        and(
+          mine(person),
+          sql`${notifications.seq} <= ${upToSeq}`,
+          sql`${notifications.updatedAt} > now() - make_interval(secs => ${seconds})`,
+        ),
+      )
+      .orderBy(notifications.seq)
+      .limit(500);
+  }
+
   async lastSeq(person: Person): Promise<number> {
     const [row] = await this.database.db
       .select({ seq: sql<string | null>`max(${notifications.seq})` })

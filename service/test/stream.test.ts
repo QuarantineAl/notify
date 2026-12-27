@@ -1,4 +1,6 @@
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SignalHub } from '../src/stream/signal-hub.js';
 import { AppKey, call, type Harness, startService, WISHORA_TYPES } from './support/harness.js';
 import { SseClient } from './support/sse.js';
 
@@ -100,8 +102,65 @@ describe('GET /v1/me/stream', () => {
 
     const again = await open('replay', seen.id);
     await again.waitFor((event) => event.event === 'count');
+    // Both missed ones come; the one already seen may come again (from the
+    // last minute's window), which only makes the client fetch once more.
     const replayed = again.events.filter((event) => event.event === 'notification');
-    expect(replayed).toHaveLength(2);
-    expect(Number(replayed[0]!.id)).toBeGreaterThan(Number(seen.id));
+    expect(replayed.filter((event) => Number(event.id) > Number(seen.id))).toHaveLength(2);
+  });
+
+  it('sends a row whose transaction commits after a later one', async () => {
+    const client = await open('late');
+    await client.waitFor((event) => event.event === 'count');
+    const insert = (db: pg.Client) =>
+      db.query<{ id: string }>(
+        `insert into notifications (event_id, event_seq, app, recipient, type, href, params)
+         values (gen_random_uuid(), 1, 'wishora', 'late', 'group.chat', '/g', '{"actor":"A","group":"G"}') returning id`,
+      );
+    const signal = (db: pg.Client) => db.query(`select pg_notify('notify', '{"a":"wishora","t":"","r":["late"]}')`);
+    const slow = new pg.Client({ ...service.database.config });
+    const fast = new pg.Client({ ...service.database.config });
+    await Promise.all([slow.connect(), fast.connect()]);
+    try {
+      await slow.query('begin');
+      const first = (await insert(slow)).rows[0]!.id; // takes the lower id, commits last
+      await fast.query('begin');
+      const second = (await insert(fast)).rows[0]!.id;
+      await signal(fast);
+      await fast.query('commit');
+      await client.waitFor((event) => event.event === 'notification' && JSON.parse(event.data).id === second);
+      await signal(slow);
+      await slow.query('commit');
+      await client.waitFor((event) => event.event === 'notification' && JSON.parse(event.data).id === first);
+    } finally {
+      await Promise.all([slow.end(), fast.end()]);
+    }
+  });
+
+  it('leaves nothing behind when clients go, even at once', async () => {
+    const hub = service.app.get(SignalHub);
+    const before = hub.streams;
+    const quick = await Promise.all(Array.from({ length: 5 }, () => open('quick')));
+    for (const client of quick) client.close();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(hub.streams).toBe(before);
+  });
+});
+
+describe('stopping with streams open', () => {
+  it('ends the streams and stops at once', async () => {
+    const service = await startService();
+    const key = await AppKey.create();
+    await call(service.url, 'PUT', '/v1/keys', {
+      bearer: service.publisher('wishora'),
+      body: { keys: [key.publicJwk] },
+    });
+    const client = await SseClient.open(`${service.url}/v1/me/stream`, {
+      'x-notify-token': await key.sign({ sub: 'stays', app: 'wishora' }),
+    });
+    await client.waitFor((event) => event.event === 'count');
+    const started = Date.now();
+    await service.close();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    client.close();
   });
 });
