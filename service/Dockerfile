@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace notify-se
 # The running image is plain Alpine plus the node binary: no npm, yarn or
 # corepack, which are never used at runtime.
 FROM ${ALPINE_IMAGE}
-RUN apk add --no-cache libstdc++ libgcc \
+RUN apk add --no-cache libstdc++ libgcc libatomic \
   && addgroup -g 1000 node && adduser -u 1000 -G node -s /bin/sh -D node
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
