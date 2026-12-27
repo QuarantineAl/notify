@@ -16,7 +16,8 @@
     "lint": "oxlint --type-aware --deny-warnings",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "test:db": "npm run test:db --workspaces --if-present"
   },
   "devDependencies": {
     "oxlint": "1.99.0",
