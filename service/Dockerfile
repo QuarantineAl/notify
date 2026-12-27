@@ -36,6 +36,8 @@ ENV NODE_ENV=production PORT=3000
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/service/package.json ./service/
 COPY --from=build /app/service/dist ./service/dist
+# Migrations, applied on start (src/db/database.ts).
+COPY --from=build /app/service/drizzle ./service/drizzle
 WORKDIR /app/service
 USER node
 EXPOSE 3000

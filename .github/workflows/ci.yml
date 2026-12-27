@@ -25,6 +25,16 @@ jobs:
     # public, the runner groups don't serve public repositories, and a pull
     # request from outside must never run on a server of ours.
     runs-on: ubuntu-24.04
+    # The tests that start the whole service need a real Postgres, the
+    # version the platform runs.
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,12 +50,24 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:db
+        env:
+          # A throwaway server inside this job, not a secret.
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       - run: npm run build
 
   image:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,10 +83,13 @@ jobs:
           tags: notify:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # The image starts and answers its health check.
+      # The image starts as the worker (no Zitadel needed), migrates the
+      # database and answers its health check.
       - name: Start the image
         run: |
-          docker run -d --name notify -p 3000:3000 notify:ci
+          docker run -d --name notify --network host \
+            -e ROLE=worker -e PORT=3000 -e DATABASE_HOST=127.0.0.1 -e DATABASE_NAME=postgres \
+            -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres notify:ci
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:3000/v1/health; then exit 0; fi
             sleep 1
