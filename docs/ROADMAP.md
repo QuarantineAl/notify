@@ -54,7 +54,7 @@ points there. All were taken by the owner on 2026-12-26.
 | [ ] W-A3 | wishora | `ROLE=api\|worker\|all`, `JobRunner`, rate-limit and settings-cache interfaces, pending uploads tracked in the database | — |
 | [ ] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule | W-A1 |
 | [x] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release. QuarantineAl/platform#91, released in v1.18.0 (#93), 2026-12-27 | — |
-| [ ] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release | — |
+| [x] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release. QuarantineAl/platform#94 (opt-in with `sandbox_db: own`; the app's compose file passes `DATABASE_NAME_<APP>`), released in v1.19.0 (#95), 2026-12-27 | — |
 | [ ] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release | — |
 | [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2; still runs on SQLite without `DATABASE_HOST` | W-A1–A4 |
 | [ ] W-A6 | wishora | Postgres in CI for e2e and race tests | W-A5 |
