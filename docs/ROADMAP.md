@@ -49,7 +49,7 @@ points there. All were taken by the owner on 2026-12-26.
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
-| [ ] W-A1 | wishora | Async services and transactions, one PR per module: shared + auth, events, gifts and reservations, occasions, account, metrics, admin | — |
+| [x] W-A1 | wishora | Async services and transactions, one PR per module: shared + auth, events, gifts and reservations, occasions, account, metrics, admin. QualitechAl/wishora#336, #337, #338, #339, #340, #341, #342, 2026-12-27 | — |
 | [ ] W-A2 | wishora | Neutral SQL: no `rowid`, `.changes`, SQLite error parsing, case-sensitive `LIKE` | W-A1 for the modules it touches |
 | [ ] W-A3 | wishora | `ROLE=api\|worker\|all`, `JobRunner`, rate-limit and settings-cache interfaces, pending uploads tracked in the database | — |
 | [ ] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule | W-A1 |
