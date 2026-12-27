@@ -1,0 +1,98 @@
+name: CI
+
+# Pull requests into main, once they are ready: drafts skip CI, and marking
+# one ready runs it. "Run workflow" runs it on any branch by hand, for a
+# draft that needs a check before it is marked ready.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per pull request or branch: a new push cancels the one in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 15
+    # GitHub's runners, not the organization's own: this repository is
+    # public, the runner groups don't serve public repositories, and a pull
+    # request from outside must never run on a server of ours.
+    runs-on: ubuntu-24.04
+    # The tests that start the whole service need a real Postgres, the
+    # version the platform runs.
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Known security problems in dependencies; fails on high and critical.
+      - run: npm audit --audit-level=high
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:db
+        env:
+          # A throwaway server inside this job, not a secret.
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      - run: npm run build
+
+  image:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Builds the image the release would push, without pushing it.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: service/Dockerfile
+          push: false
+          load: true
+          tags: notify:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The image starts as the worker (no Zitadel needed), migrates the
+      # database and answers its health check.
+      - name: Start the image
+        run: |
+          docker run -d --name notify --network host \
+            -e ROLE=worker -e PORT=3000 -e DATABASE_HOST=127.0.0.1 -e DATABASE_NAME=postgres \
+            -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres notify:ci
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/v1/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs notify
+          exit 1

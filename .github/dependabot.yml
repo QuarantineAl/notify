@@ -1,0 +1,27 @@
+# Keeps GitHub Actions, the Docker base images and npm packages up to date.
+# Grouped so each ecosystem opens one pull request a month.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: docker
+    directory: /service
+    schedule:
+      interval: monthly
+    groups:
+      base-images:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        patterns: ['*']
+        update-types: [minor, patch]

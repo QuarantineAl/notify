@@ -55,7 +55,7 @@ points there. All were taken by the owner on 2026-12-26.
 | [x] W-A4 | wishora | A constraint or lock and a test for every check-then-write rule. Locks for now (`FOR UPDATE` and transaction advisory locks on Postgres); the unique indexes go into the Postgres baseline in W-A5. QualitechAl/wishora#344, #345, #346, #347, #348, #349, 2026-12-27 | W-A1 |
 | [x] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release. QuarantineAl/platform#91, released in v1.18.0 (#93), 2026-12-27 | — |
 | [x] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release. QuarantineAl/platform#94 (opt-in with `sandbox_db: own`; the app's compose file passes `DATABASE_NAME_<APP>`), released in v1.19.0 (#95), 2026-12-27 | — |
-| [ ] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release | — |
+| [x] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release. QuarantineAl/platform#96 (pgBackRest image built on the server from its own Postgres image; opt-in with `backup pitr-init`), released in v1.20.0 (#97), 2026-12-27 | — |
 | [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2; still runs on SQLite without `DATABASE_HOST` | W-A1–A4 |
 | [ ] W-A6 | wishora | Postgres in CI for e2e and race tests | W-A5 |
 | [ ] D-1 | platform-quarantine | Take the core release with C-1 (and C-2 when out); Wishora `needs_db`, `db_password`, backend on `quarantine-db`; no database settings yet | C-1, W-A5 released to dev |
