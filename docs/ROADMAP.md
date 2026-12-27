@@ -69,8 +69,8 @@ points there. All were taken by the owner on 2026-12-26.
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
-| [ ] N-1 | notify | Start on the engineering standards; workspaces; CI | — |
-| [ ] N-2 | notify | Service skeleton: events, types, keys, list, count, read, SSE; `notify-client` and `notify-react`; tests and CI green; image and packages published (public) | N-1 |
+| [x] N-1 | notify | Start on the engineering standards; workspaces; CI. QuarantineAl/notify#9, 2026-12-27 | — |
+| [x] N-2 | notify | Service skeleton: events, types, keys, list, count, read, SSE; `notify-client` and `notify-react`; tests and CI green; image and packages published (public). QuarantineAl/notify#10, #11, released as v0.1.0 (`ghcr.io/quarantineal/notify:0.1.0`, public), 2026-12-27. The npm packages publish once the owner creates the `@quarantineal` npm organization: re-run the release's packages job | N-1 |
 | [x] C-4 | platform | C9 machine users delivered to the caller; C8 SSE through Traefik, measured. QuarantineAl/platform#92 (with `QUARANTINE_PREVIEW`, so previews never load delivered credentials), released in v1.18.0 (#93), 2026-12-27 | — |
 | [ ] C-5 | platform | `notify` in the catalog, `/api/notify` ForwardAuth snippet, dashboard; release | N-2, C-4 |
 | [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora` and makes Wishora's signing key; `env_file` for the persistent copy only (previews never reach notify); `/api/notify` labels; `wishora-worker` | C-5, W-A10 |
