@@ -55,6 +55,9 @@ export class PostgresDatabase implements Database {
       // A runaway query never holds a connection for long.
       options: '-c statement_timeout=10000',
     });
+    // An idle connection that drops (a restart, a proxy) is only removed
+    // from the pool; without a listener it would end the process.
+    this.pool.on('error', (error) => console.error(`Database pool: ${error.message}`));
     this.db = drizzle(this.pool, { schema });
   }
 
@@ -62,6 +65,8 @@ export class PostgresDatabase implements Database {
   // `tx.sql` commit or roll back together (TXN-01).
   async transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    // A connection whose rollback failed is closed, not reused.
+    let broken: Error | undefined;
     try {
       await client.query('begin');
       const result = await work({
@@ -71,10 +76,12 @@ export class PostgresDatabase implements Database {
       await client.query('commit');
       return result;
     } catch (error) {
-      await client.query('rollback').catch(() => undefined);
+      await client.query('rollback').catch((rollbackError: unknown) => {
+        broken = rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError));
+      });
       throw error;
     } finally {
-      client.release();
+      client.release(broken);
     }
   }
 
