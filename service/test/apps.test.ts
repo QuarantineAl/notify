@@ -24,7 +24,12 @@ describe('PUT /v1/types and PUT /v1/keys', () => {
     });
 
     it('refuses a machine user without the notify:publish role', async () => {
-      const bearer = service.zitadel.machineToken('machine-wishora', false);
+      const bearer = service.zitadel.machineToken('machine-wishora', { withRole: false });
+      expect((await call(service.url, 'PUT', '/v1/types', { bearer, body: WISHORA_TYPES })).status).toBe(401);
+    });
+
+    it('refuses a token meant for another project, even with a role of that name there', async () => {
+      const bearer = service.zitadel.machineToken('machine-wishora', { projectId: '161803398874' });
       expect((await call(service.url, 'PUT', '/v1/types', { bearer, body: WISHORA_TYPES })).status).toBe(401);
     });
 

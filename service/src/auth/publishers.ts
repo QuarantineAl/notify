@@ -4,9 +4,6 @@ import type { Config } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
 
 export const PUBLISH_ROLE = 'notify:publish';
-// Zitadel puts project roles under one of these claims, depending on the
-// scopes the token was asked with.
-const ROLE_CLAIM = /^urn:zitadel:iam:org:project:(\d+:)?roles$/;
 const CACHE_MS = 60_000;
 const CACHE_MAX = 1_000;
 const TIMEOUT_MS = 5_000;
@@ -15,6 +12,7 @@ interface Introspection {
   active?: boolean;
   sub?: string;
   exp?: number;
+  aud?: string | string[];
   [claim: string]: unknown;
 }
 
@@ -35,7 +33,8 @@ export class Publishers {
     this.cache.delete(key);
 
     const claims = await this.introspect(token);
-    if (!claims?.active || typeof claims.sub !== 'string' || !hasPublishRole(claims)) return null;
+    const projectId = this.config.oidc?.projectId ?? '';
+    if (!claims?.active || typeof claims.sub !== 'string' || !forProject(claims, projectId)) return null;
     const app = this.config.publishers.get(claims.sub);
     if (!app) {
       // An id, not personal data: the owner needs it for NOTIFY_PUBLISHERS.
@@ -74,8 +73,15 @@ export class Publishers {
   }
 }
 
-function hasPublishRole(claims: Introspection): boolean {
-  return Object.entries(claims).some(
-    ([claim, roles]) => ROLE_CLAIM.test(claim) && typeof roles === 'object' && roles !== null && PUBLISH_ROLE in roles,
-  );
+// The token is meant for notify's project and has the publish role there.
+// Zitadel names the project in the role claim when the token was asked with
+// urn:zitadel:iam:org:projects:roles; the claim without an id holds the
+// roles of the project the token is meant for.
+function forProject(claims: Introspection, projectId: string): boolean {
+  const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!audience.includes(projectId)) return false;
+  return [`urn:zitadel:iam:org:project:${projectId}:roles`, 'urn:zitadel:iam:org:project:roles'].some((claim) => {
+    const roles = claims[claim];
+    return typeof roles === 'object' && roles !== null && PUBLISH_ROLE in roles;
+  });
 }

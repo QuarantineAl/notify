@@ -9,6 +9,7 @@ const base = {
   OIDC_ISSUER: 'https://auth.example.test/',
   OIDC_CLIENT_ID: 'client',
   OIDC_CLIENT_SECRET: 'fake-secret',
+  OIDC_PROJECT_ID: '123456',
 };
 
 describe('loadConfig', () => {
@@ -39,6 +40,8 @@ describe('loadConfig', () => {
 
   it('needs OIDC for the api but not for the worker', () => {
     expect(() => loadConfig({ ...base, OIDC_CLIENT_SECRET: '' })).toThrow(/OIDC/);
+    expect(() => loadConfig({ ...base, OIDC_PROJECT_ID: '' })).toThrow(/OIDC_PROJECT_ID/);
+    expect(() => loadConfig({ ...base, OIDC_PROJECT_ID: 'abc' })).toThrow(/OIDC_PROJECT_ID/);
     const worker = loadConfig({ ...base, ROLE: 'worker', OIDC_CLIENT_SECRET: '' });
     expect(worker.oidc).toBeNull();
   });

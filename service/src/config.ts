@@ -19,6 +19,9 @@ export interface OidcConfig {
   issuer: string;
   clientId: string;
   clientSecret: string;
+  // notify's Zitadel project: a publisher's token must be meant for it and
+  // carry its role from it.
+  projectId: string;
 }
 
 export interface Config {
@@ -46,6 +49,10 @@ const envSchema = z.object({
   OIDC_ISSUER: z.url().optional(),
   OIDC_CLIENT_ID: text.optional(),
   OIDC_CLIENT_SECRET: text.optional(),
+  OIDC_PROJECT_ID: z
+    .string()
+    .regex(/^[0-9]{1,30}$/, 'Zitadel project id (digits)')
+    .optional(),
   NOTIFY_PUBLISHERS: z.string().default(''),
 });
 
@@ -73,18 +80,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       password: e.DATABASE_PASSWORD,
       poolMax: e.DATABASE_POOL_MAX,
     },
-    oidc: servesApi ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET) : null,
+    oidc: servesApi ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET, e.OIDC_PROJECT_ID) : null,
     publishers: servesApi ? readPublishers(e.NOTIFY_PUBLISHERS) : new Map(),
   };
 }
 
-function readOidc(issuer?: string, clientId?: string, clientSecret?: string): OidcConfig {
-  if (!issuer || !clientId || !clientSecret) {
+function readOidc(issuer?: string, clientId?: string, clientSecret?: string, projectId?: string): OidcConfig {
+  if (!issuer || !clientId || !clientSecret || !projectId) {
     throw new Error(
-      'Invalid settings: OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are required for ROLE api or all',
+      'Invalid settings: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_PROJECT_ID are required for ROLE api or all',
     );
   }
-  return { issuer: issuer.replace(/\/+$/, ''), clientId, clientSecret };
+  return { issuer: issuer.replace(/\/+$/, ''), clientId, clientSecret, projectId };
 }
 
 // "wishora=123456789,termini=987654321": each machine user publishes as one

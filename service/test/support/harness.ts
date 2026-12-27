@@ -50,6 +50,7 @@ export async function createDatabase(): Promise<TestDatabase> {
 // Zitadel's token introspection, answering for the tokens a test hands out.
 export class FakeZitadel {
   readonly clientId = 'notify-client';
+  readonly projectId = '271828182845';
   readonly clientSecret = randomBytes(16).toString('hex');
   readonly tokens = new Map<string, Record<string, unknown>>();
   calls = 0;
@@ -75,14 +76,19 @@ export class FakeZitadel {
     return `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
   }
 
-  // A machine user's token, with or without notify's publish role.
-  machineToken(userId: string, withRole = true): string {
+  // A machine user's token, as Zitadel describes it: meant for a project
+  // (notify's by default), with or without the publish role there.
+  machineToken(userId: string, options: { withRole?: boolean; projectId?: string } = {}): string {
+    const project = options.projectId ?? this.projectId;
     const token = randomBytes(24).toString('base64url');
     this.tokens.set(token, {
       active: true,
       sub: userId,
+      aud: [project, '999'],
       exp: Math.floor(Date.now() / 1000) + 3600,
-      ...(withRole ? { 'urn:zitadel:iam:org:project:roles': { 'notify:publish': { '1': 'org' } } } : {}),
+      ...(options.withRole === false
+        ? {}
+        : { [`urn:zitadel:iam:org:project:${project}:roles`]: { 'notify:publish': { '1': 'org' } } }),
     });
     return token;
   }
@@ -133,7 +139,7 @@ export async function startService(role: Role = 'all', shared?: TestDatabase): P
     role,
     port: 0,
     database: database.config,
-    oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret },
+    oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
     publishers: new Map(Object.entries(PUBLISHERS).map(([app, user]) => [user, app])),
   };
   // Warnings and errors only, so a failing test's output is readable.
