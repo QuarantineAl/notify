@@ -24,11 +24,11 @@ export const postEventSchema = z
     recipients: z.array(recipientSchema).min(1).max(MAX_RECIPIENTS),
     idempotencyKey: z.string().min(1).max(300),
     collapseKey: z.string().min(1).max(300).optional(),
-    // A route on the app's own domain, never a full address.
-    href: z
-      .string()
-      .max(2000)
-      .regex(/^\/(?![/\\])/, 'A path on the app, starting with one /'),
+    // A route on the app's own domain, never a full address: one leading /,
+    // no backslash or control character (browsers drop tabs and newlines,
+    // so "/\t/evil.example" would leave the site), and it must stay on the
+    // app's origin when a browser reads it.
+    href: z.string().max(2000).refine(isAppPath, 'A path on the app, starting with one /'),
     params: z.record(z.string(), z.unknown()).default({}),
     channels: channelsSchema.partial().optional(),
     traceparent: z.string().max(200).optional(),
@@ -36,3 +36,12 @@ export const postEventSchema = z
   .strict();
 
 export type PostEvent = z.infer<typeof postEventSchema>;
+
+function isAppPath(href: string): boolean {
+  if (!href.startsWith('/') || href.startsWith('//')) return false;
+  for (const char of href) {
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f || char === '\\') return false;
+  }
+  return new URL(href, 'https://app.invalid').origin === 'https://app.invalid';
+}

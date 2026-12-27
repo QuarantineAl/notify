@@ -86,8 +86,17 @@ describe('POST /v1/events', () => {
   });
 
   it('refuses an href that leaves the app', async () => {
-    expect((await publish(event({ href: '//evil.example' }))).status).toBe(400);
-    expect((await publish(event({ href: 'https://evil.example/' }))).status).toBe(400);
+    for (const href of [
+      '//evil.example',
+      'https://evil.example/',
+      '/\\evil.example',
+      '/\t/evil.example/x',
+      '/\n/evil',
+      '/\r\\evil',
+    ]) {
+      expect((await publish(event({ href }))).status, JSON.stringify(href)).toBe(400);
+    }
+    expect((await publish(event({ href: '/a/b?tab=chat#top' }))).status).toBe(202);
   });
 
   it('refuses contacts until email exists', async () => {
