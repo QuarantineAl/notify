@@ -3,6 +3,8 @@
 // statements (design, pg-boss).
 export interface FanOutJob {
   eventId: string;
+  // Later events have higher numbers (idempotency_keys.seq).
+  eventSeq: number;
   app: string;
   tenant: string;
   type: string;

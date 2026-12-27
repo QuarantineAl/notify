@@ -1,5 +1,5 @@
 {
-  "id": "a5f596ac-1d5a-406c-84e9-ad9d403ffd92",
+  "id": "a77d925c-045c-4c02-b051-865bde390517",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -141,6 +141,23 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "idempotency_keys_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
         "app": {
           "name": "app",
           "type": "text",
@@ -227,6 +244,12 @@
         "event_id": {
           "name": "event_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_seq": {
+          "name": "event_seq",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },

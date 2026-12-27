@@ -47,6 +47,7 @@ describe('InboxService', () => {
     await database.db.insert(notifications).values(
       Array.from({ length: count }, (_, i) => ({
         eventId: crypto.randomUUID(),
+        eventSeq: 1,
         app: person.app,
         tenant: person.tenant,
         recipient: person.sub,

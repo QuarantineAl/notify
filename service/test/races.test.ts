@@ -51,6 +51,7 @@ describe('races', () => {
     const worker = service.app.get(FanOutWorker);
     const job: FanOutJob = {
       eventId: crypto.randomUUID(),
+      eventSeq: 1,
       app: 'wishora',
       tenant: '',
       type: 'group.chat',
@@ -79,5 +80,42 @@ describe('races', () => {
       return jobs.length === 0;
     });
     expect(await rows('select 1 from notifications where recipient = $1', ['race-c'])).toHaveLength(1);
+  });
+
+  const collapseJob = (eventSeq: number, recipients: string[], href: string): FanOutJob => ({
+    eventId: crypto.randomUUID(),
+    eventSeq,
+    app: 'wishora',
+    tenant: '',
+    type: 'group.chat',
+    recipients,
+    href,
+    params: { actor: 'Ana', group: 'G' },
+    collapseKey: `order:${recipients[0]}`,
+    once: false,
+  });
+
+  it('never lets an older event overwrite a newer line, whatever order jobs run in', async () => {
+    const worker = service.app.get(FanOutWorker);
+    const older = collapseJob(1_000_001, ['order-1'], '/older');
+    const newer = collapseJob(1_000_002, ['order-1'], '/newer');
+    await worker.fanOut(newer);
+    await worker.fanOut(older);
+    // A retry of the newer one changes nothing either.
+    const [before] = await rows('select seq from notifications where recipient = $1', ['order-1']);
+    await worker.fanOut(newer);
+    const after = await rows('select href, seq from notifications where recipient = $1', ['order-1']);
+    expect(after).toEqual([{ href: '/newer', seq: before.seq }]);
+  });
+
+  it('does not deadlock when events on one key list recipients in opposite orders', async () => {
+    const worker = service.app.get(FanOutWorker);
+    const people = Array.from({ length: 200 }, (_, i) => `dl-${String(i).padStart(3, '0')}`);
+    for (let round = 0; round < 5; round++) {
+      const a = { ...collapseJob(2_000_000 + round * 2, people, '/a'), collapseKey: 'dl' };
+      const b = { ...collapseJob(2_000_001 + round * 2, [...people].reverse(), '/b'), collapseKey: 'dl' };
+      await Promise.all([worker.fanOut(a), worker.fanOut(b)]);
+    }
+    expect(await rows(`select 1 from notifications where collapse_key = 'dl' and href = '/b'`, [])).toHaveLength(200);
   });
 });

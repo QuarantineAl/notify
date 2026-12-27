@@ -22,6 +22,7 @@ CREATE TABLE "event_types" (
 --> statement-breakpoint
 CREATE TABLE "idempotency_keys" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "idempotency_keys_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"app" text NOT NULL,
 	"key" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -31,6 +32,7 @@ CREATE TABLE "notifications" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"seq" bigint DEFAULT nextval('notification_seq') NOT NULL,
 	"event_id" uuid NOT NULL,
+	"event_seq" bigint NOT NULL,
 	"app" text NOT NULL,
 	"tenant" text DEFAULT '' NOT NULL,
 	"recipient" text NOT NULL,

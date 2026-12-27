@@ -39,11 +39,15 @@ export class FanOutWorker implements OnApplicationBootstrap {
   // stream never hears of rows that aren't there. Safe to run again: a
   // retried batch adds nothing (IDEM-05).
   async fanOut(job: FanOutJob): Promise<void> {
-    for (let start = 0; start < job.recipients.length; start += BATCH) {
-      const batch = job.recipients.slice(start, start + BATCH);
+    // Every transaction takes recipients' rows in the same order, so two
+    // events on one collapse key can't deadlock.
+    const recipients = [...job.recipients].sort();
+    for (let start = 0; start < recipients.length; start += BATCH) {
+      const batch = recipients.slice(start, start + BATCH);
       await this.database.transaction(async ({ db }) => {
         const rows = batch.map((recipient) => ({
           eventId: job.eventId,
+          eventSeq: job.eventSeq,
           app: job.app,
           tenant: job.tenant,
           recipient,
@@ -66,13 +70,14 @@ export class FanOutWorker implements OnApplicationBootstrap {
                 .returning({ recipient: notifications.recipient })
             : // A newer event with the same key updates the recipient's line:
               // back to unread, back to the top. The same event again (a
-              // retry) changes nothing.
+              // retry) or an older one (jobs out of order) changes nothing.
               await insert
                 .onConflictDoUpdate({
                   target: [notifications.app, notifications.tenant, notifications.recipient, notifications.collapseKey],
                   targetWhere: sql`collapse_key is not null`,
                   set: {
                     eventId: sql`excluded.event_id`,
+                    eventSeq: sql`excluded.event_seq`,
                     type: sql`excluded.type`,
                     href: sql`excluded.href`,
                     params: sql`excluded.params`,
@@ -80,7 +85,7 @@ export class FanOutWorker implements OnApplicationBootstrap {
                     seq: sql`nextval('notification_seq')`,
                     updatedAt: sql`now()`,
                   },
-                  setWhere: sql`${notifications.eventId} <> excluded.event_id`,
+                  setWhere: sql`${notifications.eventSeq} < excluded.event_seq`,
                 })
                 .returning({ recipient: notifications.recipient });
         if (changed.length) {

@@ -20,6 +20,7 @@ describe('prune', () => {
     const daysAgo = (days: number) => sql`now() - make_interval(days => ${days})`;
     const row = (name: string, age: number, read: boolean) => ({
       eventId: crypto.randomUUID(),
+      eventSeq: 1,
       app: 'wishora',
       recipient: name,
       type: 't',

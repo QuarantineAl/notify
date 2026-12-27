@@ -50,7 +50,8 @@ export const eventTypes = pgTable(
     // Params a push may show: push text is on the lock screen (design,
     // Phones in detail).
     pushParams: jsonb('push_params').$type<string[]>().notNull().default([]),
-    // With a collapse key, a recipient gets the key at most once ever.
+    // With a collapse key, a recipient gets the key once, for as long as the
+    // line is kept (90 or 180 days, or until the account is deleted).
     once: boolean('once').notNull().default(false),
     ...timestamps,
   },
@@ -58,11 +59,13 @@ export const eventTypes = pgTable(
 );
 
 // The same event never lands twice: unique per app. Its id is the event's
-// id on every notification it makes. Pruned after 30 days.
+// id on every notification it makes, and its seq says which of two events
+// came later. Pruned after 30 days.
 export const idempotencyKeys = pgTable(
   'idempotency_keys',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    seq: bigint('seq', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
     app: text('app').notNull(),
     key: text('key').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -85,6 +88,9 @@ export const notifications = pgTable(
       .notNull()
       .default(sql`nextval('notification_seq')`),
     eventId: uuid('event_id').notNull(),
+    // The event's seq: a collapse key's line only ever moves to a newer
+    // event, whatever order the jobs run in.
+    eventSeq: bigint('event_seq', { mode: 'number' }).notNull(),
     app: text('app').notNull(),
     // '' for apps without tenants, so the unique keys below need no
     // expression for null.

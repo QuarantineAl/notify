@@ -61,13 +61,14 @@ export class EventsService {
         .insert(idempotencyKeys)
         .values({ app: event.app, key: event.idempotencyKey })
         .onConflictDoNothing()
-        .returning({ id: idempotencyKeys.id });
+        .returning({ id: idempotencyKeys.id, seq: idempotencyKeys.seq });
       if (!row) return { eventId: null, duplicate: true };
       // Nothing to show in the bell: the key is kept, so a retry is still a
       // duplicate, but no job is made. Email and push come with N-4 and N-5.
       if (!inApp) return { eventId: row.id, duplicate: false };
       const job: FanOutJob = {
         eventId: row.id,
+        eventSeq: row.seq,
         app: event.app,
         tenant: event.tenant ?? '',
         type: event.type,
