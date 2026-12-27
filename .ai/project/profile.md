@@ -12,7 +12,7 @@
 
 ## 2. Stack and versions
 
-Versions installed are read from `package-lock.json`. Rows marked *N-2* were approved by the owner on 2026-12-27 and are added with the code that first uses them.
+Versions installed are read from `package-lock.json`.
 
 | Part | Technology | Version | Where it lives |
 | --- | --- | --- | --- |
@@ -23,12 +23,13 @@ Versions installed are read from `package-lock.json`. Rows marked *N-2* were app
 | Jobs | pg-boss (schema `pgboss` in notify's database) | 12.43.0 | `service/src/jobs/` |
 | Tokens | `jose` (app tokens); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
 | Input checks | zod, through Nest's `StandardSchemaValidationPipe` (`@Body({ schema })`) | 4.6.7 | `service/src/**/*.contract.ts` |
-| Client packages | `@quarantineal/notify-client` (outbox, relay, `publish()`), `@quarantineal/notify-react` (headless hooks; React as a peer dependency only) | *N-2* | `packages/client/`, `packages/react/` |
+| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on npmjs.org | 0.1.0, one version with the service | `packages/client/`, `packages/react/` |
+| React package tests | Testing Library, jsdom | @testing-library/react 16.3.3, jsdom 31.3.0 | `packages/react/` |
 | Test tools | Vitest; PGlite for unit tests of queries; a real Postgres 17 for tests that start the service | Vitest 5.1.2, PGlite 0.6.4 | `service/src/**/*.spec.ts`, `service/test/` |
 | Lint and format | oxlint with type-aware rules (oxlint-tsgolint), Prettier | oxlint 1.99.0, oxlint-tsgolint 7.1.2000, Prettier 3.10.3 | repository root |
 | Package manager | npm workspaces, one lock file | npm 11 | repository root |
 | Image | `ghcr.io/quarantineal/notify`, one image for `ROLE=api` and `ROLE=worker` | Node 26.15.1 on Alpine 3.25 | `service/Dockerfile` |
-| CI | GitHub Actions on GitHub's runners (`ubuntu-24.04`) | | `.github/workflows/` |
+| CI and release | GitHub Actions on GitHub's runners (`ubuntu-24.04`): `ci.yml` on pull requests, `release.yml` on a `vX.Y.Z` tag | | `.github/workflows/` |
 
 ## 3. Size and architecture
 
@@ -66,8 +67,11 @@ service/                 the notify service (npm workspace `notify-service`)
 ├── drizzle/             migrations; made by `db:generate`, never edited after release
 ├── test/                tests that start the whole service on Postgres (*.test.ts); support/ has the fake Zitadel and keys
 └── Dockerfile           the one image; built from the repository root
+packages/
+├── client/              @quarantineal/notify-client: src/outbox.ts, relay.ts, client.ts, contract.ts; test/ races on Postgres
+└── react/               @quarantineal/notify-react: src/sse.ts (stream over fetch), store.ts, hooks.tsx; src/testing/ a fake notify
 docs/                    roadmap and plan
-.github/workflows/       CI
+.github/workflows/       ci.yml, release.yml
 ```
 
 Unit tests sit next to the code as `*.spec.ts`. A module's request and response shapes are in its `*.contract.ts`.
@@ -79,13 +83,14 @@ Run from the repository root.
 | Check | Command |
 | --- | --- |
 | Install dependencies | `npm ci` |
-| Run tests | `npm test` (unit), `npm run test:db` (needs `TEST_DATABASE_URL`, a Postgres 17 where the user may create databases, e.g. `postgres://postgres@localhost:5432/postgres`) |
+| Run tests | `npm test` (unit, every workspace), `npm run test:db` (service and client; needs `TEST_DATABASE_URL`, a Postgres 17 where the user may create databases, e.g. `postgres://postgres@localhost:5432/postgres`) |
 | Run one test file | `npx vitest run src/apps/templates.spec.ts` or `TEST_DATABASE_URL=… npx vitest run test/events.test.ts` in `service/` |
 | Lint | `npm run lint` |
 | Format check | `npm run format:check` (`npm run format` writes) |
 | Type check | `npm run typecheck` |
 | Build | `npm run build` |
 | Build the image | `docker build -f service/Dockerfile .` |
+| Release | bump `version` in `service/`, `packages/client/` and `packages/react/` to the same X.Y.Z, merge, then tag `vX.Y.Z` on main: `release.yml` pushes the image and publishes both packages |
 | Architecture checks | none |
 | Run locally | copy `service/.env.example` to `service/.env`, then `npm run dev -w notify-service` (port 3000) |
 | Create / run a migration | `npm run db:generate -w notify-service -- --name <what>`; migrations run at start-up under an advisory lock |
@@ -106,8 +111,8 @@ None.
 
 | Folder | Governs |
 | --- | --- |
-| `backend/nodejs/` (general, typescript, nestjs; express only where Express is used directly) | `service/` |
-| `frontend/javascript-and-typescript/`, `frontend/react/` | `packages/react/` (with N-2's packages) |
+| `backend/nodejs/` (general, typescript, nestjs; express only where Express is used directly) | `service/`, `packages/client/` |
+| `frontend/javascript-and-typescript/`, `frontend/react/` | `packages/react/` |
 
 Technologies in the project with no rule file: Drizzle, PostgreSQL, pg-boss, PGlite, Vitest, Docker. The universal rules and their official documentation apply. `packages/react/` also runs inside Expo apps but is not one, so `frontend/expo/` is not installed.
 
@@ -124,6 +129,6 @@ Technologies in the project with no rule file: Drizzle, PostgreSQL, pg-boss, PGl
 
 ## 11. Open questions
 
-- **Owner:** create the npm organization `quarantineal` on npmjs.org and set up publishing for the two packages (ADR 0003). Until then the packages cannot be published.
+- **Owner:** create the npm organization `quarantineal` on npmjs.org and let `release.yml` publish to it (ADR 0003; the steps are in the README's *Releasing*). Until then the packages cannot be published.
 - Does `expo/fetch` stream server-sent events on both phone platforms? To be confirmed with `packages/react` in N-2; if not, the app refetches on focus and on push.
 - Contacts (recipients without an account) are refused with `contacts-not-supported` until email exists (N-5).
