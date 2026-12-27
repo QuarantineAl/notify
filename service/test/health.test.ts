@@ -1,24 +1,22 @@
-import 'reflect-metadata';
-import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import request from 'supertest';
-import { afterAll, beforeAll, describe, it } from 'vitest';
-import { AppModule } from '../src/app.module.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { call, type Harness, startService } from './support/harness.js';
 
 describe('GET /v1/health', () => {
-  let app: INestApplication;
+  let service: Harness;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication();
-    await app.init();
+    service = await startService();
   });
 
   afterAll(async () => {
-    await app.close();
+    await service?.close();
   });
 
-  it('answers ok', async () => {
-    await request(app.getHttpServer()).get('/v1/health').expect(200, { status: 'ok' });
+  it('answers ok without a token', async () => {
+    expect(await call(service.url, 'GET', '/v1/health')).toEqual({ status: 200, body: { status: 'ok' } });
+  });
+
+  it('refuses a route that does not exist', async () => {
+    expect((await call(service.url, 'GET', '/v1/nothing')).status).toBe(404);
   });
 });
