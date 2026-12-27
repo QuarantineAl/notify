@@ -1,0 +1,127 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { and, count, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { AppsService, type EventType } from '../apps/apps.service.js';
+import { pickLocale, render } from '../apps/templates.js';
+import type { Person } from '../auth/access.js';
+import { signal } from '../common/signals.js';
+import { DATABASE } from '../db/db.module.js';
+import type { Database, Db } from '../db/database.js';
+import { notifications } from '../db/schema.js';
+import type { ListQuery, MarkRead, NotificationPage, NotificationView } from './inbox.contract.js';
+
+type Row = typeof notifications.$inferSelect;
+
+// A person's notifications in one app (and tenant): the list, the unread
+// count, and marking read. Every query is limited to that person (AUTHZ-05).
+@Injectable()
+export class InboxService {
+  constructor(
+    @Inject(DATABASE) private readonly database: Database,
+    private readonly apps: AppsService,
+  ) {}
+
+  // Newest first, in the language asked for. The cursor is the place in the
+  // list, so a line that comes back to the top is not shown twice.
+  async list(person: Person, query: ListQuery): Promise<NotificationPage> {
+    const rows = await this.database.db
+      .select()
+      .from(notifications)
+      .where(and(mine(person), query.cursor ? lt(notifications.seq, query.cursor) : undefined))
+      .orderBy(desc(notifications.seq))
+      .limit(query.limit + 1);
+    const page = rows.slice(0, query.limit);
+    const texts = await this.apps.textsFor(
+      person.app,
+      page.map((row) => row.type),
+    );
+    return {
+      items: page.map((row) => view(row, texts.types.get(row.type), query.locale, texts.defaultLocale)),
+      nextCursor: rows.length > query.limit ? String(page.at(-1)?.seq) : null,
+    };
+  }
+
+  async unread(person: Person, db: Db = this.database.db): Promise<number> {
+    const [row] = await db
+      .select({ unread: count() })
+      .from(notifications)
+      .where(and(mine(person), isNull(notifications.readAt)));
+    return row?.unread ?? 0;
+  }
+
+  // Ids that aren't the person's are ignored, the same as ids that don't
+  // exist. The person's other devices hear that the count changed.
+  async markRead(person: Person, request: MarkRead): Promise<{ unread: number }> {
+    return this.database.transaction(async ({ db }) => {
+      const updated = await db
+        .update(notifications)
+        .set({ readAt: sql`now()` })
+        .where(
+          and(
+            mine(person),
+            isNull(notifications.readAt),
+            'ids' in request ? inArray(notifications.id, request.ids) : undefined,
+          ),
+        )
+        .returning({ id: notifications.id });
+      if (updated.length) await signal(db, person.app, person.tenant, [person.sub]);
+      return { unread: await this.unread(person, db) };
+    });
+  }
+
+  // For the stream: what changed after the last id it sent, oldest first.
+  async after(person: Person, seq: number, limit: number): Promise<{ id: string; seq: number }[]> {
+    return this.database.db
+      .select({ id: notifications.id, seq: notifications.seq })
+      .from(notifications)
+      .where(and(mine(person), sql`${notifications.seq} > ${seq}`))
+      .orderBy(notifications.seq)
+      .limit(limit);
+  }
+
+  async lastSeq(person: Person): Promise<number> {
+    const [row] = await this.database.db
+      .select({ seq: sql<string | null>`max(${notifications.seq})` })
+      .from(notifications)
+      .where(mine(person));
+    return row?.seq ? Number(row.seq) : 0;
+  }
+
+  // An account was deleted in the app: everything notify holds about the
+  // person in that app goes, in every tenant.
+  async forget(app: string, sub: string): Promise<void> {
+    await this.database.db
+      .delete(notifications)
+      .where(and(eq(notifications.app, app), eq(notifications.recipient, sub)));
+  }
+}
+
+function mine(person: Person) {
+  return and(
+    eq(notifications.app, person.app),
+    eq(notifications.tenant, person.tenant),
+    eq(notifications.recipient, person.sub),
+  );
+}
+
+function view(row: Row, type: EventType | undefined, asked: string | undefined, fallback: string): NotificationView {
+  let title = row.type;
+  let body: string | null = null;
+  if (type) {
+    const locale = pickLocale(Object.keys(type.templates), asked, fallback);
+    const texts = type.templates[locale]?.inApp;
+    if (texts) {
+      title = render(texts.title, row.params);
+      body = texts.body ? render(texts.body, row.params) : null;
+    }
+  }
+  return {
+    id: row.id,
+    type: row.type,
+    title,
+    body,
+    href: row.href,
+    read: row.readAt !== null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}

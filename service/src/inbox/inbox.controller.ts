@@ -1,0 +1,56 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Allow, CurrentPerson, type Person, PublisherApp } from '../auth/access.js';
+import {
+  type ListQuery,
+  listQuerySchema,
+  type MarkRead,
+  markReadSchema,
+  type NotificationPage,
+  recipientParamSchema,
+} from './inbox.contract.js';
+import { InboxService } from './inbox.service.js';
+
+// People, through their app's domain: /api/notify/v1/me/* (design, Contract).
+@Controller('v1/me')
+@Allow('person')
+export class InboxController {
+  constructor(private readonly inbox: InboxService) {}
+
+  @Get('notifications')
+  list(
+    @CurrentPerson() person: Person,
+    @Query({ schema: listQuerySchema }) query: ListQuery,
+  ): Promise<NotificationPage> {
+    return this.inbox.list(person, query);
+  }
+
+  @Get('count')
+  async count(@CurrentPerson() person: Person): Promise<{ unread: number }> {
+    return { unread: await this.inbox.unread(person) };
+  }
+
+  @Post('notifications/read')
+  @HttpCode(200)
+  markRead(
+    @CurrentPerson() person: Person,
+    @Body({ schema: markReadSchema }) body: MarkRead,
+  ): Promise<{ unread: number }> {
+    return this.inbox.markRead(person, body);
+  }
+}
+
+// Apps, when an account is deleted.
+@Controller('v1/recipients')
+@Allow('publisher')
+export class RecipientsController {
+  constructor(private readonly inbox: InboxService) {}
+
+  @Delete(':sub')
+  @HttpCode(204)
+  async forget(
+    @PublisherApp() app: string,
+    @Param('sub', { schema: recipientParamSchema }) sub: string,
+  ): Promise<void> {
+    await this.inbox.forget(app, sub);
+  }
+}
