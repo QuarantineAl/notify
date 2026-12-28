@@ -83,8 +83,9 @@ describe('/v1/me with the app token', () => {
           params: { actor: 'Ana', group: `G${i}` },
         },
       });
+      // The worker fans out two events at once, so wait for each before the next to fix the order.
+      await eventually(async () => (await count(token)).body.unread === i + 1);
     }
-    await eventually(async () => (await count(token)).body.unread === 3);
     const page = await call(service.url, 'GET', '/v1/me/notifications?limit=2&locale=sq', { notifyToken: token });
     expect(page.status).toBe(200);
     expect(page.body.items.map((item: { title: string }) => item.title)).toEqual([
