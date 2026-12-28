@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LOCALE } from '../apps/templates.js';
+import { isAppPath } from '../common/app-path.js';
 
 export const listQuerySchema = z
   .object({
@@ -24,6 +25,23 @@ export const markReadSchema = z.union([
 export type MarkRead = z.infer<typeof markReadSchema>;
 
 export const recipientParamSchema = z.string().min(1).max(255);
+
+// POST /v1/notifications/delete: which of the app's notifications go, for
+// everyone who has them. It must say a place, a link or a collapse key, so
+// that no mistake deletes everything.
+export const deleteNotificationsSchema = z
+  .object({
+    // Links starting with this. End it with a / or /groups/1 also means
+    // /groups/12.
+    hrefPrefix: z.string().min(2).max(2000).refine(isAppPath, 'A path on the app, starting with one /').optional(),
+    collapseKey: z.string().min(1).max(300).optional(),
+    // Only those with these params, e.g. the name of who did it.
+    params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  })
+  .strict()
+  .refine((body) => body.hrefPrefix ?? body.collapseKey, 'Needs hrefPrefix or collapseKey');
+
+export type DeleteNotifications = z.infer<typeof deleteNotificationsSchema>;
 
 export interface NotificationView {
   id: string;

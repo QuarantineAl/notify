@@ -33,6 +33,17 @@ export interface Accepted {
   duplicate: boolean;
 }
 
+// POST /v1/notifications/delete. All of what is given must match; it needs
+// `hrefPrefix` or `collapseKey`.
+export interface DeleteNotifications {
+  // Links starting with this. End it with a / or /groups/1 also means
+  // /groups/12.
+  hrefPrefix?: string;
+  collapseKey?: string;
+  // Only those with these params, e.g. the name of who did it.
+  params?: Record<string, ParamValue>;
+}
+
 // PUT /v1/types. `params` is a JSON Schema of a flat object, which
 // z.toJSONSchema() writes for a z.object of strings (with .max()), numbers
 // and booleans.

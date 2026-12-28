@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { channelsSchema, TYPE_NAME } from '../apps/apps.contract.js';
+import { isAppPath } from '../common/app-path.js';
 import { APP_NAME } from '../config.js';
 import { LOCALE } from '../apps/templates.js';
 
@@ -36,12 +37,3 @@ export const postEventSchema = z
   .strict();
 
 export type PostEvent = z.infer<typeof postEventSchema>;
-
-function isAppPath(href: string): boolean {
-  if (!href.startsWith('/') || href.startsWith('//')) return false;
-  for (const char of href) {
-    const code = char.charCodeAt(0);
-    if (code < 0x20 || code === 0x7f || char === '\\') return false;
-  }
-  return new URL(href, 'https://app.invalid').origin === 'https://app.invalid';
-}

@@ -38,6 +38,64 @@ describe('two relays at once', () => {
     await client.end();
   });
 
+  it('drops an event tried again after a newer one for the same line was sent', async () => {
+    const outbox = createOutbox<{ t: { n: number } }>({ app: 'wishora' });
+    const add = (key: string, collapseKey: string, sub: string) =>
+      outbox.enqueue(db, {
+        type: 't',
+        params: { n: 1 },
+        recipients: [{ sub }],
+        idempotencyKey: key,
+        collapseKey,
+        href: '/',
+      });
+    await add('old', 'chat:1', 'ana');
+    await add('old, other person', 'chat:1', 'ben');
+    await add('old, other line', 'chat:2', 'ana');
+    const sent: string[] = [];
+    const answer = { eventId: 'x', duplicate: false };
+    await relayOnce({ db, publish: () => Promise.reject(new Error('down')) });
+    await add('new', 'chat:1', 'ana');
+    const publish = async (event: NotifyEvent) => {
+      sent.push(event.idempotencyKey);
+      return answer;
+    };
+    await pool.query(`update notify_outbox set next_attempt_at = now() + interval '1 hour' where attempts > 0`);
+    await relayOnce({ db, publish });
+    expect(sent).toEqual(['new']);
+    await pool.query(`update notify_outbox set next_attempt_at = now()`);
+    expect(await relayOnce({ db, publish })).toMatchObject({ claimed: 3, sent: 3, retrying: 0 });
+    expect(sent).toEqual(['new', 'old, other person', 'old, other line']);
+    const pending = await pool.query(`select count(*)::int as n from notify_outbox where sent_at is null`);
+    expect(pending.rows[0].n).toBe(0);
+  });
+
+  it('sends an event tried again while the newer one still waits', async () => {
+    const outbox = createOutbox<{ t: { n: number } }>({ app: 'wishora' });
+    const add = (key: string) =>
+      outbox.enqueue(db, {
+        type: 't',
+        params: { n: 1 },
+        recipients: [{ sub: 'cy' }],
+        idempotencyKey: key,
+        collapseKey: 'chat:3',
+        href: '/',
+      });
+    await add('first');
+    await relayOnce({ db, publish: () => Promise.reject(new Error('down')) });
+    await add('second');
+    await pool.query(`update notify_outbox set next_attempt_at = now()`);
+    const sent: string[] = [];
+    await relayOnce({
+      db,
+      publish: async (event) => {
+        sent.push(event.idempotencyKey);
+        return { eventId: 'x', duplicate: false };
+      },
+    });
+    expect(sent).toEqual(['first', 'second']);
+  });
+
   it('never sends one row twice', async () => {
     const outbox = createOutbox<{ t: { n: number } }>({ app: 'wishora' });
     for (let n = 0; n < 300; n++) {

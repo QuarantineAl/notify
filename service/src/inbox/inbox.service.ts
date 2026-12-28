@@ -7,7 +7,7 @@ import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { notifications } from '../db/schema.js';
-import type { ListQuery, MarkRead, NotificationPage, NotificationView } from './inbox.contract.js';
+import type { DeleteNotifications, ListQuery, MarkRead, NotificationPage, NotificationView } from './inbox.contract.js';
 
 type Row = typeof notifications.$inferSelect;
 
@@ -111,6 +111,29 @@ export class InboxService {
     await this.database.db
       .delete(notifications)
       .where(and(eq(notifications.app, app), eq(notifications.recipient, sub)));
+  }
+
+  // In every tenant. Returns how many went; whoever had one hears that
+  // their count changed.
+  async deleteMatching(app: string, { hrefPrefix, collapseKey, params }: DeleteNotifications): Promise<number> {
+    return this.database.transaction(async ({ db }) => {
+      const deleted = await db
+        .delete(notifications)
+        .where(
+          and(
+            eq(notifications.app, app),
+            hrefPrefix ? sql`starts_with(${notifications.href}, ${hrefPrefix})` : undefined,
+            collapseKey ? eq(notifications.collapseKey, collapseKey) : undefined,
+            params ? sql`${notifications.params} @> ${JSON.stringify(params)}::jsonb` : undefined,
+          ),
+        )
+        .returning({ tenant: notifications.tenant, recipient: notifications.recipient });
+      for (const tenant of new Set(deleted.map((row) => row.tenant))) {
+        const people = new Set(deleted.filter((row) => row.tenant === tenant).map((row) => row.recipient));
+        await signal(db, app, tenant, [...people]);
+      }
+      return deleted.length;
+    });
   }
 }
 

@@ -16,3 +16,7 @@ export interface FanOutJob {
 }
 
 export const BATCH = 1_000;
+
+// A job holds names and texts, so once done it goes after an hour (pg-boss
+// would keep it for a week).
+export const DONE_JOB_SECONDS = 3_600;
