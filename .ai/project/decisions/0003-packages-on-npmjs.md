@@ -1,6 +1,6 @@
 # 0003. Publish the client packages on npmjs.org, the image on ghcr.io
 
-- **Status:** Accepted
+- **Status:** Superseded by [0004](0004-packages-on-github-packages.md) (2026-12-28)
 - **Date:** 2026-12-27
 - **Deciders:** project owner (2026-12-27)
 

@@ -40,17 +40,18 @@ cp service/.env.example service/.env && npm run dev -w notify-service   # http:/
 The image and both packages share one version. Bump `version` in `service/package.json`,
 `packages/client/package.json` and `packages/react/package.json`, merge, then push a tag
 `vX.Y.Z` on `main`. `.github/workflows/release.yml` pushes `ghcr.io/quarantineal/notify:X.Y.Z`
-(and `:X.Y`) and publishes both packages to npmjs.org with provenance.
+(and `:X.Y`) and publishes both packages to GitHub Packages with the workflow's own token
+(ADR 0004). Nothing to set up.
 
-Packages are published with npm's trusted publishing, so no npm token is stored. Once, before the
-first release, an owner of the npm organization `quarantineal`:
+To install the packages, point the scope at GitHub Packages and give npm a token that may read
+packages (`GITHUB_TOKEN` with `packages: read` in Actions, a personal token with `read:packages`
+elsewhere):
 
-1. creates the organization on npmjs.org (free for public packages);
-2. for the first version only, adds a repository secret `NPM_TOKEN`: a granular access token that
-   may publish to `@quarantineal`;
-3. after that release, on each package's settings page on npmjs.org, adds a trusted publisher:
-   GitHub Actions, `QuarantineAl/notify`, workflow `release.yml`. Then deletes the `NPM_TOKEN`
-   secret and the token.
+```ini
+# .npmrc
+@quarantineal:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+```
 
 Coding agents and people follow the engineering standards in `.ai/`
 (start with `.ai/instructions.md`); this project's stack, commands and
