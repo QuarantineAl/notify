@@ -67,7 +67,17 @@ await notify.putKeys([publicJwk]); // the keys your /api/auth/notify-token signs
 await startRelay(boss, { db, publish: (event) => notify.publish(event) });
 ```
 
-When an account is deleted: `await notify.deleteRecipient(sub)`.
+When an account is deleted: `await notify.deleteRecipient(sub)` deletes that person's own list. What
+others were told about them by name, or about something that is gone, goes with
+`deleteNotifications`:
+
+```ts
+await notify.deleteNotifications({ hrefPrefix: '/groups/42/', params: { actor: 'Irina' } });
+await notify.deleteNotifications({ hrefPrefix: '/groups/42/' }); // the group itself is gone
+```
+
+Both only reach what notify has already stored. An event sent a moment before may still be on its
+way, so do it a minute later, or twice.
 
 Rows notify refuses for good (an unknown type, params that don't match) get `failed_at` and
 `last_error` and are not sent again. Watch for them, and for the oldest unsent row.

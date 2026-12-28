@@ -47,6 +47,14 @@ describe('races', () => {
     ).toHaveLength(1);
   });
 
+  it('keeps a finished job, which holds names, for an hour only', async () => {
+    await publish({ recipients: [{ sub: 'race-kept' }], idempotencyKey: 'race:kept' });
+    const kept = await rows(`select deletion_seconds from pgboss.job where data->>'recipients' like $1`, [
+      '%race-kept%',
+    ]);
+    expect(kept).toEqual([{ deletion_seconds: 3600 }]);
+  });
+
   it('adds nothing when one fan-out job runs twice at once', async () => {
     const worker = service.app.get(FanOutWorker);
     const job: FanOutJob = {

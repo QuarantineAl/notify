@@ -30,7 +30,8 @@ interface Claimed {
 // (FOR UPDATE SKIP LOCKED, so two relays never take the same row), then
 // sent with no transaction open (TXN-09), oldest first. notify ignores a
 // row sent twice (its idempotency key), so a relay that dies after sending
-// costs nothing.
+// costs nothing. A row tried again after a newer one replaced it is only
+// marked as sent.
 export async function relayOnce(options: RelayOptions): Promise<RelayResult> {
   const batchSize = options.batchSize ?? 100;
   const lockSeconds = options.lockSeconds ?? 60;
@@ -51,7 +52,7 @@ export async function relayOnce(options: RelayOptions): Promise<RelayResult> {
   const result: RelayResult = { claimed: claimed.length, sent: 0, retrying: 0, failed: 0 };
   for (const row of claimed) {
     try {
-      await options.publish(row.event);
+      if (!(await replaced(options.db, row))) await options.publish(row.event);
       await options.db.execute(
         sql`update ${t} set sent_at = now(), locked_until = null, last_error = null where id = ${row.id}`,
       );
@@ -74,6 +75,21 @@ export async function relayOnce(options: RelayOptions): Promise<RelayResult> {
     }
   }
   return result;
+}
+
+// Whether a newer event for the same line (collapse key) of the same people
+// was sent while this one waited to be tried again. notify orders events as
+// they arrive, so sending this one now would put the old text back on top.
+async function replaced(db: AnyPgDatabase, { id, event, attempts }: Claimed): Promise<boolean> {
+  if (attempts < 2 || !event.collapseKey) return false;
+  const newer = await db.execute(sql`
+    select 1 from ${notifyOutbox} as newer, ${notifyOutbox} as this
+    where this.id = ${id} and newer.id > this.id and newer.sent_at is not null
+      and newer.event->>'collapseKey' = this.event->>'collapseKey'
+      and newer.event->>'tenant' is not distinct from this.event->>'tenant'
+      and newer.event->'recipients' = this.event->'recipients'
+    limit 1`);
+  return rowsOf(newer).length > 0;
 }
 
 // 1, 2, 4 … seconds up to the maximum, each between half and all of it, so

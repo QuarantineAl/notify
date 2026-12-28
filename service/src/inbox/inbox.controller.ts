@@ -1,6 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { Allow, CurrentPerson, type Person, PublisherApp } from '../auth/access.js';
 import {
+  type DeleteNotifications,
+  deleteNotificationsSchema,
   type ListQuery,
   listQuerySchema,
   type MarkRead,
@@ -52,5 +54,22 @@ export class RecipientsController {
     @Param('sub', { schema: recipientParamSchema }) sub: string,
   ): Promise<void> {
     await this.inbox.forget(app, sub);
+  }
+}
+
+// Apps, when what notifications are about is gone, or a person they name.
+// A POST, because names don't belong in an address.
+@Controller('v1/notifications')
+@Allow('publisher')
+export class NotificationsController {
+  constructor(private readonly inbox: InboxService) {}
+
+  @Post('delete')
+  @HttpCode(200)
+  async delete(
+    @PublisherApp() app: string,
+    @Body({ schema: deleteNotificationsSchema }) body: DeleteNotifications,
+  ): Promise<{ deleted: number }> {
+    return { deleted: await this.inbox.deleteMatching(app, body) };
   }
 }

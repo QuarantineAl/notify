@@ -3,6 +3,7 @@ export type { NotifyClientOptions, ZitadelTokenOptions } from './client.js';
 export type {
   Accepted,
   Channels,
+  DeleteNotifications,
   NotifyEvent,
   ParamValue,
   PublicJwk,

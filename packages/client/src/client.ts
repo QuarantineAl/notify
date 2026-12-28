@@ -1,4 +1,4 @@
-import type { Accepted, NotifyEvent, PublicJwk, TypesBody } from './contract.js';
+import type { Accepted, DeleteNotifications, NotifyEvent, PublicJwk, TypesBody } from './contract.js';
 
 export interface NotifyClientOptions {
   // notify's address on the internal network, e.g. http://notify-api:3000
@@ -55,6 +55,12 @@ export class NotifyClient {
   // When an account is deleted.
   async deleteRecipient(sub: string): Promise<void> {
     await this.call('DELETE', `/v1/recipients/${encodeURIComponent(sub)}`);
+  }
+
+  // When what they are about is gone, or a person they name. For everyone
+  // who has them.
+  deleteNotifications(which: DeleteNotifications): Promise<{ deleted: number }> {
+    return this.call('POST', '/v1/notifications/delete', which);
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {

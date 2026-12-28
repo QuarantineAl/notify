@@ -49,6 +49,22 @@ describe('NotifyClient', () => {
   });
 });
 
+describe('deleteNotifications', () => {
+  it('sends what to delete in the body, so no name is in an address', async () => {
+    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => json(200, { deleted: 2 }));
+    const client = new NotifyClient({
+      baseUrl: 'http://n',
+      token: async () => 't',
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    const which = { hrefPrefix: '/groups/1/', params: { actor: 'Irina' } };
+    expect(await client.deleteNotifications(which)).toEqual({ deleted: 2 });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect([init!.method, url]).toEqual(['POST', 'http://n/v1/notifications/delete']);
+    expect(JSON.parse(init!.body as string)).toEqual(which);
+  });
+});
+
 describe('zitadelToken', () => {
   it('asks once, shares the answer, and keeps it until near expiry', async () => {
     const fetch = vi.fn(async () => json(200, { access_token: 'abc', expires_in: 3600 }));

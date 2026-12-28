@@ -8,7 +8,7 @@ import type { Database } from '../db/database.js';
 import { idempotencyKeys } from '../db/schema.js';
 import { BOSS, FAN_OUT } from '../jobs/jobs.module.js';
 import type { PostEvent } from './events.contract.js';
-import type { FanOutJob } from './fan-out.js';
+import { DONE_JOB_SECONDS, type FanOutJob } from './fan-out.js';
 
 export interface Accepted {
   eventId: string | null;
@@ -78,7 +78,7 @@ export class EventsService {
         collapseKey: event.collapseKey ?? null,
         once: type.once,
       };
-      await this.boss.send(FAN_OUT, job, { db: executor });
+      await this.boss.send(FAN_OUT, job, { db: executor, deleteAfterSeconds: DONE_JOB_SECONDS });
       return { eventId: row.id, duplicate: false };
     });
   }

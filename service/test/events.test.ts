@@ -176,4 +176,61 @@ describe('POST /v1/events', () => {
     expect(response.status).toBe(204);
     expect(await unread('gone')).toBe(0);
   });
+
+  describe('POST /v1/notifications/delete', () => {
+    const chat = (group: string, actor: string, to: string) =>
+      publish(
+        event({
+          href: `/secret-santa/groups/${group}/open?tab=chat`,
+          params: { actor, group: 'Office' },
+          recipients: [{ sub: to }],
+        }),
+      );
+    const remove = (body: unknown, app: 'wishora' | 'termini' = 'wishora') =>
+      call(service.url, 'POST', '/v1/notifications/delete', { bearer: service.publisher(app), body });
+
+    it('deletes what names someone in one place, for everyone, and nothing else', async () => {
+      await chat('d1', 'Irina', 'd-ana');
+      await chat('d1', 'Irina', 'd-ben');
+      await chat('d1', 'John', 'd-ana');
+      await chat('d12', 'Irina', 'd-ana');
+      await eventually(async () => (await unread('d-ana')) === 3 && (await unread('d-ben')) === 1);
+
+      const irina = { hrefPrefix: '/secret-santa/groups/d1/', params: { actor: 'Irina' } };
+      expect(await remove(irina, 'termini')).toMatchObject({ status: 200, body: { deleted: 0 } });
+      expect(await remove(irina)).toMatchObject({ status: 200, body: { deleted: 2 } });
+      expect(await unread('d-ben')).toBe(0);
+      const left = (await list('d-ana')).items.map((item: { title: string; href: string }) => [item.title, item.href]);
+      expect(left).toEqual([
+        ['Irina wrote in Office', '/secret-santa/groups/d12/open?tab=chat'],
+        ['John wrote in Office', '/secret-santa/groups/d1/open?tab=chat'],
+      ]);
+
+      expect(await remove({ hrefPrefix: '/secret-santa/groups/d1/' })).toMatchObject({ body: { deleted: 1 } });
+      expect(await remove({ hrefPrefix: '/secret-santa/groups/d1/' })).toMatchObject({ body: { deleted: 0 } });
+    });
+
+    it('deletes one line by its collapse key', async () => {
+      await publish(event({ recipients: [{ sub: 'ck' }], collapseKey: 'group.joined:p1' }));
+      await publish(event({ recipients: [{ sub: 'ck' }], collapseKey: 'group.joined:p2' }));
+      await eventually(async () => (await unread('ck')) === 2);
+      expect(await remove({ collapseKey: 'group.joined:p1' })).toMatchObject({ body: { deleted: 1 } });
+      expect(await unread('ck')).toBe(1);
+    });
+
+    it.each([[{}], [{ params: { actor: 'Irina' } }], [{ hrefPrefix: '/' }], [{ hrefPrefix: 'x' }], [{ all: true }]])(
+      'refuses %j, which says no place',
+      async (body) => {
+        expect((await remove(body)).status).toBe(400);
+      },
+    );
+
+    it('is only for apps', async () => {
+      const response = await call(service.url, 'POST', '/v1/notifications/delete', {
+        notifyToken: await tokenFor('d-ana'),
+        body: { hrefPrefix: '/secret-santa/' },
+      });
+      expect(response.status).toBe(401);
+    });
+  });
 });
