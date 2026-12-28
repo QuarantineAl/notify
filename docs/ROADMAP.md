@@ -56,11 +56,11 @@ points there. All were taken by the owner on 2026-12-26.
 | [x] C-1 | platform | C4 Postgres safety settings; fix the `DATABASE_URL_<APP>` comment; the preview comment's rebuild text as an input (Task 4b); release. QuarantineAl/platform#91, released in v1.18.0 (#93), 2026-12-27 | — |
 | [x] C-2 | platform | C6 a database per PR sandbox, `sandbox gc`; release. QuarantineAl/platform#94 (opt-in with `sandbox_db: own`; the app's compose file passes `DATABASE_NAME_<APP>`), released in v1.19.0 (#95), 2026-12-27 | — |
 | [x] C-3 | platform | C5 point-in-time recovery off the server, per-database dumps, `backup drill`; release. QuarantineAl/platform#96 (pgBackRest image built on the server from its own Postgres image; opt-in with `backup pitr-init`), released in v1.20.0 (#97), 2026-12-27 | — |
-| [ ] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2; still runs on SQLite without `DATABASE_HOST` | W-A1–A4 |
-| [ ] W-A6 | wishora | Postgres in CI for e2e and race tests | W-A5 |
-| [ ] D-1 | platform-quarantine | Take the core release with C-1 (and C-2 when out); Wishora `needs_db`, `db_password`, backend on `quarantine-db`; no database settings yet | C-1, W-A5 released to dev |
-| [ ] W-A7 | wishora | Move script (SQLite to Postgres, counts and checksums) | W-A5 |
-| [ ] D-2 | platform-quarantine + wishora | Dev moved to Postgres: settings and data in one step; previews on their own database or schema | D-1, W-A7 |
+| [x] W-A5 | wishora | `pg-core` schema, baseline migration, `pg` driver, advisory-locked migrations, PGlite unit tests, a schema per preview until C-2; still runs on SQLite without `DATABASE_HOST`. QualitechAl/wishora#356, #357, #358, #359, 2026-12-28 | W-A1–A4 |
+| [x] W-A6 | wishora | Postgres in CI for e2e and race tests. QualitechAl/wishora#361, 2026-12-28 | W-A5 |
+| [x] D-1 | platform-quarantine | Take the core release with C-1 (and C-2 when out); Wishora `needs_db`, `db_password`, backend on `quarantine-db`; no database settings yet. QuarantineAl/platform-quarantine#248, #250, 2026-12-28 | C-1, W-A5 released to dev |
+| [x] W-A7 | wishora | Move script (SQLite to Postgres, counts and checksums). QualitechAl/wishora#360, #363, 2026-12-28 | W-A5 |
+| [x] D-2 | platform-quarantine + wishora | Dev moved to Postgres: settings and data in one step; previews on their own database or schema. QuarantineAl/platform-quarantine#251, #254, 2026-12-28 | D-1, W-A7 |
 | [ ] Q-1 | QualitechAl/platform | Take the core release with C-1 and C-3; one restore drill passes; timed rehearsal of the move on the prod server (prod's data never leaves it) | C-1, C-3, D-2 |
 | [ ] Q-2 | QualitechAl/platform + wishora | **Owner** picks the maintenance window; prod cutover (W-A9), database settings added inside the window | Q-1 |
 | [ ] W-A10 | wishora | pg-boss, `wishora-worker`, schedules as jobs, shared rate limits, settings signal | D-2 (on by itself only where `DATABASE_HOST` is set) |
@@ -73,9 +73,9 @@ points there. All were taken by the owner on 2026-12-26.
 | [x] N-2 | notify | Service skeleton: events, types, keys, list, count, read, SSE; `notify-client` and `notify-react`; tests and CI green; image and packages published (public). QuarantineAl/notify#10, #11, released as v0.1.0 (`ghcr.io/quarantineal/notify:0.1.0`, public), 2026-12-27. The npm packages publish once the owner creates the `@quarantineal` npm organization: re-run the release's packages job | N-1 |
 | [x] C-4 | platform | C9 machine users delivered to the caller; C8 SSE through Traefik, measured. QuarantineAl/platform#92 (with `QUARANTINE_PREVIEW`, so previews never load delivered credentials), released in v1.18.0 (#93), 2026-12-27 | — |
 | [x] C-5 | platform | `notify` in the catalog, `/api/notify` ForwardAuth snippet, dashboard; release. QuarantineAl/platform#102 (`NOTIFY_PUBLISHERS` in `settings.env`; the snippet checked on Traefik v3.8.3), released in v1.21.0 (#103), 2026-12-27. The dashboard is not done: notify exports no metrics yet, and that needs OpenTelemetry in notify (a new dependency, for the owner to approve) | N-2, C-4 |
-| [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora` and makes Wishora's signing key; `env_file` for the persistent copy only (previews never reach notify); `/api/notify` labels; `wishora-worker` | C-5, W-A10 |
+| [ ] D-3 | platform-quarantine | notify on dev; **Owner** runs `machine onboard ... --deliver-to wishora` and makes Wishora's signing key; `env_file` for the persistent copy only (previews never reach notify); `/api/notify` labels; `wishora-worker`. Done except `wishora-worker` (waits for W-A10): QuarantineAl/platform-quarantine#249, #255, 2026-12-28 | C-5, W-A10 |
 | [ ] W-B1 | wishora | Outbox, relay, type registration; dual write next to today's table | D-2, D-3 |
-| [ ] W-B2 | wishora | `/api/auth/notify-token` for ForwardAuth (cookie and bearer), public key sent to notify; 401 without a key (previews) | D-3 |
+| [x] W-B2 | wishora | `/api/auth/notify-token` for ForwardAuth (cookie and bearer), public key sent to notify; 401 without a key (previews). QualitechAl/wishora#364, 2026-12-28 | D-3 |
 | [ ] W-B3 | wishora | Backfill unread notifications | W-B1 |
 | [ ] W-B4 | wishora | Website bell and list from notify, SSE instead of the 30 s poll | W-B2, W-B3 |
 | [ ] W-B5 | wishora | Phone app bell and list from notify | W-B4 |
