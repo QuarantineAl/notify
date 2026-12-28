@@ -2,8 +2,9 @@ name: Release
 
 # A version tag (v1.2.3) on main publishes everything at that version: the
 # image ghcr.io/quarantineal/notify and the packages @quarantineal/notify-client
-# and @quarantineal/notify-react on npmjs.org. All three are public, so
-# another organization's builds and servers need no token (ADR 0003).
+# and @quarantineal/notify-react on GitHub Packages (npm.pkg.github.com). The
+# image pulls without a token; installing the packages needs one with
+# read:packages, as GitHub Packages' npm registry asks for any package (ADR 0004).
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -86,9 +87,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # npm's trusted publishing: npmjs.org accepts this workflow's identity,
-      # so no npm token is stored (ADR 0003). Also signs the provenance.
-      id-token: write
+      # GitHub Packages takes the workflow's own token; nothing is stored.
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,21 +97,20 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          registry-url: https://registry.npmjs.org
+          registry-url: https://npm.pkg.github.com
+          scope: '@quarantineal'
       - run: npm ci
       - run: npm run build -w @quarantineal/notify-client -w @quarantineal/notify-react
-      # A package's very first version can't use trusted publishing yet
-      # (npm sets it up on a package that exists): NPM_TOKEN, if the owner
-      # added one for that, is used then and can be deleted afterwards.
+      # No --provenance: npm's provenance is for npmjs.org only.
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
           for name in @quarantineal/notify-client @quarantineal/notify-react; do
             if npm view "$name@$VERSION" version >/dev/null 2>&1; then
               echo "$name@$VERSION is already published"
             else
-              npm publish -w "$name" --access public --provenance
+              npm publish -w "$name"
             fi
           done

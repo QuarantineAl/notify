@@ -23,7 +23,7 @@ Versions installed are read from `package-lock.json`.
 | Jobs | pg-boss (schema `pgboss` in notify's database) | 12.43.0 | `service/src/jobs/` |
 | Tokens | `jose` (app tokens); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
 | Input checks | zod, through Nest's `StandardSchemaValidationPipe` (`@Body({ schema })`) | 4.6.7 | `service/src/**/*.contract.ts` |
-| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on npmjs.org | 0.1.0, one version with the service | `packages/client/`, `packages/react/` |
+| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.1.0, one version with the service | `packages/client/`, `packages/react/` |
 | React package tests | Testing Library, jsdom | @testing-library/react 16.3.3, jsdom 31.3.0 | `packages/react/` |
 | Test tools | Vitest; PGlite for unit tests of queries; a real Postgres 17 for tests that start the service | Vitest 5.1.2, PGlite 0.6.4 | `service/src/**/*.spec.ts`, `service/test/` |
 | Lint and format | oxlint with type-aware rules (oxlint-tsgolint), Prettier | oxlint 1.99.0, oxlint-tsgolint 7.1.2000, Prettier 3.10.3 | repository root |
@@ -41,7 +41,8 @@ Versions installed are read from `package-lock.json`.
 - **Decisions (ADRs):** kept in `.ai/project/decisions/`
   - `0001-one-service-modular-monolith.md` — Accepted
   - `0002-postgres-for-data-jobs-and-signals.md` — Accepted
-  - `0003-packages-on-npmjs.md` — Accepted
+  - `0003-packages-on-npmjs.md` — Superseded by 0004
+  - `0004-packages-on-github-packages.md` — Accepted
 - **Technical-debt register:** `.ai/project/technical-debt.md` (created when the first item is recorded)
 
 ## 4. Folder layout in use
@@ -129,6 +130,5 @@ Technologies in the project with no rule file: Drizzle, PostgreSQL, pg-boss, PGl
 
 ## 11. Open questions
 
-- **Owner:** create the npm organization `quarantineal` on npmjs.org and let `release.yml` publish to it (ADR 0003; the steps are in the README's *Releasing*). Until then the packages cannot be published.
 - Does `expo/fetch` stream server-sent events on both phone platforms? To be confirmed with `packages/react` in N-2; if not, the app refetches on focus and on push.
 - Contacts (recipients without an account) are refused with `contacts-not-supported` until email exists (N-5).
