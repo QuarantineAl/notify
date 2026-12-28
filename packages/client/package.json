@@ -1,6 +1,6 @@
 {
   "name": "@quarantineal/notify-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Publish to notify from an app's back end: outbox table, relay and typed events",
   "license": "Apache-2.0",
   "type": "module",

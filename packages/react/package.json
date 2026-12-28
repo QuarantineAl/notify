@@ -1,6 +1,6 @@
 {
   "name": "@quarantineal/notify-react",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Headless React hooks for notify on the web and in Expo apps: list, unread count, live stream, mark read",
   "license": "Apache-2.0",
   "type": "module",
