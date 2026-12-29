@@ -36,7 +36,7 @@ Versions installed are read from `package-lock.json`.
 
 - **Size:** medium. Real rules (idempotency, collapse keys, one-time types, preferences, retention), about eight feature areas by N-5 and four outside systems (Postgres, Zitadel, then Expo push and SMTP), one team, meant to last.
 - **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api` or `ROLE=worker`, with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
-- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `retention`, `health`. A module is created when its first code is written.
+- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `statistics` (the counts per day), `retention`, `health`. A module is created when its first code is written.
 - **Data access approach:** Drizzle used directly in services; no repositories ([0002](decisions/0002-postgres-for-data-jobs-and-signals.md)).
 - **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP.
 - **Decisions (ADRs):** kept in `.ai/project/decisions/`
@@ -67,6 +67,7 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), the sweep, its texts, people's addresses
 │   ├── preferences/     GET and PUT /v1/me/preferences; /v1/unsubscribe, the one public page
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
+│   ├── statistics/      counts the last eight days every hour, into daily_counts
 │   ├── retention/       nightly pruning
 │   ├── health/          GET /v1/health for the container's health check
 │   ├── common/          errors, validation, signals (used by three or more modules)
