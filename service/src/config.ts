@@ -4,7 +4,12 @@ import { z } from 'zod';
 // stops the process before it serves anything (NEST-07). Secrets have no
 // default (SECRET-11).
 
-export type Role = 'api' | 'worker' | 'all';
+export type Role = 'api' | 'worker' | 'admin' | 'all';
+
+// Ask what a role does, never which role it isn't: the next role would slip in.
+export const servesApi = (role: Role): boolean => ['api', 'all'].includes(role);
+export const works = (role: Role): boolean => ['worker', 'all'].includes(role);
+export const servesAdmin = (role: Role): boolean => ['admin', 'all'].includes(role);
 
 export interface DatabaseConfig {
   host: string;
@@ -40,15 +45,14 @@ export interface EmailConfig {
   login: { user: string; password: string } | null;
   // The address emails come from; each app adds its own name.
   from: string;
-  // notify's own public address, for the unsubscribe links.
-  publicUrl: string;
 }
 
 export interface Config {
   role: Role;
   port: number;
   database: DatabaseConfig;
-  // Only the api checks machine users; the worker never needs these.
+  // The api checks machine users and the page checks logins; the worker never
+  // needs these.
   oidc: OidcConfig | null;
   // Zitadel machine user id → the one app it may publish as.
   publishers: ReadonlyMap<string, string>;
@@ -58,13 +62,20 @@ export interface Config {
   email: EmailConfig | null;
   // Signs the unsubscribe links (worker) and checks them (api).
   unsubscribeSecret: string | null;
+  // notify's own public address, without a trailing slash.
+  publicUrl: string | null;
+  // What an unsubscribe link is made of. Null when either part is missing.
+  mailLinks: { publicUrl: string; unsubscribeSecret: string } | null;
+  // Encrypt the secrets entered on the page. The previous key is only set
+  // while the key is being changed (ADR 0005).
+  settingsKeys: { current: string; previous: string | null } | null;
 }
 
 const port = z.coerce.number().int().min(1).max(65535);
 const text = z.string().trim().min(1);
 
 const envSchema = z.object({
-  ROLE: z.enum(['api', 'worker', 'all']).default('api'),
+  ROLE: z.enum(['api', 'worker', 'admin', 'all']).default('api'),
   PORT: port.default(3000),
   DATABASE_HOST: text,
   DATABASE_PORT: port.default(5432),
@@ -91,6 +102,8 @@ const envSchema = z.object({
   NOTIFY_SMTP_FROM: z.email().optional(),
   NOTIFY_PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
   NOTIFY_UNSUBSCRIBE_SECRET: z.string().min(32).optional(),
+  NOTIFY_SETTINGS_KEY: z.string().min(32).optional(),
+  NOTIFY_SETTINGS_KEY_PREVIOUS: z.string().min(32).optional(),
 });
 type Env = z.infer<typeof envSchema>;
 
@@ -106,7 +119,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid settings: ${problems.join('; ')}`);
   }
   const e = parsed.data;
-  const servesApi = e.ROLE !== 'worker';
+  if (servesAdmin(e.ROLE) && (!e.NOTIFY_PUBLIC_URL || !e.NOTIFY_SETTINGS_KEY)) {
+    throw new Error('Invalid settings: NOTIFY_PUBLIC_URL and NOTIFY_SETTINGS_KEY are required for ROLE admin or all');
+  }
+  const publicUrl = e.NOTIFY_PUBLIC_URL?.replace(/\/+$/, '') ?? null;
+  const unsubscribeSecret = e.NOTIFY_UNSUBSCRIBE_SECRET ?? null;
   return {
     role: e.ROLE,
     port: e.PORT,
@@ -118,13 +135,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       password: e.DATABASE_PASSWORD,
       poolMax: e.DATABASE_POOL_MAX,
     },
-    oidc: servesApi ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET, e.OIDC_PROJECT_ID) : null,
-    publishers: servesApi ? readPublishers(e.NOTIFY_PUBLISHERS) : new Map(),
+    oidc:
+      servesApi(e.ROLE) || servesAdmin(e.ROLE)
+        ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET, e.OIDC_PROJECT_ID)
+        : null,
+    publishers: servesApi(e.ROLE) ? readPublishers(e.NOTIFY_PUBLISHERS) : new Map(),
     push: e.NOTIFY_EXPO_ACCESS_TOKEN
       ? { accessToken: e.NOTIFY_EXPO_ACCESS_TOKEN, url: e.NOTIFY_EXPO_URL, perSecond: e.NOTIFY_EXPO_PER_SECOND }
       : null,
-    email: e.ROLE === 'api' ? null : readEmail(e),
-    unsubscribeSecret: e.NOTIFY_UNSUBSCRIBE_SECRET ?? null,
+    email: works(e.ROLE) ? readEmail(e) : null,
+    unsubscribeSecret,
+    publicUrl,
+    mailLinks: publicUrl && unsubscribeSecret ? { publicUrl, unsubscribeSecret } : null,
+    settingsKeys: e.NOTIFY_SETTINGS_KEY
+      ? { current: e.NOTIFY_SETTINGS_KEY, previous: e.NOTIFY_SETTINGS_KEY_PREVIOUS ?? null }
+      : null,
   };
 }
 
@@ -152,14 +177,13 @@ function readEmail(e: Env): EmailConfig | null {
         ? { user: e.NOTIFY_SMTP_USER, password: e.NOTIFY_SMTP_PASSWORD }
         : null,
     from: e.NOTIFY_SMTP_FROM,
-    publicUrl: e.NOTIFY_PUBLIC_URL.replace(/\/+$/, ''),
   };
 }
 
 function readOidc(issuer?: string, clientId?: string, clientSecret?: string, projectId?: string): OidcConfig {
   if (!issuer || !clientId || !clientSecret || !projectId) {
     throw new Error(
-      'Invalid settings: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_PROJECT_ID are required for ROLE api or all',
+      'Invalid settings: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_PROJECT_ID are required for ROLE api, admin or all',
     );
   }
   return { issuer: issuer.replace(/\/+$/, ''), clientId, clientSecret, projectId };

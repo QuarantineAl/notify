@@ -260,6 +260,10 @@ export class AppKey {
 export const PUBLISHERS = { wishora: 'machine-wishora', termini: 'machine-termini' } as const;
 
 const UNSUBSCRIBE_SECRET = randomBytes(32).toString('hex');
+// One for all roles of a run, as they share it in a real installation.
+const SETTINGS_KEY = randomBytes(32).toString('hex');
+// Only goes into links: the service's real port is not known yet here.
+const PUBLIC_URL = 'https://notify.example.test';
 
 export interface Harness {
   app: INestApplication;
@@ -294,10 +298,12 @@ export async function startService(
           security: 'none',
           login: null,
           from: 'mail@example.test',
-          publicUrl: 'https://notify.example.test',
         }
       : null,
     unsubscribeSecret: UNSUBSCRIBE_SECRET,
+    publicUrl: PUBLIC_URL,
+    mailLinks: { publicUrl: PUBLIC_URL, unsubscribeSecret: UNSUBSCRIBE_SECRET },
+    settingsKeys: { current: SETTINGS_KEY, previous: null },
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, ['warn', 'error']);
