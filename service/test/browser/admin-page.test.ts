@@ -415,7 +415,7 @@ describe('Settings', () => {
     ).toBe(1);
     // One message, not three.
     expect(await email.getByText('Needed again').count()).toBe(0);
-    expect(await email.getByRole('status', { includeHidden: true }).textContent()).toBe('');
+    expect(await email.locator('.notice').count()).toBe(0);
     expect(await email.getByLabel('Mail server').inputValue()).toBe('smtp.other.test');
     await visited.looksRight();
   });
@@ -426,6 +426,35 @@ describe('Settings', () => {
     await email.getByRole('button', { name: 'Save' }).click();
     await email.getByText('Enter the mail server.').waitFor();
     expect(await hasFocus(email.getByLabel('Mail server'))).toBe(true);
+    await visited.looksRight();
+  });
+
+  // The focus doesn't move then, so a screen reader has nothing to read out.
+  it.each([
+    ['the page finds it', 'Mail server', 'Enter the mail server.', false],
+    ['the service refuses it', 'Password', 'Needed the first time, and when the server, port or user changes', true],
+  ])('says that nothing was saved when Enter is pressed in the wrong field: %s', async (_who, label, message, sent) => {
+    if (sent) await saveMail();
+    const visited = await start('/settings');
+    visited.expected.add('422');
+    const email = section(visited, 'Email');
+    const field = email.getByLabel(label);
+    if (sent) await email.getByLabel('Mail server').fill('smtp.other.test');
+    const status = email.getByRole('status', { includeHidden: true });
+    await field.focus();
+    // Each time: the same words again are only read out when they are put in anew.
+    for (let times = 1; times <= 2; times++) {
+      await status.evaluate((element: any) => element.firstElementChild?.setAttribute('data-old', ''));
+      await field.press('Enter');
+      await status.locator('p:not([data-old])').waitFor({ state: 'attached' });
+      expect(await status.textContent()).toBe('Not saved. See the marked field.');
+      expect(await hasFocus(field)).toBe(true);
+    }
+    await email.getByText(message).waitFor();
+    // Only for who can't see the field's own message.
+    expect((await status.locator('p').boundingBox())?.width).toBeLessThanOrEqual(1);
+    // It would say that the password may stay empty.
+    if (sent) expect(await field.getAttribute('placeholder')).toBeNull();
     await visited.looksRight();
   });
 

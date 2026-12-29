@@ -67,6 +67,9 @@ await notify.putKeys([publicJwk]); // the keys your /api/auth/notify-token signs
 await startRelay(boss, { db, publish: (event) => notify.publish(event) });
 ```
 
+A type's name alone must never tell a secret: notify keeps the names in its counts, and its owner's
+page is going to show which types a person was sent, though never the text.
+
 ### The daily email
 
 A type with `email: 'digest'` in its `channels` goes in one email a day at most, with what the

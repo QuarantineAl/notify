@@ -31,7 +31,12 @@ const WORDS = {
 interface Result {
   good: boolean;
   text: string;
+  // Only for a screen reader: everyone else sees it at the fields.
+  unseen?: true;
 }
+
+// When the focus is already in the wrong field, going there says nothing.
+const NOT_SAVED: Result = { good: false, text: 'Not saved. See the marked field.', unseen: true };
 
 interface ChannelFormProps {
   channel: ChannelView & { channel: 'email' | 'push' };
@@ -96,10 +101,9 @@ export function ChannelForm(props: ChannelFormProps) {
       if (testing.current?.signal.aborted) return;
       const wrong = error instanceof ApiError ? error.fields : {};
       const names = Object.keys(wrong);
-      // Said at the fields. Only what has none is said below.
-      if (!names.length || names.some((name) => !form.current?.elements.namedItem(name))) {
-        setResult({ good: false, text: messageOf(error) });
-      }
+      // Shown at the fields. Only what has none is shown below.
+      const hasNoField = !names.length || names.some((name) => !form.current?.elements.namedItem(name));
+      setResult(hasNoField ? { good: false, text: messageOf(error) } : NOT_SAVED);
       showErrors(wrong);
     } finally {
       setDoing(null);
@@ -111,7 +115,9 @@ export function ChannelForm(props: ChannelFormProps) {
     if (doing) return;
     const wrong = check();
     if (Object.keys(wrong).length) {
-      setResult(null);
+      // Taken out first: the same words again are read out only when new.
+      flushSync(() => setResult(null));
+      setResult(NOT_SAVED);
       showErrors(wrong);
       return;
     }
@@ -160,7 +166,10 @@ export function ChannelForm(props: ChannelFormProps) {
         {trouble && <Notice kind="bad">{trouble}</Notice>}
         {children(errors)}
         {/* Always there, so that a reader hears what is put into it. */}
-        <div role="status">{result && <Notice kind={result.good ? 'good' : 'bad'}>{result.text}</Notice>}</div>
+        <div role="status">
+          {result?.unseen && <p className="unseen">{result.text}</p>}
+          {result && !result.unseen && <Notice kind={result.good ? 'good' : 'bad'}>{result.text}</Notice>}
+        </div>
         <div className="actions">
           <Button type="submit" look="main" busy={doing === 'save' && 'Saving…'} disabled={isOther(doing, 'save')}>
             Save

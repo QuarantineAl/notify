@@ -8,7 +8,9 @@ Apps decide *who* is told *what*; notify stores, delivers, retries and
 tracks. Each organization runs its own copy next to its apps, as a catalog
 app of [the platform](https://github.com/QuarantineAl/platform).
 
-Being built (roadmap steps N-1 and N-2). Start here:
+The bell, phone push and the daily email are released (0.4.0). The first part
+of [the owner's page](#the-owners-page) is built, for 0.5.0: it waits for its
+merge and runs nowhere yet. Start here:
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): every step across all repositories,
   in order, with what is done.
@@ -77,8 +79,11 @@ roles need, so also `NOTIFY_SETTINGS_KEY` and `NOTIFY_PUBLIC_URL`.
 | `NOTIFY_EXPO_ACCESS_TOKEN` | optional, `worker` | The token for phone pushes, if it isn't entered on the page |
 
 **Don't start 0.5.0 for the first time during the nightly database backup.** It
-changes a table the backup is reading. It waits for the backup to finish,
-without a limit, and new events wait behind it.
+changes a table the backup is reading, so it waits until the backup is done.
+Until then every new event waits too, and fails after 10 seconds with a 500.
+When as many wait as there are connections (`DATABASE_POOL_MAX`), the bell
+fails as well. Events in the outbox of `@quarantineal/notify-client` are sent
+later. An app that calls the API directly must send them again itself.
 
 ## The owner's page
 
@@ -105,13 +110,18 @@ of `ROLE=admin`, and give no other way in from outside. The proxy must:
    and strip any `Authorization` header the browser sent itself.
 3. Pass on `Origin` and `Content-Type` as they are. Changes are only taken
    from the address in `NOTIFY_PUBLIC_URL`, so that must be the page's address.
+4. Answer the two addresses the page links to. oauth2-proxy has them already:
+   `/oauth2/start?rd=<path>` signs in and comes back to that path, and
+   `/oauth2/sign_out` signs out.
 
 `/v1/unsubscribe` on the same address must go to `ROLE=api` instead, without a
 login: people open it from an email.
 
 In Zitadel, the people who may use the page need the role `notify:admin` in
 notify's project. The ID token must hold their roles, and their confirmed
-email address for *Send me a test*, which goes only there.
+email address for *Send me a test*, which goes only there. Taking the role
+away counts once the person's ID token runs out or they sign in again, so let
+ID tokens live 12 hours at most.
 
 notify checks the token itself on every request, with Zitadel's public keys,
 so `ROLE=admin` must be able to reach `OIDC_ISSUER`. It ignores headers that
@@ -123,10 +133,18 @@ could send one.
 1. Make a new key, for example with `openssl rand -hex 32`. For both `admin`
    and `worker`, put it in `NOTIFY_SETTINGS_KEY` and the old one in
    `NOTIFY_SETTINGS_KEY_PREVIOUS`.
-2. Restart both. The worker encrypts what is saved again, with the new key.
+2. Start both again with the new values. Only restarting a container keeps its
+   old variables: it has to be made anew. The worker then encrypts what is
+   saved again, with the new key.
 3. If something was saved on the page in between, restart the worker once
    more. Not sure? Do it, it does no harm.
-4. Only now remove `NOTIFY_SETTINGS_KEY_PREVIOUS`, and restart both.
+4. Look in the worker's log. `Encrypted 2 saved secret(s) again, with the
+   current key` (or another number) means it is done. With `Saved secrets could
+   not be encrypted with the new key`, the old key is still needed: solve what
+   the line says and restart the worker. Neither line means there was nothing
+   left to encrypt.
+5. Only now remove `NOTIFY_SETTINGS_KEY_PREVIOUS`, and start both again with
+   the new values.
 
 If the old key goes too early, the page says "The saved secret can't be
 opened" and that channel stops sending. Put the old key back as `PREVIOUS`

@@ -111,7 +111,8 @@ export function EmailForm({ saved, channel, worker, myAddress, reload }: EmailFo
                   {...text('password')}
                   type="password"
                   autoComplete="new-password"
-                  placeholder={saved ? 'Saved. Leave empty to keep it' : undefined}
+                  // Not beside an error, which says that it is needed.
+                  placeholder={saved && !errors.password ? 'Saved. Leave empty to keep it' : undefined}
                 />
               )}
             </Field>
