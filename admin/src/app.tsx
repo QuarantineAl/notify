@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type Path, path } from './address.js';
 import { access, api } from './api.js';
 import { Button } from './components/button.js';
@@ -71,9 +71,12 @@ function useMyAddress(): string | null {
 }
 
 function RoleNeeded() {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div className="headline">
-      <PageTitle page="No access">You may not open this page</PageTitle>
+      <PageTitle page="No access" ref={heading}>
+        You may not open this page
+      </PageTitle>
       <p>
         Your login works, but it lacks the role <code>notify:admin</code>. Whoever manages the logins can give it to
         you. Then sign out and in again.

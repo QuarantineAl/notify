@@ -1,6 +1,9 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import type { Browser, Route } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BUILT_PAGE } from '../../src/admin/page.js';
 import { ChannelStatus } from '../../src/channel-status/channel-status.service.js';
 import { FAILURES } from '../../src/common/failures.js';
 import type { Database } from '../../src/db/database.js';
@@ -90,14 +93,27 @@ const failing = (failureCode: string, since = minutesAgo(130)) => ({
   failingSince: since,
 });
 
+it('carries the licenses of what is built into it', async () => {
+  const [packages, icons] = await Promise.all(
+    ['license.md', 'tabler-license.txt'].map((name) => readFile(join(BUILT_PAGE, name), 'utf8')),
+  );
+  expect(
+    [...packages!.matchAll(/^## (\S+) - /gm)].map(([, name]) => name).toSorted((a, b) => a!.localeCompare(b!)),
+  ).toEqual(['react', 'react-dom', 'scheduler']);
+  expect(packages!.match(/Permission is hereby granted/g)).toHaveLength(3);
+  expect(icons).toMatch(/Paweł Kuna[^]*Permission is hereby granted/);
+});
+
 describe('Overview', () => {
   it('says that everything is working', async () => {
-    await report();
+    const lastSuccessAt = minutesAgo(3);
+    await report({ push: { lastSuccessAt } });
     const visited = await start('/');
     await heading(visited, 'Everything is working').waitFor();
+    expect(await visited.page.getByRole('status').allInnerTexts()).toEqual(['Everything is working']);
     expect(await visited.page.title()).toBe('Overview - notify');
     expect(await section(visited, 'Channels').getByRole('listitem').count()).toBe(3);
-    expect(await section(visited, 'Channels').innerText()).toContain(clock(minutesAgo(3)));
+    expect(await section(visited, 'Channels').innerText()).toContain(clock(lastSuccessAt));
     expect(await visited.page.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBe('page');
     expect(await visited.page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
       'Overview',
@@ -114,16 +130,26 @@ describe('Overview', () => {
     const text = await visited.page.getByRole('main').innerText();
     expect(text).toContain(FAILURES.UNAUTHORIZED!.meaning);
     expect(text).toContain(clock(since));
+    // Read out: the first line, without its button.
+    expect(await visited.page.getByRole('status').allInnerTexts()).toEqual(['Push is failing']);
     await visited.looksRight();
 
     await visited.page.getByRole('link', { name: 'Replace the token' }).click();
     await heading(visited, 'Settings').waitFor();
     expect(new URL(visited.page.url()).pathname).toBe('/settings');
     expect(await visited.page.title()).toBe('Settings - notify');
-    await expect.poll(() => hasFocus(heading(visited, 'Settings'))).toBe(true);
+    // It leads to the channel, below the bar.
+    const push = section(visited, 'Push').getByRole('heading', { name: 'Push' });
+    await expect.poll(() => hasFocus(push)).toBe(true);
+    const { y } = (await push.boundingBox())!;
+    expect(y).toBeGreaterThan(56);
+    expect(y).toBeLessThan(200);
 
     await visited.page.goBack();
     await heading(visited, 'Push is failing').waitFor();
+    await visited.page.getByRole('link', { name: 'Settings' }).click();
+    await expect.poll(() => hasFocus(heading(visited, 'Settings'))).toBe(true);
+    expect(new URL(visited.page.url()).hash).toBe('');
   });
 
   it('says when the worker was not seen for five minutes', async () => {
@@ -132,6 +158,17 @@ describe('Overview', () => {
     const visited = await start('/');
     await heading(visited, 'The worker does not answer').waitFor();
     expect(await visited.page.getByRole('main').innerText()).toContain('12 min ago');
+    // What the rows say is as old as that.
+    expect(await section(visited, 'Channels').getByText('Last known: working').count()).toBe(3);
+    await visited.looksRight();
+  });
+
+  it('says that a saved account cannot send without its variable', async () => {
+    await saveMail();
+    await report({ email: { variables: false, missing: 'NOTIFY_PUBLIC_URL' } });
+    const visited = await start('/');
+    await heading(visited, "Email can't be sent").waitFor();
+    expect(await visited.page.getByRole('main').innerText()).toContain('the variable NOTIFY_PUBLIC_URL');
     await visited.looksRight();
   });
 
@@ -180,6 +217,7 @@ describe('Overview', () => {
     broken = false;
     await button(visited, 'Try again').click();
     await heading(visited, 'Everything is working').waitFor();
+    await expect.poll(() => hasFocus(heading(visited, 'Everything is working'))).toBe(true);
   });
 
   it('asks again every 30 seconds, and keeps the old answer when that fails', async () => {
@@ -317,6 +355,50 @@ describe('Settings, with a worker', () => {
 });
 
 describe('Settings', () => {
+  it.each(['Email', 'Push'])('opens at %s when the address says so', async (name) => {
+    const visited = await start(`/settings#${name.toLowerCase()}`);
+    await expect.poll(() => hasFocus(section(visited, name).getByRole('heading', { name }))).toBe(true);
+  });
+
+  it('forgets a first account once it is removed', async () => {
+    const visited = await start('/settings');
+    const email = section(visited, 'Email');
+    await email.getByLabel('Mail server').fill(ACCOUNT.host);
+    await email.getByLabel('User').fill(ACCOUNT.user);
+    await email.getByLabel('Password').fill('x');
+    await email.getByLabel('Emails come from').fill(ACCOUNT.from);
+    await email.getByRole('button', { name: 'Save' }).click();
+    await email.getByRole('button', { name: 'Remove' }).click();
+    await visited.page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await email.getByText('Nothing is saved here.').waitFor();
+    expect(await email.getByLabel('Mail server').inputValue()).toBe('');
+  });
+
+  it('knows what is saved when it could not be read again', async () => {
+    await saveMail();
+    const visited = await start('/settings');
+    const email = section(visited, 'Email');
+    const from = email.getByLabel('Emails come from');
+    const test = button(visited, 'Send me a test');
+    await from.fill('other@example.test');
+    expect(await test.isDisabled()).toBe(true);
+    // Back to what is saved: nothing to save first.
+    await from.fill(ACCOUNT.from);
+    await email.getByLabel('Password').fill('x');
+    await email.getByLabel('Password').fill('');
+    expect(await test.isDisabled()).toBe(false);
+
+    await from.fill('other@example.test');
+    visited.expected.add('500');
+    await visited.page.route('**/admin/api/settings', (route) => route.fulfill({ status: 500, json: {} }));
+    await email.getByRole('button', { name: 'Save' }).click();
+    await email.getByRole('status').getByText('Saved.').waitFor();
+    await visited.page.getByText('This may be out of date.').waitFor();
+    expect(await from.inputValue()).toBe('other@example.test');
+    expect(await visited.page.getByText('Save first').count()).toBe(0);
+    expect(await test.isDisabled()).toBe(false);
+  });
+
   it('shows a refusal at its field and goes there, and forgets nothing', async () => {
     await saveMail();
     const visited = await start('/settings');
@@ -330,7 +412,10 @@ describe('Settings', () => {
     expect(await password.getAttribute('aria-invalid')).toBe('true');
     expect(
       await password.evaluate((field: any) => field.ariaDescribedByElements.map((one: any) => one.id).length),
-    ).toBe(2);
+    ).toBe(1);
+    // One message, not three.
+    expect(await email.getByText('Needed again').count()).toBe(0);
+    expect(await email.getByRole('status', { includeHidden: true }).textContent()).toBe('');
     expect(await email.getByLabel('Mail server').inputValue()).toBe('smtp.other.test');
     await visited.looksRight();
   });
@@ -452,6 +537,7 @@ describe('Settings', () => {
     }
     await section(visited, 'Email').waitFor();
     await section(visited, 'History').getByText('Nothing yet').waitFor();
+    await expect.poll(() => hasFocus(heading(visited, 'Settings'))).toBe(true);
   });
 
   it('shows the history 20 at a time', async () => {
@@ -466,6 +552,7 @@ describe('Settings', () => {
     await button(visited, 'Show older').click();
     await eventually(async () => (await entries.count()) === 25);
     expect(await button(visited, 'Show older').count()).toBe(0);
+    expect(await hasFocus(entries.nth(20))).toBe(true);
     await visited.looksRight();
   });
 });

@@ -16,19 +16,19 @@ interface FieldProps {
 
 export function Field({ label, hint, error, children }: FieldProps) {
   const id = useId();
-  const described = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(' ');
+  // One message at a time: an error says more than the hint.
+  const message = error || hint;
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': described || undefined })}
-      {error && (
-        <p id={`${id}-error`} className="small bad">
-          {error}
-        </p>
-      )}
-      {hint && (
-        <p id={`${id}-hint`} className="small">
-          {hint}
+      {children({
+        id,
+        'aria-invalid': error ? true : undefined,
+        'aria-describedby': message ? `${id}-message` : undefined,
+      })}
+      {message && (
+        <p id={`${id}-message`} className={error ? 'small bad' : 'small'}>
+          {message}
         </p>
       )}
     </div>

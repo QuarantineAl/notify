@@ -1,5 +1,5 @@
 import type { ChannelState } from '../../../service/src/admin/admin.contract.js';
-import { STATE_NAMES } from '../words.js';
+import { STATE_NAMES, type Worker } from '../words.js';
 import { Icon, type IconName } from './icon.js';
 
 const LOOKS: Record<ChannelState, { icon: IconName; color: string }> = {
@@ -10,14 +10,24 @@ const LOOKS: Record<ChannelState, { icon: IconName; color: string }> = {
   unreadable: { icon: 'bad', color: 'bad' },
 };
 
-// Always an icon and a word, never only a color. Until a worker has reported
-// (`known`), what the service says about a channel means nothing.
-export function State({ state, known }: { state: ChannelState; known: boolean }) {
-  const { icon, color } = known ? LOOKS[state] : { icon: 'waiting' as const, color: 'mute' };
+// Always an icon and a word, never only a color. Until a worker has reported,
+// what the service says about a channel means nothing; once it is gone, it is
+// only what was true then.
+export function State({ state, worker }: { state: ChannelState; worker: Worker }) {
+  if (worker === 'never seen') {
+    return (
+      <span className="state mute">
+        <Icon name="waiting" />
+        Waiting for the worker
+      </span>
+    );
+  }
+  const { icon, color } = LOOKS[state];
+  const isOld = worker === 'gone';
   return (
-    <span className={`state ${color}`}>
+    <span className={`state ${isOld ? 'mute' : color}`}>
       <Icon name={icon} />
-      {known ? STATE_NAMES[state] : 'Waiting for the worker'}
+      {isOld ? `Last known: ${STATE_NAMES[state].toLowerCase()}` : STATE_NAMES[state]}
     </span>
   );
 }

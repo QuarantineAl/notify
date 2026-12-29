@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelState, ChannelView, HistoryEntry } from '../../service/src/admin/admin.contract.js';
 import { FAILURES } from '../../service/src/common/failures.js';
-import { ago, failureText, headline, historyText, time, when } from './words.js';
+import { ago, failureText, headline, historyText, missingText, time, when } from './words.js';
 
 const now = new Date('2026-12-29T12:00:00Z');
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
@@ -43,6 +43,18 @@ describe('the first line of the Overview', () => {
       "Push and email can't be sent",
       true,
     ],
+    [
+      'one is saved, but a variable is missing',
+      view(works, channel('email', 'off', { missing: 'NOTIFY_PUBLIC_URL' })),
+      "Email can't be sent",
+      true,
+    ],
+    [
+      'a variable is missing, but nothing is saved',
+      view(works, channel('email', 'off', { missing: 'NOTIFY_PUBLIC_URL', source: null })),
+      'Everything that is set up is working',
+      false,
+    ],
     ['the worker was just seen', view(works, mailWorks, minutesAgo(5)), 'Everything is working', false],
     ['the worker is gone', view(works, mailWorks, minutesAgo(5.1)), 'The worker does not answer', true],
     ['there never was one', view(works, mailWorks, null), 'Waiting for the worker', false],
@@ -56,6 +68,12 @@ describe('the first line of the Overview', () => {
     ]);
     expect(view(works, failing('email', 'mail-refused')).problems).toMatchObject([
       { action: 'Check the mail account' },
+    ]);
+  });
+
+  it('names the variable that is missing', () => {
+    expect(view(works, channel('email', 'off', { missing: 'NOTIFY_PUBLIC_URL' })).problems).toEqual([
+      { channel: 'email', text: missingText('email', 'NOTIFY_PUBLIC_URL'), action: null },
     ]);
   });
 

@@ -2,13 +2,14 @@ import { useState } from 'react';
 import type { ChannelView, PutEmail, SettingsView } from '../../../service/src/admin/admin.contract.js';
 import { api, type FieldErrors } from '../api.js';
 import { Field } from '../components/field.js';
-import { time } from '../words.js';
+import { time, type Worker } from '../words.js';
 import { ChannelForm } from './channel-form.js';
 
 type Values = Required<PutEmail>;
 
 const EMPTY: Values = { host: '', port: 587, user: '', password: '', from: '' };
 const PORTS: Record<PutEmail['port'], string> = { 587: '587 (STARTTLS)', 465: '465 (TLS)', 2525: '2525 (STARTTLS)' };
+const NAMES = Object.keys(EMPTY) as (keyof Values)[];
 const NEEDED: [keyof Values, string][] = [
   ['host', 'Enter the mail server.'],
   ['user', 'Enter the user.'],
@@ -18,36 +19,37 @@ const NEEDED: [keyof Values, string][] = [
 interface EmailFormProps {
   saved: SettingsView['email']['saved'];
   channel: ChannelView;
-  workerKnown: boolean;
+  worker: Worker;
   // The confirmed one in the login, where a test goes.
   myAddress: string | null;
   reload: () => Promise<boolean>;
 }
 
-export function EmailForm({ saved, channel, workerKnown, myAddress, reload }: EmailFormProps) {
+export function EmailForm({ saved, channel, worker, myAddress, reload }: EmailFormProps) {
   // Only what was typed. The rest is what is saved, also after a refresh.
   const [typed, setTyped] = useState<Partial<Values>>({});
-  const values: Values = { ...EMPTY, ...(saved && fromSaved(saved)), ...typed };
+  // What was saved after `over` was read, until the service is asked again:
+  // every answer brings a new `channel`.
+  const [sent, setSent] = useState<{ over: ChannelView; values: Partial<Values> } | null>(null);
+  const newest = sent?.over === channel ? sent.values : saved && fromSaved(saved);
+  const unchanged: Values = { ...EMPTY, ...newest };
+  const values: Values = { ...unchanged, ...typed };
   const type = (change: Partial<Values>) => setTyped((old) => ({ ...old, ...change }));
 
   const check = (): FieldErrors => Object.fromEntries(NEEDED.filter(([name]) => !String(values[name]).trim()));
 
   const save = async () => {
     // A phone's keyboard likes to add a space.
-    await api.saveEmail({ ...values, host: values.host.trim(), from: values.from.trim() });
-    // The password is saved, so nothing here keeps it.
-    forgetSent(['password']);
-    // The rest only once the new saved values are there to take over.
-    if (await reload()) forgetSent(Object.keys(values));
-  };
-
-  // Not what was typed since.
-  const forgetSent = (names: string[]) =>
+    const account = { ...values, host: values.host.trim(), from: values.from.trim() };
+    await api.saveEmail(account);
+    // Nothing here keeps the password.
+    setSent({ over: channel, values: { ...account, password: '' } });
+    // Not what was typed since.
     setTyped((now) =>
-      Object.fromEntries(
-        Object.entries(now).filter(([name, value]) => !names.includes(name) || value !== values[name as keyof Values]),
-      ),
+      Object.fromEntries(Object.entries(now).filter(([name, value]) => value !== values[name as keyof Values])),
     );
+    await reload();
+  };
 
   const text = (name: 'host' | 'user' | 'password' | 'from') => ({
     name,
@@ -60,9 +62,9 @@ export function EmailForm({ saved, channel, workerKnown, myAddress, reload }: Em
   return (
     <ChannelForm
       channel={{ ...channel, channel: 'email' }}
-      workerKnown={workerKnown}
+      worker={worker}
       isSaved={saved !== null}
-      isChanged={Object.keys(typed).length > 0}
+      isChanged={NAMES.some((name) => values[name] !== unchanged[name])}
       noTest={
         myAddress ? null : 'A test goes only to the confirmed address in your own login, and your login has none.'
       }

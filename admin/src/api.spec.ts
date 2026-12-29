@@ -69,6 +69,12 @@ describe('api', () => {
     expect(access.get()).toBe('login-ended');
   });
 
+  it('says that nothing was changed only of a change', async () => {
+    fetched.mockImplementation(async () => html(200));
+    expect((await problem(api.me())).message).not.toContain('Nothing was changed');
+    expect((await problem(api.remove('push'))).message).toContain('Nothing was changed');
+  });
+
   it('knows when the login lacks the role', async () => {
     fetched.mockResolvedValue(json(403, { code: 'admin-role-needed', message: 'The role is needed' }));
     expect(await problem(api.me())).toMatchObject({ kind: 'role-needed' });
@@ -101,7 +107,7 @@ describe('api', () => {
   it('gives up on a slow answer', async () => {
     fetched.mockImplementation(silence);
     expect(await problem(api.me(undefined, 20))).toMatchObject({
-      kind: 'failed',
+      kind: 'too-slow',
       message: expect.stringContaining('too long'),
     });
   });
@@ -112,6 +118,13 @@ describe('api', () => {
     const asked = api.me(left.signal);
     left.abort();
     await expect(asked).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('waits no longer for the answer of a test than its limit', async () => {
+    fetched.mockResolvedValueOnce(json(202, { id: 'test-1' })).mockImplementation(silence);
+    const started = Date.now();
+    expect(await api.test('email', undefined, 1_100)).toBe('no-answer');
+    expect(Date.now() - started).toBeLessThan(3_000);
   });
 
   describe('a test', () => {

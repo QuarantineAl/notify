@@ -11,8 +11,9 @@ import type {
 } from '../../service/src/admin/admin.contract.js';
 import { createValue } from './value.js';
 
-// The only file that talks to the service. The two are built and released
-// together, so the types of its answers are taken as they are.
+// The only file that talks to the service. Its answers aren't checked at run
+// time (rule FETS-02): page and API ship in one image, so the types they
+// share can't differ between them.
 
 const TIMEOUT_MS = 15_000;
 const LOOK_EVERY_MS = 1_000;
@@ -20,7 +21,7 @@ const TEST_LIMIT_MS = 30_000;
 
 export type FieldErrors = Record<string, string>;
 
-type Kind = 'login-ended' | 'role-needed' | 'refused' | 'failed';
+type Kind = 'login-ended' | 'role-needed' | 'refused' | 'too-slow' | 'failed';
 
 // Everything that can go wrong with a request. The message is for the reader.
 export class ApiError extends Error {
@@ -67,12 +68,19 @@ export const api = {
     const { body } = await request('POST', 'tests', { body: { channel } satisfies PostTest, signal });
     const { id } = body as TestAsked;
     const until = Date.now() + limitMs;
-    while (Date.now() < until) {
+    for (;;) {
       await pause(LOOK_EVERY_MS, signal);
-      const test = await read<TestView>(`tests/${id}`, signal);
-      if (test.state === 'done') return { code: test.code };
+      const left = until - Date.now();
+      if (left <= 0) return 'no-answer';
+      try {
+        const test = await read<TestView>(`tests/${id}`, signal, Math.min(left, TIMEOUT_MS));
+        if (test.state === 'done') return { code: test.code };
+      } catch (error) {
+        // Cut short by the limit, not slow by itself.
+        if (left < TIMEOUT_MS && error instanceof ApiError && error.kind === 'too-slow') return 'no-answer';
+        throw error;
+      }
     }
-    return 'no-answer';
   },
 };
 
@@ -110,22 +118,19 @@ async function request(
   } catch (error) {
     // Whoever asked has left, so there is nobody to tell.
     if (signal?.aborted) throw error;
-    throw new ApiError(
-      'failed',
-      timeout.aborted
-        ? 'notify took too long to answer. Try again.'
-        : "notify can't be reached. Check your connection and try again.",
-    );
+    throw timeout.aborted
+      ? new ApiError('too-slow', 'notify took too long to answer. Try again.')
+      : new ApiError('failed', "notify can't be reached. Check your connection and try again.");
   }
   if (response.ok && (isJson || response.status === 204)) {
     return { body: answer, date: new Date(response.headers.get('date') ?? Date.now()) };
   }
-  throw problemOf(response, isJson ? answer : null);
+  throw problemOf(method, response, isJson ? answer : null);
 }
 
 // `answer` is null when it isn't the service's: then the login proxy or
 // another one in front of it has answered.
-function problemOf({ type, status }: Response, answer: unknown): ApiError {
+function problemOf(method: string, { type, status }: Response, answer: unknown): ApiError {
   if (status >= 500) {
     return new ApiError(
       'failed',
@@ -134,7 +139,7 @@ function problemOf({ type, status }: Response, answer: unknown): ApiError {
   }
   if (type === 'opaqueredirect' || status === 401 || answer === null) {
     access.set('login-ended');
-    return new ApiError('login-ended', 'Your login has ended. Nothing was changed.');
+    return new ApiError('login-ended', `Your login has ended.${method === 'GET' ? '' : ' Nothing was changed.'}`);
   }
   const {
     code,

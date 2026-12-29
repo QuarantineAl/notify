@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'rea
 import { flushSync } from 'react-dom';
 import type { ChannelView } from '../../../service/src/admin/admin.contract.js';
 import { failureMeaning } from '../../../service/src/common/failures.js';
+import { part } from '../address.js';
 import { api, ApiError, type FieldErrors } from '../api.js';
 import { Button } from '../components/button.js';
 import { Dialog } from '../components/dialog.js';
@@ -9,7 +10,8 @@ import { Notice } from '../components/notice.js';
 import { Section } from '../components/section.js';
 import { State } from '../components/state.js';
 import { messageOf } from '../use-answer.js';
-import { CHANNEL_NAMES, failureText } from '../words.js';
+import { useValue } from '../value.js';
+import { CHANNEL_NAMES, failureText, missingText, type Worker } from '../words.js';
 
 const WORDS = {
   email: {
@@ -33,8 +35,8 @@ interface Result {
 
 interface ChannelFormProps {
   channel: ChannelView & { channel: 'email' | 'push' };
-  // Before the first worker reported, only what is saved here is known.
-  workerKnown: boolean;
+  // Before the first one reported, only what is saved here is known.
+  worker: Worker;
   isSaved: boolean;
   // Something was typed and not saved yet.
   isChanged: boolean;
@@ -53,9 +55,10 @@ interface ChannelFormProps {
 
 // What the mail account and the Expo token have in common: save, test, remove.
 export function ChannelForm(props: ChannelFormProps) {
-  const { channel: view, workerKnown, isSaved, isChanged, worked, check, save, reload, children } = props;
+  const { channel: view, worker, isSaved, isChanged, worked, check, save, reload, children } = props;
   const channel = view.channel;
   const words = WORDS[channel];
+  const workerKnown = worker !== 'never seen';
   const [doing, setDoing] = useState<'save' | 'test' | 'remove' | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -65,6 +68,14 @@ export function ChannelForm(props: ChannelFormProps) {
   const testing = useRef<AbortController>(null);
   // Leaving the page stops looking for a test's answer.
   useEffect(() => () => testing.current?.abort(), []);
+
+  // The address leads here, like the Overview's buttons.
+  const isAsked = useValue(part) === `#${channel}`;
+  useEffect(() => {
+    if (!isAsked) return;
+    title.current?.scrollIntoView();
+    title.current?.focus({ preventScroll: true });
+  }, [isAsked]);
 
   const showErrors = (wrong: FieldErrors) => {
     // The messages have to be there when the focus arrives.
@@ -83,8 +94,13 @@ export function ChannelForm(props: ChannelFormProps) {
       setResult(await work());
     } catch (error) {
       if (testing.current?.signal.aborted) return;
-      setResult({ good: false, text: messageOf(error) });
-      if (error instanceof ApiError) showErrors(error.fields);
+      const wrong = error instanceof ApiError ? error.fields : {};
+      const names = Object.keys(wrong);
+      // Said at the fields. Only what has none is said below.
+      if (!names.length || names.some((name) => !form.current?.elements.namedItem(name))) {
+        setResult({ good: false, text: messageOf(error) });
+      }
+      showErrors(wrong);
     } finally {
       setDoing(null);
     }
@@ -137,7 +153,7 @@ export function ChannelForm(props: ChannelFormProps) {
     <Section
       title={CHANNEL_NAMES[channel]}
       titleRef={title}
-      aside={<State state={view.state} known={workerKnown || isSaved} />}
+      aside={<State state={view.state} worker={!workerKnown && isSaved ? 'seen' : worker} />}
     >
       <form ref={form} className="panel pad form" noValidate onSubmit={submit}>
         <p className="small">{inUse(view, workerKnown)}</p>
@@ -197,7 +213,7 @@ function inUse({ channel, source }: ChannelFormProps['channel'], workerKnown: bo
 // What is wrong with the channel now, and what to do.
 function troubleWith({ channel, state, missing, failure }: ChannelFormProps['channel'], workerKnown: boolean) {
   if (!workerKnown) return null;
-  if (missing) return `${CHANNEL_NAMES[channel]} stays off until notify-worker has the variable ${missing}.`;
+  if (missing) return missingText(channel, missing);
   if (state === 'unreadable') return failureMeaning('unreadable');
   return state === 'failing' ? failureText(failure) : null;
 }

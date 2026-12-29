@@ -2,16 +2,17 @@ import { useState } from 'react';
 import type { ChannelView } from '../../../service/src/admin/admin.contract.js';
 import { api, type FieldErrors } from '../api.js';
 import { Field } from '../components/field.js';
+import type { Worker } from '../words.js';
 import { ChannelForm } from './channel-form.js';
 
 interface PushFormProps {
   saved: boolean;
   channel: ChannelView;
-  workerKnown: boolean;
+  worker: Worker;
   reload: () => Promise<boolean>;
 }
 
-export function PushForm({ saved, channel, workerKnown, reload }: PushFormProps) {
+export function PushForm({ saved, channel, worker, reload }: PushFormProps) {
   const [accessToken, setAccessToken] = useState('');
 
   const check = (): FieldErrors => (accessToken.trim() ? {} : { accessToken: 'Enter the token.' });
@@ -26,7 +27,7 @@ export function PushForm({ saved, channel, workerKnown, reload }: PushFormProps)
   return (
     <ChannelForm
       channel={{ ...channel, channel: 'push' }}
-      workerKnown={workerKnown}
+      worker={worker}
       isSaved={saved}
       isChanged={accessToken !== ''}
       worked={() => 'Expo accepts the token.'}

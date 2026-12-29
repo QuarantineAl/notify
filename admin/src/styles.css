@@ -402,8 +402,19 @@ section > .button {
 }
 
 @media (width >= 720px) {
+  /* The rows share the columns, so a long state makes room in all of them. */
+  .list.columns {
+    display: grid;
+    grid-template-columns: auto minmax(8rem, auto) minmax(0, 1fr) auto;
+  }
+
   .list.columns > li {
-    grid-template-columns: 11rem 8rem minmax(0, 1fr) auto;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .list.columns .name {
+    width: 11rem;
   }
 
   .list.columns .detail,
@@ -469,6 +480,13 @@ section > .button {
 .form {
   display: grid;
   gap: 1.25rem;
+}
+
+/* Three of them don't fit beside each other on a phone. */
+@media (width < 480px) {
+  .form .actions {
+    display: grid;
+  }
 }
 
 /* The status line, as long as it has nothing to say. */

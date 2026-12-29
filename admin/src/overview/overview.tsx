@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { ChannelView } from '../../../service/src/admin/admin.contract.js';
 import { api } from '../api.js';
 import { AnswerProblem } from '../components/answer-problem.js';
@@ -8,11 +9,12 @@ import { PageTitle } from '../components/page-title.js';
 import { Section } from '../components/section.js';
 import { State } from '../components/state.js';
 import { useAnswer } from '../use-answer.js';
-import { ago, CHANNEL_NAMES, headline, when } from '../words.js';
+import { ago, CHANNEL_NAMES, headline, when, type Worker, workerOf } from '../words.js';
 
 const REFRESH_MS = 30_000;
 
 export function Overview() {
+  const heading = useRef<HTMLHeadingElement>(null);
   const answer = useAnswer(api.channels, REFRESH_MS);
   const { data } = answer;
   const { title, bad, text, problems } = data
@@ -22,11 +24,14 @@ export function Overview() {
   return (
     <>
       {/* Always the same elements, so that the title keeps the focus. */}
-      <div className={bad ? 'headline alert' : 'headline'} role="status">
-        <PageTitle page="Overview">
-          {bad && <Icon name="bad" />}
-          {title}
-        </PageTitle>
+      <div className={bad ? 'headline alert' : 'headline'}>
+        {/* Read out when it changes. The rest isn't: it counts minutes. */}
+        <div role="status">
+          <PageTitle page="Overview" ref={heading}>
+            {bad && <Icon name="bad" />}
+            {title}
+          </PageTitle>
+        </div>
         {text && <p>{text}</p>}
         {problems.map((problem) => (
           <div key={problem.channel} className="cause">
@@ -34,15 +39,15 @@ export function Overview() {
               {problems.length > 1 && <strong>{CHANNEL_NAMES[problem.channel]}: </strong>}
               {problem.text}
             </p>
-            {problem.action && (
-              <Link className="button main" href="/settings">
+            {problem.action && problem.channel !== 'bell' && (
+              <Link className="button main" href={`/settings#${problem.channel}`}>
                 {problem.action}
               </Link>
             )}
           </div>
         ))}
       </div>
-      <AnswerProblem answer={answer} />
+      <AnswerProblem answer={answer} title={heading} />
       {data && (
         <Section
           title="Channels"
@@ -52,7 +57,7 @@ export function Overview() {
         >
           <List columns>
             {data.channels.map((channel) => (
-              <ChannelRow key={channel.channel} channel={channel} known={data.workerSeenAt !== null} />
+              <ChannelRow key={channel.channel} channel={channel} worker={workerOf(data)} />
             ))}
           </List>
         </Section>
@@ -61,7 +66,8 @@ export function Overview() {
   );
 }
 
-function ChannelRow({ channel, known }: { channel: ChannelView; known: boolean }) {
+function ChannelRow({ channel, worker }: { channel: ChannelView; worker: Worker }) {
+  const known = worker !== 'never seen';
   const name = CHANNEL_NAMES[channel.channel];
   return (
     <li>
@@ -69,15 +75,15 @@ function ChannelRow({ channel, known }: { channel: ChannelView; known: boolean }
         <Icon name={channel.channel} />
         {name}
       </span>
-      <State state={channel.state} known={known} />
+      <State state={channel.state} worker={worker} />
       {known && (
         <span className="detail small">
           <Detail channel={channel} />
         </span>
       )}
       {/* A missing variable can't be set on this page. */}
-      {known && channel.state === 'off' && !channel.missing && (
-        <Link className="button action" href="/settings">
+      {known && channel.state === 'off' && !channel.missing && channel.channel !== 'bell' && (
+        <Link className="button action" href={`/settings#${channel.channel}`}>
           Set up <span className="unseen">{name}</span>
         </Link>
       )}

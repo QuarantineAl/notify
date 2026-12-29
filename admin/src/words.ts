@@ -4,6 +4,14 @@ import type { Channels } from './api.js';
 
 const WORKER_GONE_MS = 5 * 60_000;
 
+// How much the channels' states say: the worker writes them.
+export type Worker = 'never seen' | 'seen' | 'gone';
+
+export function workerOf({ workerSeenAt, answeredAt }: Channels): Worker {
+  if (!workerSeenAt) return 'never seen';
+  return answeredAt.getTime() - new Date(workerSeenAt).getTime() > WORKER_GONE_MS ? 'gone' : 'seen';
+}
+
 export const CHANNEL_NAMES: Record<Channel, string> = { bell: 'Bell', push: 'Push', email: 'Email' };
 
 export const STATE_NAMES: Record<ChannelState, string> = {
@@ -60,7 +68,8 @@ export interface Headline {
   problems: Problem[];
 }
 
-export function headline({ workerSeenAt, answeredAt, channels }: Channels): Headline {
+export function headline(view: Channels): Headline {
+  const { workerSeenAt, answeredAt, channels } = view;
   const plain = { bad: false, text: null, problems: [] };
   if (!workerSeenAt) {
     return {
@@ -69,7 +78,7 @@ export function headline({ workerSeenAt, answeredAt, channels }: Channels): Head
       text: 'notify-worker sends everything, and it has not reported yet. It does as soon as it runs.',
     };
   }
-  if (answeredAt.getTime() - new Date(workerSeenAt).getTime() > WORKER_GONE_MS) {
+  if (workerOf(view) === 'gone') {
     return {
       ...plain,
       title: 'The worker does not answer',
@@ -77,15 +86,10 @@ export function headline({ workerSeenAt, answeredAt, channels }: Channels): Head
       text: `It was last seen ${ago(workerSeenAt, answeredAt)}. Nothing is sent until notify-worker runs again. Look in its log.`,
     };
   }
-  const broken = channels.filter(({ state }) => state === 'failing' || state === 'unreadable');
+  const broken = channels.filter((one) => one.state === 'failing' || cannotSend(one));
   if (broken.length) {
     const names = inWords(broken.map(({ channel }) => (channel === 'bell' ? 'the bell' : channel)));
-    // An unreadable secret isn't a failure to send: nothing was tried.
-    const verb = broken.some(({ state }) => state === 'unreadable')
-      ? "can't be sent"
-      : broken.length > 1
-        ? 'are failing'
-        : 'is failing';
+    const verb = broken.some(cannotSend) ? "can't be sent" : broken.length > 1 ? 'are failing' : 'is failing';
     return { ...plain, title: capital(`${names} ${verb}`), bad: true, problems: broken.map(problemOf) };
   }
   const untested = channels.filter(({ state }) => state === 'untested');
@@ -101,7 +105,13 @@ export function headline({ workerSeenAt, answeredAt, channels }: Channels): Head
   return { ...plain, title: allOn ? 'Everything is working' : 'Everything that is set up is working' };
 }
 
-function problemOf({ channel, state, failure }: ChannelView): Problem {
+// Something is saved, but nothing is even tried with it.
+const cannotSend = ({ state, source, missing }: ChannelView): boolean =>
+  state === 'unreadable' || (state === 'off' && source === 'page' && missing !== null);
+
+function problemOf({ channel, state, missing, failure }: ChannelView): Problem {
+  // Only whoever runs notify can set it, not Settings.
+  if (state === 'off' && missing) return { channel, text: missingText(channel, missing), action: null };
   if (state === 'unreadable') {
     return {
       channel,
@@ -111,6 +121,9 @@ function problemOf({ channel, state, failure }: ChannelView): Problem {
   }
   return { channel, text: failureText(failure), action: actionFor(channel, failure?.code) };
 }
+
+export const missingText = (channel: Channel, variable: string): string =>
+  `${CHANNEL_NAMES[channel]} stays off until notify-worker has the variable ${variable}.`;
 
 // Since when it fails, and what that means.
 export function failureText(failure: ChannelView['failure']): string {
