@@ -296,6 +296,45 @@ describe('whether each channel works', () => {
       expect(await channel('push')).toMatchObject({ state: 'failing', failure: { code: 'MismatchSenderId' } });
     });
 
+    describe('a receipt after the token was changed', () => {
+      const wrongKeys = { status: 'error', message: 'no', details: { error: 'InvalidCredentials' } };
+      const age = (name: string) =>
+        rows(`update deliveries set updated_at = now() - interval '16 minutes' where recipient = $1`, [name]);
+      const outcome = async (name: string) =>
+        (await rows('select status, error from deliveries where recipient = $1', [name]))[0];
+
+      it.each([
+        ['old-refused', wrongKeys, { status: 'failed', error: 'InvalidCredentials' }],
+        ['old-ok', { status: 'ok' }, { status: 'delivered', error: null }],
+      ])('is saved, but says nothing about the new token when the push is older (%s)', async (name, receipt, saved) => {
+        await push(name);
+        await age(name);
+        await page.savePush(expo.accessToken);
+        expo.receipts.set(`ticket-${token(name)}-/e`, receipt);
+        quiet('warn');
+        await service.app.get(PushWorker).checkReceipts();
+        expect(await outcome(name)).toEqual(saved);
+        expect(await channel('push')).toMatchObject({ state: 'untested', failure: null, lastSuccessAt: null });
+      });
+
+      it.each([
+        ['since-refused', wrongKeys, { state: 'failing', failure: { code: 'InvalidCredentials' } }],
+        ['since-ok', { status: 'ok' }, { state: 'working', failure: null }],
+      ])('counts when the push was sent since (%s)', async (name, receipt, expected) => {
+        await page.savePush(expo.accessToken);
+        await rows(`update push_settings set changed_at = now() - interval '1 hour'`);
+        await push(name);
+        await age(name);
+        // Only the receipt is to say how the channel does.
+        await rows('delete from channel_status');
+        await status.beat();
+        expo.receipts.set(`ticket-${token(name)}-/e`, receipt);
+        quiet('warn');
+        await service.app.get(PushWorker).checkReceipts();
+        expect(await channel('push')).toMatchObject(expected);
+      });
+    });
+
     it('fails when Expo refuses to give the receipts', async () => {
       await push('no-receipts');
       await rows(`update deliveries set updated_at = now() - interval '16 minutes' where recipient = 'no-receipts'`);

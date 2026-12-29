@@ -219,7 +219,7 @@ export class PushWorker implements OnApplicationBootstrap {
     let last: string | undefined;
     for (;;) {
       const sent = await this.database.db
-        .select({ id: deliveries.id, ticket: deliveries.providerId })
+        .select({ id: deliveries.id, ticket: deliveries.providerId, sentAt: deliveries.updatedAt })
         .from(deliveries)
         .where(
           and(
@@ -243,9 +243,15 @@ export class PushWorker implements OnApplicationBootstrap {
           return [receipt.error ? { id, status: 'failed', error: receipt.error } : { id, status: 'delivered' }];
         }),
       );
+      // A push from before the last change went out with another token. One
+      // whose job started before the change and ended after it still counts.
+      const ofThisToken = sent.filter(({ sentAt }) => sentAt >= sender.settingsAt);
       await this.report(
         sender.settingsAt,
-        [...receipts.values()].map((receipt) => receipt.error),
+        ofThisToken.flatMap(({ ticket }) => {
+          const receipt = receipts.get(ticket as string);
+          return receipt ? [receipt.error] : [];
+        }),
       );
       if (sent.length < MAX_RECEIPTS) return;
       last = sent.at(-1)?.id;

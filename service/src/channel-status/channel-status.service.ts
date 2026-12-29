@@ -23,7 +23,8 @@ export class ChannelStatus {
     private readonly settings: SettingsService,
   ) {}
 
-  // Written once a minute at most, unless the channel was failing.
+  // Changes the row once a minute at most, unless the channel was failing or
+  // its settings are newer. The other times it only locks it for a moment.
   async worked(channel: Channel, settingsAt: Date): Promise<void> {
     await this.orLog(`That ${channel} works`, () =>
       this.database.db
@@ -70,8 +71,9 @@ export class ChannelStatus {
   // the results.
   async beat(): Promise<void> {
     await this.orLog('That the worker runs', () =>
-      // A transaction's now() is its start. So something saved while this
-      // looks is newer than seen_at, and not called unreadable by mistake.
+      // A transaction's now() is its start, so what is saved from then on is
+      // newer than seen_at. A save that began just before and isn't committed
+      // yet is missed: the channel can show unreadable until the next beat.
       this.database.transaction(async ({ db }) => {
         const mail = await this.settings.mail(db);
         const push = await this.settings.push(db);
