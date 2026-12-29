@@ -36,6 +36,9 @@ These go beyond the design's words, or change them a little.
 7. **`Config.publicUrl` is a field of its own** (built in Task 1): the page needs its address even without the unsubscribe secret, and `mailLinks` is null then.
 8. **The worker gets `AdminLog` without `AdminModule`** (Task 7), so that it never serves the history.
 
+9. **The mail password is bound to its server and user** too, not only to its name (Task 4): the api writes to the same database, and must not be able to send the password somewhere else.
+10. **No mail or push connection is kept between jobs** (Task 5): nodemailer opens one per mail anyway.
+
 ## Review Focus
 
 1. The password field is left empty but the server, port or user changed: refused with a clear message, nothing saved. (Task 4)
@@ -216,7 +219,7 @@ export class SettingsService {
 | `PUT /admin/api/settings/push` | `{ accessToken }`, strict | 204 |
 | `DELETE /admin/api/settings/email` and `/push` | `{}` | 204 |
 
-- [ ] **Step 1: Write the failing tests.** `secret-box.spec.ts`: opens what it sealed; two seals of one text differ; null for another key, a changed byte, or the other name; opens with the previous key and says it isn't current. `settings.test.ts`:
+- [x] **Step 1: Write the failing tests.** `secret-box.spec.ts`: opens what it sealed; two seals of one text differ; null for another key, a changed byte, or the other name; opens with the previous key and says it isn't current. `settings.test.ts`:
 
 ```ts
 it.each(['host', 'port', 'user'])('wants the password again when the %s changes', async (field) => {
@@ -227,10 +230,10 @@ it.each(['host', 'port', 'user'])('wants the password again when the %s changes'
 
   And: saving without a password the first time is `password-needed`; changing only `from` keeps the password; port 25 is 400; a saved password is in no answer, no log line and not in the table as text; the history names the changed fields and no values; removing gives `saved: null` and keeps the row; after a key change with `NOTIFY_SETTINGS_KEY_PREVIOUS` the worker's start seals again and the old key can go; without any fitting key `mail()` is `unreadable`, also when variables are set.
 
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** AES-256-GCM, key by HKDF-SHA-256 from the variable (info `notify settings`), 12 random bytes as nonce, the name as additional data, stored as `base64url(nonce + tag + text)`. The key's mark: the first 8 hex characters of the SHA-256 of the variable. Saving: one transaction, the row locked, the change and its history row together. An unreadable password counts as missing, so it is asked for.
-- [ ] **Step 4: Run them.** Expected: PASS.
-- [ ] **Step 5: Commit** `Save the mail account and the Expo token, encrypted`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** AES-256-GCM, key by HKDF-SHA-256 from the variable (info `notify settings`), 12 random bytes as nonce, the name as additional data, stored as `base64url(nonce + tag + text)`. The key's mark: the first 8 hex characters of the SHA-256 of the variable. Saving: one transaction, the row locked, the change and its history row together. An unreadable password counts as missing, so it is asked for.
+- [x] **Step 4: Run them.** Expected: PASS.
+- [x] **Step 5: Commit** `Save the mail account and the Expo token, encrypted`.
 
 ### Task 5: The worker uses the settings
 
@@ -267,17 +270,17 @@ An unknown code gets "notify does not know this code. Look it up in the worker's
 
 nodemailer's codes: `EAUTH` is `mail-login-refused`; `EPROTOCOL`, `ECONNECTION`, `ESOCKET`, `ETIMEDOUT`, `EDNS` and `ETLS` are `mail-unreachable`; the rest `mail-refused`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - An account saved on the page while the worker runs is used by the next digest, with no restart. The same for the token and the next push. The page's account wins over the variables.
   - Email off: a sweep makes no digest and moves no mark. A digest that waits when it is switched off ends `skipped`, with `digest_seq` as before and `digest_at` null. Switched on again, the person gets one email with that news.
   - Push off: an event makes no delivery; one that waits ends `skipped`.
   - The first failed attempt saves its code while the row is still `pending`, and the code stays when the attempts run out.
-  - Two digests in a row use one connection setup; a changed row makes a new one.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Both workers always register their queues and schedules. Each job asks `SettingsService` once. `PushQueue.add` asks with the transaction's own `db`: a second connection inside a transaction could use up the pool. `giveUp` keeps a code that is there and writes `gave-up` only when there is none. Switching off reuses `giveUp`'s way of giving the mark back, with `digest_at` null.
-- [ ] **Step 4: Change two existing tests to the real code**, since each has one refused attempt before it gives up: `push.test.ts` "says so when the retries run out" expects `DOWN`, `digest.test.ts` "says it the next day" expects `mail-refused`. `FakeExpo` answers a wrong token with `AUTHENTICATION_ERROR`.
-- [ ] **Step 5: Run `npm run test:db`.** Expected: PASS.
-- [ ] **Step 6: Commit** `Use the settings from the page, without a restart`.
+  - A changed row counts from the next job on.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Both workers always register their queues and schedules. Each job asks `SettingsService` once. `PushQueue.add` asks with the transaction's own `db`: a second connection inside a transaction could use up the pool. `giveUp` keeps a code that is there and writes `gave-up` only when there is none. Switching off reuses `giveUp`'s way of giving the mark back, with `digest_at` null.
+- [x] **Step 4: Change two existing tests to the real code**, since each has one refused attempt before it gives up: `push.test.ts` "says so when the retries run out" expects `DOWN`, `digest.test.ts` "says it the next day" expects `mail-refused`. `FakeExpo` answers a wrong token with `AUTHENTICATION_ERROR`.
+- [x] **Step 5: Run `npm run test:db`.** Expected: PASS.
+- [x] **Step 6: Commit** `Use the settings from the page, without a restart`.
 
 ### Task 6: Whether each channel works
 
@@ -298,11 +301,11 @@ export class ChannelStatus {
 //   missing: string | null, failure: { code, since } | null, lastSuccessAt: string | null }[] }
 ```
 
-- [ ] **Step 1: Write the failing tests.** `channelState`, a table of cases: no row and nothing saved is `off`; saved a moment ago with an older status is `untested`; success then failure is `failing` since the first failure of the row; failure then success is `working`; removed with variables set is `untested`; `unreadable` wins. In `channel-status.test.ts`: a refused login makes email `failing` with `mail-login-refused`, and two more failures don't move `since`; saving again makes it `untested`; **a result that comes with an older `settingsAt` changes nothing**; one dead phone doesn't make push `failing`; ten successes in a minute write the row once; a fan-out that fails for the last time makes the bell `failing`, and the next event `working`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** One upsert each, with the rule in its `where`: ignore an older `settings_at`; a newer one starts afresh; a success writes only if the last is a minute old or the channel was failing. The fan-out worker asks pg-boss for `includeMetadata` and reports a failure only at `retryCount >= retryLimit`. The bell's `settingsAt` is always 1970-01-01. The heartbeat is a timer in the worker (60 s, and once at start), stopped on shutdown. A status that can't be written is logged and never fails the job.
-- [ ] **Step 4: Run them.** Expected: PASS.
-- [ ] **Step 5: Commit** `Know whether the bell, push and email work`.
+- [x] **Step 1: Write the failing tests.** `channelState`, a table of cases: no row and nothing saved is `off`; saved a moment ago with an older status is `untested`; success then failure is `failing` since the first failure of the row; failure then success is `working`; removed with variables set is `untested`; `unreadable` wins. In `channel-status.test.ts`: a refused login makes email `failing` with `mail-login-refused`, and two more failures don't move `since`; saving again makes it `untested`; **a result that comes with an older `settingsAt` changes nothing**; one dead phone doesn't make push `failing`; ten successes in a minute write the row once; a fan-out that fails for the last time makes the bell `failing`, and the next event `working`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** One upsert each, with the rule in its `where`: ignore an older `settings_at`; a newer one starts afresh; a success writes only if the last is a minute old or the channel was failing. The fan-out worker asks pg-boss for `includeMetadata` and reports a failure only at `retryCount >= retryLimit`. The bell's `settingsAt` is always 1970-01-01. The heartbeat is a timer in the worker (60 s, and once at start), stopped on shutdown. A status that can't be written is logged and never fails the job.
+- [x] **Step 4: Run them.** Expected: PASS.
+- [x] **Step 5: Commit** `Know whether the bell, push and email work`.
 
 ### Task 7: Tests from the page
 
@@ -318,12 +321,12 @@ export class ExpoPush { check(): Promise<void> } // getReceipts for one made-up 
 // GET  /admin/api/tests/<id>        -> { state: 'waiting' } | { state: 'done', code: string | null }
 ```
 
-- [ ] **Step 1: Write the failing tests.** The email test goes to the admin's own confirmed address and nobody else, says `This is a test from notify.`, and gives `code: null`; a wrong password gives `mail-login-refused`; an admin without a confirmed address gets 422 `no-confirmed-address`; the push check sends no message (`FakeExpo.requests` stays empty) and gives `AUTHENTICATION_ERROR` for a wrong token; a channel that is off gives 422 `channel-off`; the sixth test within ten minutes gives 422 `too-many-tests`, also when six are asked for at once; another admin's test id gives 404; the job's data holds no address; a test that works makes the channel `working`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Asking writes the history row and sends the job in one transaction, after `pg_advisory_xact_lock` on the admin's id for the limit. The job's id is the history row's id; the handler returns `{ code }` and never throws for a refused test, so `getJobById` holds the answer. The mail connection for a test waits 20 s at most.
-- [ ] **Step 4: Run them.** Expected: PASS.
-- [ ] **Step 5: Write the test over all answers.** Fill every table with marked values (`SECRET-…` for password, token, text, param, link, another person's address), call every `/admin/api` route, and expect no answer or log line to contain `SECRET-`. Expected: PASS.
-- [ ] **Step 6: Commit** `Test the mail account and the Expo token from the page`.
+- [x] **Step 1: Write the failing tests.** The email test goes to the admin's own confirmed address and nobody else, says `This is a test from notify.`, and gives `code: null`; a wrong password gives `mail-login-refused`; an admin without a confirmed address gets 422 `no-confirmed-address`; the push check sends no message (`FakeExpo.requests` stays empty) and gives `AUTHENTICATION_ERROR` for a wrong token; a channel that is off gives 422 `channel-off`; the sixth test within ten minutes gives 422 `too-many-tests`, also when six are asked for at once; another admin's test id gives 404; the job's data holds no address; a test that works makes the channel `working`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Asking writes the history row and sends the job in one transaction, after `pg_advisory_xact_lock` on the admin's id for the limit. The job's id is the history row's id; the handler returns `{ code }` and never throws for a refused test, so `getJobById` holds the answer. The mail connection for a test waits 20 s at most.
+- [x] **Step 4: Run them.** Expected: PASS.
+- [x] **Step 5: Write the test over all answers.** Fill every table with marked values (`SECRET-…` for password, token, text, param, link, another person's address), call every `/admin/api` route, and expect no answer or log line to contain `SECRET-`. Expected: PASS.
+- [x] **Step 6: Commit** `Test the mail account and the Expo token from the page`.
 
 ### Task 8: Counting
 
