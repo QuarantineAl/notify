@@ -39,6 +39,8 @@ These go beyond the design's words, or change them a little.
 9. **The mail password is bound to its server and user** too, not only to its name (Task 4): the api writes to the same database, and must not be able to send the password somewhere else.
 10. **No mail or push connection is kept between jobs** (Task 5): nodemailer opens one per mail anyway.
 
+11. **The Overview's buttons lead to their channel's part of Settings** (`/settings#push`): on a phone the token's field was far below the mail account (Task 9).
+
 ## Review Focus
 
 1. The password field is left empty but the server, port or user changed: refused with a clear message, nothing saved. (Task 4)
@@ -357,8 +359,8 @@ A push has no type of its own: it comes from `idempotency_keys`, whose id is the
 
 **Interfaces — Consumes:** the types of `service/src/admin/admin.contract.ts` (as `import type`, so no zod reaches the browser) and `service/src/common/failures.ts`. **Produces:** `admin/dist`, served at `/` by `ROLE=admin`.
 
-- [ ] **Step 1: Do the dependency check** (`.ai/rules/08-security/dependency-security.md`) for `vite`, `@vitejs/plugin-react`, `playwright` (MIT, MIT, Apache-2.0) and `axe-core` (MPL-2.0, tests only) and write the result in the pull request. All are `devDependencies`.
-- [ ] **Step 2: Write the failing browser tests**, at 375 px and 1280 px, light and dark, signed in through an `Authorization` header set by the test:
+- [x] **Step 1: Do the dependency check** (`.ai/rules/08-security/dependency-security.md`) for `vite`, `@vitejs/plugin-react`, `playwright` (MIT, MIT, Apache-2.0) and `axe-core` (MPL-2.0, tests only) and write the result in the pull request. All are `devDependencies`.
+- [x] **Step 2: Write the failing browser tests**, at 375 px and 1280 px, light and dark, signed in through an `Authorization` header set by the test:
   - Settings: fill the form with the keyboard only, save, see "Saved", ask for a test, see "The test email was sent to …", and the history shows both.
   - Changing the server without the password shows the message at the password field and moves the focus there.
   - The worker isn't running: after 30 s (a shorter limit in the test) "The worker does not answer. The test may still arrive."
@@ -367,21 +369,21 @@ A push has no type of its own: it comes from `idempotency_keys`, whose id is the
   - *Remove* asks first. A working button is disabled and says so. Both pages have a loading, an empty and an error state. Times are in the reader's time zone.
   - Without a confirmed address in the login, the test button is off and says why.
   - On every page and state: `axe-core` finds nothing, no sideways scrolling, every control 44 px high, nothing in the console, and no request leaves the page's own origin.
-- [ ] **Step 3: Run them.** `npm run build -w notify-admin && npx vitest run --project browser`. Expected: FAIL.
-- [ ] **Step 4: Implement the page** after the [mockups](admin-page/mockup.html): their colors, sizes and words, but none of their code. Components: `Button`, `Field`, `List`, `State`, `Notice`, `Icon` (Tabler paths, with its license text beside them). Addresses `/` and `/settings`, by the browser's history, without a router package. The menu shows only the pages that exist. Password and token fields: `type="password"`, `autocomplete="new-password"`, emptied after saving. "Sign out" goes to `/oauth2/sign_out`.
-- [ ] **Step 5: Implement `page.ts`.** Files under `/assets` are cached for a year, `index.html` is `no-cache`, `/admin/api` is `no-store`. Headers on every answer: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. `ROLE=api` and `worker` serve none of it (a line in `roles.test.ts`).
-- [ ] **Step 6: Add a CI job** `browser` beside `checks`, so the two run at the same time: Postgres, `npx playwright install --with-deps chromium`, build, `test:browser`.
-- [ ] **Step 7: Run them, then look at the pages** beside the mockups at 320, 375, 768 and 1280 px. Expected: PASS.
-- [ ] **Step 8: Commit** `The admin page: overview and settings`.
+- [x] **Step 3: Run them.** `npm run build -w notify-admin && npx vitest run --project browser`. Expected: FAIL.
+- [x] **Step 4: Implement the page** after the [mockups](admin-page/mockup.html): their colors, sizes and words, but none of their code. Components: `Button`, `Field`, `List`, `State`, `Notice`, `Icon` (Tabler paths, with its license text beside them). Addresses `/` and `/settings`, by the browser's history, without a router package. The menu shows only the pages that exist. Password and token fields: `type="password"`, `autocomplete="new-password"`, emptied after saving. "Sign out" goes to `/oauth2/sign_out`.
+- [x] **Step 5: Implement `page.ts`.** Files under `/assets` are cached for a year, `index.html` is `no-cache`, `/admin/api` is `no-store`. Headers on every answer: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. `ROLE=api` and `worker` serve none of it (a line in `roles.test.ts`).
+- [x] **Step 6: Add a CI job** `browser` beside `checks`, so the two run at the same time: Postgres, `npx playwright install --with-deps chromium`, build, `test:browser`.
+- [x] **Step 7: Run them, then look at the pages** beside the mockups at 320, 375, 768 and 1280 px. Expected: PASS.
+- [x] **Step 8: Commit** `The admin page: overview and settings`.
 
 ### Task 10: Image, documents, release 0.5.0
 
 **Files:** Modify `service/Dockerfile`, `.dockerignore`, `README.md`, `docs/ROADMAP.md`, `.ai/project/profile.md`, the three `package.json` versions, `.github/workflows/ci.yml`
 
-- [ ] **Step 1: Build the page in the image's `build` stage** (its `package.json` is needed before `npm ci`, and `--workspace notify-admin`) and copy only `admin/dist` to `/app/admin/dist`. In CI, start the image as `admin` too and expect 200 from `/v1/health` and from `/`, and no `vite` or `react` folder in its `node_modules`.
-- [ ] **Step 2: Write the README part**: the role, its variables, the login proxy it needs, changing the key, and the design's rule that a type's name alone must never tell a secret. Update the profile: stack, folders, commands, ADR 0005.
-- [ ] **Step 3: Run everything** (`npm test`, `test:db`, `test:browser`, lint, format, typecheck, image build). Expected: PASS.
-- [ ] **Step 4: Commit** `Release 0.5.0`. The tag comes after the owner's merge.
+- [x] **Step 1: Build the page in the image's `build` stage** (its `package.json` is needed before `npm ci`, and `--workspace notify-admin`) and copy only `admin/dist` to `/app/admin/dist`. In CI, start the image as `admin` too and expect 200 from `/v1/health` and from `/`, and no `vite` or `react` folder in its `node_modules`.
+- [x] **Step 2: Write the README part**: the role, its variables, the login proxy it needs, changing the key, and the design's rule that a type's name alone must never tell a secret. Update the profile: stack, folders, commands, ADR 0005.
+- [x] **Step 3: Run everything** (`npm test`, `test:db`, `test:browser`, lint, format, typecheck, image build). Expected: PASS.
+- [x] **Step 4: Commit** `Release 0.5.0`. The tag comes after the owner's merge.
 
 ### Task 11: The platform (QuarantineAl/platform, own pull request)
 

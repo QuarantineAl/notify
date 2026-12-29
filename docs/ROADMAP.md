@@ -103,7 +103,7 @@ The [design](plans/2026-12-29-admin-page-design.md) was approved on
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
-| [x] A-1 | notify | Roles, login, Overview with the channel states, Settings with tests and history, hourly counting. QuarantineAl/notify#25, #26, #27 and the pull request with the page itself, for 0.5.0, 2026-12-30. To run, it needs the login proxy and `NOTIFY_SETTINGS_KEY` from A-2 | N-5 |
+| [x] A-1 | notify | Roles, login, Overview with the channel states, Settings with tests and history, hourly counting. QuarantineAl/notify#25, #26, #27 and #28, for 0.5.0, 2026-12-30. To run, it needs the login proxy and `NOTIFY_SETTINGS_KEY` from A-2 | N-5 |
 | [ ] A-2 | platform | The page's container and login proxy, the role `notify:admin`, the settings key; release | A-1 |
 | [ ] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there | A-2 |
 | [ ] A-4 | notify | Failed events with retry, failures by code, what waits per channel and how old the oldest is (A-6 needs it), Find a person | A-1 |
