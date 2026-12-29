@@ -10,6 +10,7 @@ import type { Config } from '../src/config.js';
 import type { Database } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
 import { DigestWorker } from '../src/email/digest.worker.js';
+import { Smtp } from '../src/email/smtp.js';
 import type { FanOutJob } from '../src/events/fan-out.js';
 import { BOSS, FAN_OUT } from '../src/jobs/jobs.module.js';
 import { SettingsService } from '../src/settings/settings.service.js';
@@ -202,6 +203,19 @@ describe('whether each channel works', () => {
         failure: null,
         lastSuccessAt: expect.any(String),
       });
+    });
+
+    it('stays untested when a digest that began with the old account ends after a new one was saved', async () => {
+      await page.saveMail(smtp, 'page@example.test');
+      const id = await digest();
+      vi.spyOn(Smtp.prototype, 'send').mockImplementationOnce(async function (this: Smtp, mail) {
+        await page.saveMail(smtp, 'new@example.test');
+        // Once, so this is the real one.
+        return this.send(mail);
+      });
+      await email(id);
+      expect(await rows('select status from digests where id = $1', [id])).toEqual([{ status: 'sent' }]);
+      expect(await channel('email')).toMatchObject({ state: 'untested', lastSuccessAt: null });
     });
 
     it('starts again when the account is removed', async () => {

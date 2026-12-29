@@ -55,4 +55,19 @@ describe('ExpoPush when Expo is not well', () => {
     );
     expect(error.message).toBe('Expo push: VALIDATION_ERROR');
   });
+
+  it('takes any readable answer as a yes when it checks the token', async () => {
+    const expo = await answering(200, '{"data":{}}');
+    await expect(expo.check()).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [200, '<html>', 'unexpected-answer', true],
+    [401, '{"errors":[{"code":"AUTHENTICATION_ERROR"}]}', 'AUTHENTICATION_ERROR', true],
+    // About what was in the request, not about the account.
+    [400, '{"errors":[{"code":"VALIDATION_ERROR"}]}', 'VALIDATION_ERROR', false],
+  ])('says why the check failed (%s %s)', async (status, body, code, channelDown) => {
+    const expo = await answering(status, body);
+    await expect(expo.check()).rejects.toMatchObject({ code, channelDown });
+  });
 });

@@ -77,6 +77,21 @@ export const putPushSchema = z
 
 export type PutPush = z.infer<typeof putPushSchema>;
 
+// POST /admin/api/tests: send me an email, or check the Expo token. The
+// worker does it; its answer is at GET /admin/api/tests/<id> for an hour.
+export const postTestSchema = z.object({ channel: z.enum(['email', 'push']) }).strict();
+
+export type PostTest = z.infer<typeof postTestSchema>;
+
+export interface TestAsked {
+  id: string;
+}
+
+export const testIdSchema = z.uuid();
+
+// `code`: null when it worked, otherwise one of the failure codes.
+export type TestView = { state: 'waiting' } | { state: 'done'; code: string | null };
+
 // GET /admin/api/channels: whether each channel works.
 export interface ChannelView {
   channel: Channel;

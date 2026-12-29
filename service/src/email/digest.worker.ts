@@ -158,7 +158,7 @@ export class DigestWorker implements OnApplicationBootstrap {
       });
     } catch (error) {
       if (!(error instanceof SmtpError)) throw error;
-      if (error.code !== 'no-such-address') {
+      if (error.channelDown) {
         // It is tried again. Until then, and if it never works, the first
         // reason is why.
         await db

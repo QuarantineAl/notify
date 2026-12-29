@@ -8,8 +8,8 @@ export interface Email {
   to: string;
   subject: string;
   text: string;
-  html: string;
-  // A test email has none.
+  // A test email has neither of these two.
+  html?: string;
   unsubscribeUrl?: string;
 }
 
@@ -22,6 +22,11 @@ export class SmtpError extends Error {
   ) {
     super(`The mail server did not take it (${detail})`);
     this.name = 'SmtpError';
+  }
+
+  // Whether the account doesn't work, and not only this one address.
+  get channelDown(): boolean {
+    return this.code !== 'no-such-address';
   }
 }
 

@@ -14,6 +14,7 @@ export const PUSH_RECEIPTS = 'push-receipts';
 export const DIGEST = 'digest';
 export const DIGEST_DEAD = 'digest-dead';
 export const DIGEST_SWEEP = 'digest-sweep';
+export const CHANNEL_TEST = 'channel-test';
 export const RETENTION = 'retention';
 
 // A job holds names and texts, so once done it goes after an hour (pg-boss
@@ -106,6 +107,15 @@ export class JobsModule {
               notify: true,
             });
             await boss.createQueue(DIGEST_SWEEP, { retryLimit: 0 });
+            // An admin waits for it and can ask again. Its job holds the
+            // answer; it goes after an hour, also when no worker took it.
+            await boss.createQueue(CHANNEL_TEST, {
+              retryLimit: 0,
+              expireInSeconds: 60,
+              retentionSeconds: DONE_JOB_SECONDS,
+              deleteAfterSeconds: DONE_JOB_SECONDS,
+              notify: true,
+            });
             await boss.createQueue(RETENTION, { retryLimit: 3, retryDelay: 600 });
             return boss;
           },

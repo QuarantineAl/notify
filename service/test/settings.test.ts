@@ -1,13 +1,29 @@
+import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { eq, is, sql } from 'drizzle-orm';
+import { PgTable } from 'drizzle-orm/pg-core';
+import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminLog } from '../src/admin/admin-log.service.js';
+import { ChannelStatus } from '../src/channel-status/channel-status.service.js';
 import type { Config } from '../src/config.js';
 import type { Database, Db } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
-import { adminLog, mailSettings, pushSettings } from '../src/db/schema.js';
+import { adminLog, channelStatus, mailSettings, pushSettings, schema } from '../src/db/schema.js';
+import { BOSS } from '../src/jobs/jobs.module.js';
 import { SettingsService } from '../src/settings/settings.service.js';
-import { call, eventually, type Harness, PUBLIC_URL, startService } from './support/harness.js';
+import {
+  call,
+  eventually,
+  FakeExpo,
+  FakeSmtp,
+  type Harness,
+  PAGE_LOGIN,
+  PUBLIC_URL,
+  settingsPage,
+  startService,
+} from './support/harness.js';
 
 const SETTINGS = '/admin/api/settings';
 const PASSWORD = 'fake-mail-password';
@@ -18,6 +34,13 @@ const NEVER = new Date(0);
 const saved = { host: 'smtp.example.test', port: 587, user: 'mailer', from: 'mail@example.test' };
 const other = { host: 'smtp.other.test', port: 465, user: 'someone', from: 'other@example.test' };
 const account = { ...saved, password: PASSWORD };
+
+// Everything any logger is asked to write, whatever its level.
+function captureLogs(): () => string {
+  const levels = ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const;
+  const spies = levels.map((level) => vi.spyOn(Logger.prototype, level).mockImplementation(() => {}));
+  return () => JSON.stringify(spies.map((spy) => spy.mock.calls));
+}
 
 describe('the settings on the admin page', () => {
   let service: Harness;
@@ -60,13 +83,6 @@ describe('the settings on the admin page', () => {
   // The service of a process with other variables, on the same tables.
   const settings = (variables: Partial<Config> = {}) =>
     new SettingsService({ ...config, ...variables }, database, new AdminLog(database));
-
-  // Everything any logger is asked to write, whatever its level.
-  function captureLogs(): () => string {
-    const levels = ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const;
-    const spies = levels.map((level) => vi.spyOn(Logger.prototype, level).mockImplementation(() => {}));
-    return () => JSON.stringify(spies.map((spy) => spy.mock.calls));
-  }
 
   describe('the mail account', () => {
     it('is saved and shown without its password', async () => {
@@ -538,5 +554,499 @@ describe('the settings on the admin page', () => {
       expect(logs()).toContain('no connection');
       expect(await worker.mail()).toMatchObject({ state: 'on' });
     });
+  });
+});
+
+// As the platform runs it: admin asks, the worker tests. Only the worker has
+// the variables.
+describe('the tests an admin can start', () => {
+  const TESTS = '/admin/api/tests';
+  const OWNER = 'owner@example.test';
+  let worker: Harness;
+  let admin: Harness;
+  let expo: FakeExpo;
+  let smtp: FakeSmtp;
+  let page: Awaited<ReturnType<typeof settingsPage>>;
+  let login: string;
+  let database: Database;
+
+  const signIn = (id: string, email?: string) => admin.zitadel.loginToken(id, { roles: ['notify:admin'], email });
+  const ask = (channel: unknown, bearer = login) =>
+    call(admin.url, 'POST', TESTS, { bearer, origin: PUBLIC_URL, body: { channel } });
+  const look = (id: string, bearer = login) => call(admin.url, 'GET', `${TESTS}/${id}`, { bearer });
+  const result = (id: string, bearer = login) =>
+    eventually(async () => {
+      const { status, body } = await look(id, bearer);
+      expect(status).toBe(200);
+      return body.state === 'done' && body;
+    });
+  // Asks for a test and waits for its answer.
+  const run = async (channel: string, bearer = login) => {
+    const asked = await ask(channel, bearer);
+    expect(asked).toStrictEqual({ status: 202, body: { id: expect.any(String) } });
+    return { id: asked.body.id as string, ...(await result(asked.body.id, bearer)) };
+  };
+  const channel = async (name: string) =>
+    (await call(admin.url, 'GET', '/admin/api/channels', { bearer: login })).body.channels.find(
+      (one: { channel: string }) => one.channel === name,
+    );
+  const jobs = async () =>
+    ((await database.db.execute(sql`select * from pgboss.job where name = 'channel-test'`)) as any).rows as Record<
+      string,
+      unknown
+    >[];
+
+  beforeAll(async () => {
+    expo = await new FakeExpo().start();
+    smtp = await new FakeSmtp().start();
+    worker = await startService('worker', undefined, expo, smtp);
+    admin = await startService('admin', worker.database);
+    page = await settingsPage(admin);
+    login = await signIn('admin-1', OWNER);
+    database = admin.app.get<Database>(DATABASE);
+  });
+
+  beforeEach(async () => {
+    for (const table of [mailSettings, pushSettings, adminLog, channelStatus]) await database.db.delete(table);
+    await database.db.execute(sql`delete from pgboss.job where name = 'channel-test'`);
+    await worker.app.get(ChannelStatus).beat();
+    smtp.mails.length = 0;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    smtp.login = null;
+    smtp.refusals.length = 0;
+  });
+
+  afterAll(async () => {
+    await admin?.close();
+    await worker?.close();
+    await smtp?.stop();
+    await expo?.stop();
+  });
+
+  it('sends a mail to the admin’s own address and nobody else', async () => {
+    expect(await channel('email')).toMatchObject({ state: 'untested' });
+    const { id, ...answer } = await run('email');
+    expect(answer).toStrictEqual({ state: 'done', code: null });
+    expect(smtp.mails).toHaveLength(1);
+    const { to, source } = smtp.mails[0]!;
+    expect(to).toBe(OWNER);
+    expect(source).toMatch(/^From: notify <mail@example\.test>$/m);
+    expect(source).toMatch(/^Subject: Test from notify$/m);
+    expect(source).toContain('This is a test from notify.');
+    expect(source).toContain(`<${id}@notify.example.test>`);
+    expect(source).not.toContain('List-Unsubscribe');
+    expect(await channel('email')).toMatchObject({ state: 'working' });
+  });
+
+  it('reads an odd address as one, not as a list', async () => {
+    const odd = '"a,b"@example.test';
+    expect(await run('email', await signIn('admin-odd', odd))).toMatchObject({ code: null });
+    expect(smtp.mails.map(({ to }) => to)).toEqual([odd]);
+  });
+
+  it('uses the account saved on the page, and says why it is refused', async () => {
+    smtp.login = { ...PAGE_LOGIN, password: 'another' };
+    await page.saveMail(smtp, 'page@example.test');
+    const logs = captureLogs();
+    expect(await run('email')).toMatchObject({ code: 'mail-login-refused' });
+    expect(await channel('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-login-refused' } });
+    expect(logs()).toContain('EAUTH, 535');
+    expect(logs()).not.toContain(OWNER);
+    expect(logs()).not.toContain(PAGE_LOGIN.password);
+    smtp.login = PAGE_LOGIN;
+    expect(await run('email')).toMatchObject({ code: null });
+    expect(smtp.mails).toMatchObject([{ from: 'page@example.test', to: OWNER }]);
+    expect(await channel('email')).toMatchObject({ state: 'working' });
+  });
+
+  it('does not call email failing when only the admin’s address does not exist', async () => {
+    smtp.refusals.push('550 5.1.1 no such user');
+    captureLogs();
+    expect(await run('email')).toMatchObject({ code: 'no-such-address' });
+    expect(await channel('email')).toMatchObject({ state: 'untested', failure: null });
+  });
+
+  it('checks the Expo token without sending anything, also for an admin without an address', async () => {
+    const bearer = await signIn('admin-no-address');
+    expect(await run('push', bearer)).toMatchObject({ code: null });
+    expect(await channel('push')).toMatchObject({ state: 'working' });
+    await page.savePush('fake-wrong-token');
+    const logs = captureLogs();
+    expect(await run('push', bearer)).toMatchObject({ code: 'AUTHENTICATION_ERROR' });
+    expect(await channel('push')).toMatchObject({ state: 'failing', failure: { code: 'AUTHENTICATION_ERROR' } });
+    expect(logs()).not.toContain('fake-wrong-token');
+    expect(expo.requests).toEqual([]);
+    expect(smtp.mails).toEqual([]);
+  });
+
+  it('refuses an email test without a confirmed address', async () => {
+    const unconfirmed = await admin.zitadel.loginToken('admin-1', {
+      roles: ['notify:admin'],
+      email: OWNER,
+      emailVerified: false,
+    });
+    for (const bearer of [await signIn('admin-1'), unconfirmed]) {
+      expect(await ask('email', bearer)).toMatchObject({ status: 422, body: { code: 'no-confirmed-address' } });
+    }
+    expect(await jobs()).toEqual([]);
+    expect(await database.db.$count(adminLog)).toBe(0);
+  });
+
+  it.each(['email', 'push'])('refuses %s when it is off', async (name) => {
+    await database.db.update(channelStatus).set({ variables: false });
+    expect(await ask(name)).toMatchObject({ status: 422, body: { code: 'channel-off' } });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it('refuses a channel whose saved secret cannot be opened', async () => {
+    await page.savePush('fake-token');
+    await database.db.update(pushSettings).set({ keyMark: '00000000' });
+    await worker.app.get(ChannelStatus).beat();
+    expect(await ask('push')).toMatchObject({ status: 422, body: { code: 'channel-off' } });
+  });
+
+  it.each(['email', 'push'])('says so when %s is off by the time the worker looks', async (name) => {
+    await page.saveMail(smtp, 'page@example.test');
+    await page.savePush(expo.accessToken);
+    // The worker has not reported it yet, so asking is still allowed.
+    for (const table of [mailSettings, pushSettings]) await database.db.update(table).set({ keyMark: '00000000' });
+    expect(await run(name)).toMatchObject({ code: 'channel-off' });
+    expect(smtp.mails).toEqual([]);
+  });
+
+  it.each([
+    ['another channel', { channel: 'bell' }],
+    ['no channel', {}],
+    ['an address to send to', { channel: 'email', to: 'other@example.test' }],
+  ])('refuses %s', async (_what, body) => {
+    expect(await call(admin.url, 'POST', TESTS, { bearer: login, origin: PUBLIC_URL, body })).toMatchObject({
+      status: 400,
+      body: { code: 'invalid-request' },
+    });
+  });
+
+  it('allows five in ten minutes, both channels together, for each admin', async () => {
+    for (const name of ['email', 'push', 'email', 'push', 'email']) await run(name);
+    expect(await ask('push')).toMatchObject({ status: 422, body: { code: 'too-many-tests' } });
+    expect(await database.db.$count(adminLog)).toBe(5);
+    await run('push', await signIn('admin-2', 'second@example.test'));
+
+    const oldest = sql`(select min(seq) from admin_log)`;
+    await database.db
+      .update(adminLog)
+      .set({ at: sql`now() - interval '11 minutes'` })
+      .where(eq(adminLog.seq, oldest));
+    await run('push');
+  });
+
+  it('allows five also when six are asked for at once', async () => {
+    const answers = await Promise.all(Array.from({ length: 6 }, () => ask('push')));
+    expect(answers.map(({ status }) => status).sort((a, b) => a - b)).toEqual([202, 202, 202, 202, 202, 422]);
+    for (const { status, body } of answers) if (status === 202) await result(body.id);
+    expect(await jobs()).toHaveLength(5);
+  });
+
+  it('is not in the history when its job could not be made', async () => {
+    const logs = captureLogs();
+    vi.spyOn(admin.app.get<PgBoss>(BOSS), 'send').mockRejectedValue(new Error('no job'));
+    expect((await ask('push')).status).toBe(500);
+    expect(logs()).toContain('no job');
+    expect(await database.db.$count(adminLog)).toBe(0);
+  });
+
+  it('is in the history, and its job holds no address', async () => {
+    const { id } = await run('email');
+    const [entry] = await database.db.select().from(adminLog);
+    expect(entry).toMatchObject({ id, adminId: 'admin-1', adminEmail: OWNER, action: 'tested', object: 'email' });
+    const [job] = await jobs();
+    expect(job).toMatchObject({ id, data: { logId: id, channel: 'email' }, retry_limit: 0, expire_seconds: 60 });
+    expect(JSON.stringify(job)).not.toContain('@');
+  });
+
+  describe('the answer', () => {
+    it('is only for the admin who asked, and gone with its job', async () => {
+      const { id } = await run('push');
+      const gone = { status: 404, body: { code: 'not-found' } };
+      expect(await look(id, await signIn('admin-2', 'second@example.test'))).toMatchObject(gone);
+      expect(await look(randomUUID())).toMatchObject(gone);
+      await database.db.execute(sql`delete from pgboss.job where id = ${id}`);
+      expect(await look(id)).toMatchObject(gone);
+    });
+
+    it('is not for another entry of the history', async () => {
+      await page.savePush(expo.accessToken);
+      const [saving] = await database.db.select().from(adminLog);
+      expect(await look(saving!.id, await signIn('owner'))).toMatchObject({ status: 404 });
+    });
+
+    it('needs an id', async () => {
+      expect(await look('no-uuid')).toMatchObject({ status: 400, body: { code: 'invalid-request' } });
+    });
+
+    it('is test-failed when the test itself broke', async () => {
+      const logs = captureLogs();
+      vi.spyOn(SettingsService.prototype, 'push').mockRejectedValue(new Error('broken'));
+      expect(await run('push')).toMatchObject({ code: 'test-failed' });
+      expect(logs()).toContain('broken');
+      expect(await channel('push')).toMatchObject({ state: 'untested' });
+    });
+
+    it.each(['created', 'active', 'retry'])('is waiting while the job is %s', async (state) => {
+      const { id } = await run('push');
+      await database.db.execute(sql`update pgboss.job set state = ${state} where id = ${id}`);
+      expect(await look(id)).toStrictEqual({ status: 200, body: { state: 'waiting' } });
+    });
+  });
+
+  it.each([
+    ['POST', TESTS],
+    ['GET', `${TESTS}/00000000-0000-4000-8000-000000000000`],
+  ])('%s %s is only for an admin', async (method, path) => {
+    captureLogs();
+    const body = method === 'POST' ? { channel: 'push' } : undefined;
+    const person = await admin.zitadel.loginToken('person-1');
+    const send = (bearer?: string) => call(admin.url, method, path, { bearer, origin: PUBLIC_URL, body });
+    expect((await send()).status).toBe(401);
+    expect(await send(person)).toMatchObject({ status: 403, body: { code: 'admin-role-needed' } });
+  });
+});
+
+// Every table holds values marked SECRET-, and every route is called.
+describe('all answers of /admin/api', () => {
+  const PATH = '/admin/api';
+  let service: Harness;
+  let expo: FakeExpo;
+  let smtp: FakeSmtp;
+  let database: Database;
+
+  beforeAll(async () => {
+    expo = await new FakeExpo().start();
+    smtp = await new FakeSmtp().start();
+    service = await startService('all', undefined, expo, smtp);
+    database = service.app.get<Database>(DATABASE);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await service?.close();
+    await smtp?.stop();
+    await expo?.stop();
+  });
+
+  // From Nest's own router, so that a new route can't be forgotten.
+  const routes = () =>
+    (service.app as NestExpressApplication)
+      .getHttpAdapter()
+      .getInstance()
+      .router.stack.flatMap(({ route }: any) =>
+        route?.path.startsWith(PATH)
+          ? Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${route.path}`)
+          : [],
+      )
+      .sort() as string[];
+
+  async function fillTables(): Promise<void> {
+    const { db } = database;
+    const app = 'wishora';
+    const recipient = 'SECRET-person';
+    const type = 'gift.reserved';
+    const eventId = randomUUID();
+    const texts = {
+      subject: 'SECRET-subject',
+      intro: 'SECRET-intro',
+      open: 'SECRET-open',
+      reason: 'SECRET-reason',
+      unsubscribe: 'SECRET-unsubscribe',
+      unsubscribed: 'SECRET-unsubscribed',
+    };
+    await db.insert(schema.apps).values({
+      app,
+      email: {
+        name: 'SECRET-name',
+        url: 'https://SECRET-app.test',
+        inboxPath: '/SECRET-inbox',
+        templates: { en: texts },
+      },
+    });
+    await db.insert(schema.eventTypes).values({
+      app,
+      type,
+      paramsSchema: { type: 'object', properties: {} },
+      templates: { en: { inApp: { title: 'SECRET-text' } } },
+      channels: { inApp: true, email: false, push: true },
+    });
+    await db.insert(schema.idempotencyKeys).values({ app, key: 'SECRET-key', type, recipients: 1 });
+    await db.insert(schema.notifications).values({
+      eventId,
+      eventSeq: 1,
+      app,
+      recipient,
+      type,
+      href: '/SECRET-link',
+      params: { event: 'SECRET-param' },
+      collapseKey: 'SECRET-collapse',
+    });
+    await db
+      .insert(schema.devices)
+      .values({ app, id: randomUUID(), recipient, token: 'SECRET-phone', platform: 'ios' });
+    await db.insert(schema.deliveries).values({
+      eventId,
+      app,
+      recipient,
+      channel: 'push',
+      token: 'SECRET-phone',
+      status: 'failed',
+      error: 'SECRET-error',
+    });
+    await db.insert(schema.emailAddresses).values({ app, recipient, email: 'SECRET-ana@example.test', digestSeq: 1 });
+    await db.insert(schema.preferences).values({ app, recipient, channel: 'email', enabled: false });
+    await db
+      .insert(schema.digests)
+      .values({ app, recipient, afterSeq: 0, uptoSeq: 1, status: 'failed', error: 'SECRET-error' });
+    await db
+      .insert(schema.dailyCounts)
+      .values({ day: '2026-12-28', app, type, channel: 'push', outcome: 'accepted', number: 1 });
+  }
+
+  it('hold no secret, also when they refuse, and neither does the log', async () => {
+    const logs = captureLogs();
+    const answers: string[] = [];
+    // The history keeps both of these ids, and must not show them.
+    const owner = await service.zitadel.loginToken('SECRET-admin', {
+      roles: ['notify:admin'],
+      email: 'o@example.test',
+    });
+    const second = await service.zitadel.loginToken('admin-2', { roles: ['notify:admin'], email: 'o@example.test' });
+    const person = await service.zitadel.loginToken('person-1');
+    const send = async (
+      route: string,
+      {
+        id = '',
+        query = '',
+        body = {},
+        bearer = owner,
+        origin = PUBLIC_URL,
+        requestId = 'SECRET-request',
+      }: Request = {},
+    ) => {
+      const [method, path] = route.split(' ') as [string, string];
+      const response = await fetch(`${service.url}${path.replace(':id', id)}${query}`, {
+        method,
+        headers: {
+          ...(bearer && { authorization: `Bearer ${bearer}` }),
+          origin,
+          'content-type': 'application/json',
+          'x-request-id': requestId,
+        },
+        ...(method !== 'GET' && { body: JSON.stringify(body) }),
+      });
+      const text = await response.text();
+      answers.push(text);
+      return { status: response.status, body: text ? JSON.parse(text) : null };
+    };
+    interface Request {
+      id?: string;
+      query?: string;
+      body?: unknown;
+      bearer?: string;
+      origin?: string;
+      requestId?: string;
+    }
+    const mail = { ...saved, host: '127.0.0.1', password: 'SECRET-password' };
+    let testId = '';
+    const test = async (channel: string, code: string | null) => {
+      const asked = await send(`POST ${PATH}/tests`, { body: { channel } });
+      expect(asked.status).toBe(202);
+      testId = asked.body.id;
+      const done = await eventually(async () => {
+        const { body } = await send(`GET ${PATH}/tests/:id`, { id: testId });
+        return body.state === 'done' && body;
+      });
+      expect(done).toEqual({ state: 'done', code });
+    };
+
+    // Each route's own requests: what it does, and what it refuses.
+    const requests: Record<string, () => Promise<void>> = {
+      [`PUT ${PATH}/settings/email`]: async () => {
+        const route = `PUT ${PATH}/settings/email`;
+        expect((await send(route, { body: mail })).status).toBe(204);
+        expect((await send(route, { body: { ...mail, port: 25 } })).status).toBe(400);
+        const wrongPlaces = { host: 'SECRET host', port: 'SECRET-port', user: '', from: 'SECRET-from' };
+        expect((await send(route, { body: wrongPlaces })).status).toBe(400);
+        expect((await send(route, { body: { ...mail, user: 'other', password: '' } })).status).toBe(422);
+        await database.db.update(mailSettings).set({ port: smtp.port });
+      },
+      [`PUT ${PATH}/settings/push`]: async () => {
+        const route = `PUT ${PATH}/settings/push`;
+        expect((await send(route, { body: { accessToken: 'SECRET-token' } })).status).toBe(204);
+        expect((await send(route, { body: { accessToken: 'SECRET token' } })).status).toBe(400);
+      },
+      [`GET ${PATH}/settings`]: async () => {
+        expect((await send(`GET ${PATH}/settings`)).body).toMatchObject({ email: { saved: { user: mail.user } } });
+      },
+      [`POST ${PATH}/tests`]: async () => {
+        await test('email', null);
+        smtp.login = { user: mail.user, password: 'another' };
+        await test('email', 'mail-login-refused');
+        await test('push', 'AUTHENTICATION_ERROR');
+        expect((await send(`POST ${PATH}/tests`, { body: { channel: 'SECRET-channel' } })).status).toBe(400);
+        await test('push', 'AUTHENTICATION_ERROR');
+        await test('push', 'AUTHENTICATION_ERROR');
+        expect((await send(`POST ${PATH}/tests`, { body: { channel: 'push' } })).status).toBe(422);
+      },
+      [`GET ${PATH}/tests/:id`]: async () => {
+        expect((await send(`GET ${PATH}/tests/:id`, { id: 'SECRET-id' })).status).toBe(400);
+        expect((await send(`GET ${PATH}/tests/:id`, { id: testId, bearer: second })).status).toBe(404);
+      },
+      [`GET ${PATH}/channels`]: async () => {
+        expect((await send(`GET ${PATH}/channels`)).body.channels).toHaveLength(3);
+      },
+      [`GET ${PATH}/me`]: async () => {
+        expect((await send(`GET ${PATH}/me`)).body).toEqual({ email: 'o@example.test' });
+      },
+      [`DELETE ${PATH}/settings/email`]: async () => {
+        expect((await send(`DELETE ${PATH}/settings/email`)).status).toBe(204);
+      },
+      [`DELETE ${PATH}/settings/push`]: async () => {
+        expect((await send(`DELETE ${PATH}/settings/push`)).status).toBe(204);
+      },
+      [`GET ${PATH}/history`]: async () => {
+        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(9);
+        expect((await send(`GET ${PATH}/history`, { query: '?before=SECRET-page' })).status).toBe(400);
+      },
+    };
+    expect(routes()).toEqual(Object.keys(requests).sort());
+
+    await fillTables();
+    for (const request of Object.values(requests)) await request();
+    for (const route of routes()) {
+      // A refusal names who and which request in the log, so none marked.
+      const refused = { id: testId, body: mail, requestId: 'request-1' };
+      expect((await send(route, { ...refused, bearer: '' })).status).toBe(401);
+      expect((await send(route, { ...refused, bearer: person })).status).toBe(403);
+      if (route.startsWith('GET')) continue;
+      expect((await send(route, { ...refused, bearer: second, origin: 'https://evil.example.test' })).status).toBe(403);
+    }
+
+    // A new table must be filled above.
+    for (const table of Object.values(schema)) {
+      if (is(table, PgTable)) expect(await database.db.$count(table)).toBeGreaterThan(0);
+    }
+    expect(answers.join('\n')).not.toMatch(/secret[- ]/i);
+    expect(logs()).toContain('Refused person-1');
+    expect(logs()).toContain('EAUTH');
+    expect(logs()).not.toMatch(/secret[- ]/i);
+    // What the variables hold can't be marked.
+    const { settingsKeys, unsubscribeSecret } = service.app.get<Config>(CONFIG);
+    for (const secret of [expo.accessToken, settingsKeys!.current, unsubscribeSecret!]) {
+      expect(answers.join('\n')).not.toContain(secret);
+      expect(logs()).not.toContain(secret);
+    }
   });
 });

@@ -48,6 +48,7 @@ export const FAILURES: Record<string, Failure> = {
     meaning: "An event could not be put in the bell. Look in the worker's log.",
     channelDown: true,
   },
+  'channel-off': { meaning: 'The channel is off.', channelDown: false },
   'test-failed': { meaning: "The test could not be run. Look in the worker's log.", channelDown: false },
 };
 

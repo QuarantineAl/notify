@@ -184,8 +184,7 @@ export class PushWorker implements OnApplicationBootstrap {
       tickets = await sender.expo.send(messages);
     } catch (error) {
       if (!(error instanceof ExpoError)) throw error;
-      // A 400 is about what is in the request, any other about the channel.
-      if (error.status !== 400) await this.status.failed('push', sender.settingsAt, error.code);
+      if (error.channelDown) await this.status.failed('push', sender.settingsAt, error.code);
       if (error.retry) throw error;
       // One bad token (of another Expo project, say) makes Expo refuse
       // everybody's message. Halving finds it, and the others go out.

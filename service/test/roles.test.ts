@@ -27,6 +27,8 @@ describe('ROLE=api and ROLE=worker', () => {
       (await call(worker.url, 'POST', '/v1/events', { bearer: worker.publisher('wishora'), body: {} })).status,
     ).toBe(404);
     expect((await call(worker.url, 'GET', '/v1/me/count')).status).toBe(404);
+    expect((await call(worker.url, 'GET', '/admin/api/history')).status).toBe(404);
+    expect((await call(worker.url, 'POST', '/admin/api/tests', { body: { channel: 'push' } })).status).toBe(404);
   });
 
   it('the api takes the event and the worker fans it out', async () => {
