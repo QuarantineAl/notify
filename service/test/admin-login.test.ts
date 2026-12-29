@@ -113,6 +113,17 @@ describe('GET /admin/api/me', () => {
     expect(errors).toBe(0);
   });
 
+  // Other containers can reach this process and send any header they like.
+  it.each<[string, string, () => Promise<string>]>([
+    ['an address in X-Forwarded-Email', 'x-forwarded-email', async () => ADMIN.email],
+    ['a valid login in X-Forwarded-Email', 'x-forwarded-email', () => admin()],
+    ['a valid login in X-Notify-Token', 'x-notify-token', () => admin()],
+  ])('refuses %s without Authorization', async (_name, header, value) => {
+    const response = await get(service.url, undefined, { [header]: await value() });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual(UNAUTHORIZED);
+  });
+
   it('answers no-store also when there is no such route or the body is broken', async () => {
     const missing = await fetch(`${service.url}/admin/api/nothing`);
     expect([missing.status, missing.headers.get('cache-control')]).toEqual([404, 'no-store']);
