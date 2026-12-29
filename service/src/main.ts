@@ -12,3 +12,6 @@ const config = loadConfig();
 const app = await createApp(config);
 await app.listen(config.port, '0.0.0.0');
 new Logger('Notify').log(`Listening on :${config.port} as ${config.role}`);
+if (config.role !== 'worker' && !config.unsubscribeSecret) {
+  new Logger('Notify').warn('No NOTIFY_UNSUBSCRIBE_SECRET: unsubscribe links in emails do not work');
+}

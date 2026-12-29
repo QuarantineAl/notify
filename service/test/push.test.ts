@@ -118,6 +118,20 @@ describe('phone push', () => {
     expect(await delivery('quiet')).toBeUndefined();
   });
 
+  it('sends nothing to someone who turned pushes off, for all or for this type', async () => {
+    const off = { 'off-all': { push: false }, 'off-type': { types: { 'gift.reserved': { push: false } } } };
+    for (const [sub, body] of Object.entries(off)) {
+      await register(sub);
+      const notifyToken = await key.sign({ sub, app: 'wishora' });
+      await call(service.url, 'PUT', '/v1/me/preferences', { notifyToken, body });
+    }
+    await register('still-on');
+    await publish(['off-all', 'off-type', 'still-on']);
+    await settled('still-on');
+    expect(await delivery('off-all')).toBeUndefined();
+    expect(await delivery('off-type')).toBeUndefined();
+  });
+
   it.each([true, false])('pushes once when the same fan-out runs twice (in the bell: %s)', async (inApp) => {
     const name = `twice-${inApp}`;
     await register(name);

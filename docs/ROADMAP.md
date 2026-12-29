@@ -88,7 +88,7 @@ points there. All were taken by the owner on 2026-12-26.
 | [ ] O-1 | — | **Owner**: Firebase project for Wishora; Apple developer account; both keys uploaded to Expo | Stage 1 done |
 | [x] N-4 | notify | Phone push: devices, Expo sender, receipts. Released in 0.3.0. To send anything it needs `NOTIFY_EXPO_ACCESS_TOKEN`, and the worker on the `edge` network (QuarantineAl/platform's compose) | N-2 |
 | [ ] W-B6 | wishora | Phone app push: add `expo-notifications` and `expo-device`, permission, device registration, open `href` on tap | N-4, O-1, W-B5 |
-| [ ] N-5 | notify | Email over SMTP, digests, preferences, unsubscribe | N-2 |
+| [x] N-5 | notify | Email: one digest a day over SMTP, preferences, unsubscribe. Released in 0.4.0. To send anything the worker needs a mail account (`NOTIFY_SMTP_*`) | N-2 |
 | [ ] W-B7 | wishora | Notification emails through notify; preferences on web and phone | N-5, W-B4 |
 | [ ] Q-3 | QualitechAl/platform | notify on prod; **Owner** runs `machine onboard` and adds the Expo token; W-B1–B7 switched on in prod one at a time, each after a week on dev | Q-2, W-B4 at least |
 | [ ] W-B8 | wishora | Stop writing the old notifications table; drop it one release later | Q-3 |

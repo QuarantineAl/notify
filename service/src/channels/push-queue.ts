@@ -5,6 +5,7 @@ import type { Config } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
 import type { Tx } from '../db/database.js';
 import { BOSS, DONE_JOB_SECONDS, PUSH } from '../jobs/jobs.module.js';
+import { notTurnedOff } from '../preferences/turned-off.js';
 import { MAX_MESSAGES } from './expo.js';
 
 // One request to Expo: what to say, and the deliveries (phones) to say it to.
@@ -16,7 +17,7 @@ export interface PushJob {
   deliveryIds: string[];
 }
 
-export type PushedEvent = Omit<PushJob, 'deliveryIds'> & { eventId: string };
+export type PushedEvent = Omit<PushJob, 'deliveryIds'> & { eventId: string; tenant: string };
 
 @Injectable()
 export class PushQueue {
@@ -30,7 +31,7 @@ export class PushQueue {
   // notification, and an event reaches a phone once.
   async add({ db, sql: executor }: Tx, event: PushedEvent, recipients: readonly string[]): Promise<void> {
     if (!this.config.push || !recipients.length) return;
-    const { eventId, app, type, href, params } = event;
+    const { eventId, app, tenant, type, href, params } = event;
     const people = sql.join(
       recipients.map((recipient) => sql`${recipient}`),
       sql`, `,
@@ -41,6 +42,7 @@ export class PushQueue {
       from devices d
       left join notifications n on n.event_id = ${eventId}::uuid and n.recipient = d.recipient
       where d.app = ${app} and d.recipient in (${people})
+        and ${notTurnedOff('push', { app: sql`d.app`, tenant: sql`${tenant}`, recipient: sql`d.recipient`, type: sql`${type}` })}
       on conflict do nothing
       returning id`)) as unknown as { rows: { id: string }[] };
     for (let start = 0; start < rows.length; start += MAX_MESSAGES) {

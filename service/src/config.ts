@@ -31,6 +31,19 @@ export interface PushConfig {
   perSecond: number;
 }
 
+export interface EmailConfig {
+  host: string;
+  port: number;
+  // tls: encrypted from the start (port 465). starttls: must switch to it
+  // (port 587). none: only for a server on this machine, in tests.
+  security: 'tls' | 'starttls' | 'none';
+  login: { user: string; password: string } | null;
+  // The address emails come from; each app adds its own name.
+  from: string;
+  // notify's own public address, for the unsubscribe links.
+  publicUrl: string;
+}
+
 export interface Config {
   role: Role;
   port: number;
@@ -41,6 +54,10 @@ export interface Config {
   publishers: ReadonlyMap<string, string>;
   // Null without an access token: the worker then sends no pushes.
   push: PushConfig | null;
+  // Null without a mail server: the worker then sends no emails.
+  email: EmailConfig | null;
+  // Signs the unsubscribe links (worker) and checks them (api).
+  unsubscribeSecret: string | null;
 }
 
 const port = z.coerce.number().int().min(1).max(65535);
@@ -66,7 +83,16 @@ const envSchema = z.object({
   NOTIFY_EXPO_ACCESS_TOKEN: text.optional(),
   NOTIFY_EXPO_URL: z.url().default('https://exp.host'),
   NOTIFY_EXPO_PER_SECOND: z.coerce.number().int().min(1).max(10_000).default(600),
+  NOTIFY_SMTP_HOST: text.optional(),
+  NOTIFY_SMTP_PORT: port.default(587),
+  NOTIFY_SMTP_SECURITY: z.enum(['tls', 'starttls', 'none']).optional(),
+  NOTIFY_SMTP_USER: text.optional(),
+  NOTIFY_SMTP_PASSWORD: z.string().optional(),
+  NOTIFY_SMTP_FROM: z.email().optional(),
+  NOTIFY_PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
+  NOTIFY_UNSUBSCRIBE_SECRET: z.string().min(32).optional(),
 });
+type Env = z.infer<typeof envSchema>;
 
 export const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 
@@ -97,6 +123,36 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     push: e.NOTIFY_EXPO_ACCESS_TOKEN
       ? { accessToken: e.NOTIFY_EXPO_ACCESS_TOKEN, url: e.NOTIFY_EXPO_URL, perSecond: e.NOTIFY_EXPO_PER_SECOND }
       : null,
+    email: e.ROLE === 'api' ? null : readEmail(e),
+    unsubscribeSecret: e.NOTIFY_UNSUBSCRIBE_SECRET ?? null,
+  };
+}
+
+function readEmail(e: Env): EmailConfig | null {
+  const host = e.NOTIFY_SMTP_HOST;
+  if (!host) return null;
+  if (!e.NOTIFY_SMTP_FROM || !e.NOTIFY_PUBLIC_URL || !e.NOTIFY_UNSUBSCRIBE_SECRET) {
+    throw new Error(
+      'Invalid settings: NOTIFY_SMTP_FROM, NOTIFY_PUBLIC_URL and NOTIFY_UNSUBSCRIBE_SECRET are required with NOTIFY_SMTP_HOST',
+    );
+  }
+  if (!e.NOTIFY_SMTP_USER !== !e.NOTIFY_SMTP_PASSWORD) {
+    throw new Error('Invalid settings: NOTIFY_SMTP_USER and NOTIFY_SMTP_PASSWORD go together');
+  }
+  const security = e.NOTIFY_SMTP_SECURITY ?? (e.NOTIFY_SMTP_PORT === 465 ? 'tls' : 'starttls');
+  if (security === 'none' && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+    throw new Error('Invalid settings: NOTIFY_SMTP_SECURITY=none is only for a mail server on this machine');
+  }
+  return {
+    host,
+    port: e.NOTIFY_SMTP_PORT,
+    security,
+    login:
+      e.NOTIFY_SMTP_USER && e.NOTIFY_SMTP_PASSWORD
+        ? { user: e.NOTIFY_SMTP_USER, password: e.NOTIFY_SMTP_PASSWORD }
+        : null,
+    from: e.NOTIFY_SMTP_FROM,
+    publicUrl: e.NOTIFY_PUBLIC_URL.replace(/\/+$/, ''),
   };
 }
 

@@ -11,6 +11,9 @@ export const FAN_OUT_DEAD = 'fan-out-dead';
 export const PUSH = 'push';
 export const PUSH_DEAD = 'push-dead';
 export const PUSH_RECEIPTS = 'push-receipts';
+export const DIGEST = 'digest';
+export const DIGEST_DEAD = 'digest-dead';
+export const DIGEST_SWEEP = 'digest-sweep';
 export const RETENTION = 'retention';
 
 // A job holds names and texts, so once done it goes after an hour (pg-boss
@@ -91,6 +94,18 @@ export class JobsModule {
             });
             // Runs every five minutes anyway.
             await boss.createQueue(PUSH_RECEIPTS, { retryLimit: 0 });
+            // About five hours of retries: a digest isn't urgent, and a
+            // mail account may be over its limit for a while.
+            await boss.createQueue(DIGEST_DEAD, { deleteAfterSeconds: DONE_JOB_SECONDS });
+            await boss.createQueue(DIGEST, {
+              retryLimit: 9,
+              retryDelay: 60,
+              retryBackoff: true,
+              retryDelayMax: 3_600,
+              deadLetter: DIGEST_DEAD,
+              notify: true,
+            });
+            await boss.createQueue(DIGEST_SWEEP, { retryLimit: 0 });
             await boss.createQueue(RETENTION, { retryLimit: 3, retryDelay: 600 });
             return boss;
           },

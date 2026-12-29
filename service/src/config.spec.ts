@@ -68,4 +68,38 @@ describe('loadConfig', () => {
   it.each(['0', '-5', 'fast'])('refuses NOTIFY_EXPO_PER_SECOND=%s', (value) => {
     expect(() => loadConfig({ ...base, NOTIFY_EXPO_PER_SECOND: value })).toThrow(/NOTIFY_EXPO_PER_SECOND/);
   });
+
+  const mail = {
+    ...base,
+    ROLE: 'worker',
+    NOTIFY_SMTP_HOST: 'smtp.example.test',
+    NOTIFY_SMTP_FROM: 'mail@example.test',
+    NOTIFY_PUBLIC_URL: 'https://notify.example.test/',
+    NOTIFY_UNSUBSCRIBE_SECRET: 'x'.repeat(32),
+  };
+
+  it('sends emails only with a mail server, always encrypted', () => {
+    expect(loadConfig({ ...base, ROLE: 'worker' }).email).toBeNull();
+    expect(loadConfig(mail).email).toEqual({
+      host: 'smtp.example.test',
+      port: 587,
+      security: 'starttls',
+      login: null,
+      from: 'mail@example.test',
+      publicUrl: 'https://notify.example.test',
+    });
+    expect(loadConfig({ ...mail, NOTIFY_SMTP_PORT: '465' }).email?.security).toBe('tls');
+    expect(() => loadConfig({ ...mail, NOTIFY_SMTP_SECURITY: 'none' })).toThrow(/NOTIFY_SMTP_SECURITY/);
+  });
+
+  it.each(['NOTIFY_SMTP_FROM', 'NOTIFY_PUBLIC_URL', 'NOTIFY_UNSUBSCRIBE_SECRET'])('needs %s to send emails', (name) => {
+    expect(() => loadConfig({ ...mail, [name]: '' })).toThrow(name);
+  });
+
+  it('refuses a mail user without a password, and never says the password', () => {
+    expect(() => loadConfig({ ...mail, NOTIFY_SMTP_USER: 'me' })).toThrow(/go together/);
+    expect(() => loadConfig({ ...mail, NOTIFY_SMTP_PASSWORD: 'fake-password' })).toThrow(
+      expect.not.objectContaining({ message: expect.stringContaining('fake-password') }),
+    );
+  });
 });

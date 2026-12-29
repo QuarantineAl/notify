@@ -15,9 +15,10 @@ import {
 import type { JWK } from 'jose';
 import type { ParamsSchema } from '../apps/params-schema.js';
 import type { TemplatesByLocale } from '../apps/templates.js';
+import type { AppEmail } from '../apps/apps.contract.js';
 
-// The design's *Data* section. Tables for preferences and contacts
-// come with email (N-5).
+// The design's *Data* section. Its table for contacts (people without an
+// account) comes when an app needs it.
 
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -30,6 +31,8 @@ export const apps = pgTable('apps', {
   defaultLocale: text('default_locale').notNull().default('en'),
   // Public keys of the app's ForwardAuth tokens (PUT /v1/keys).
   publicKeys: jsonb('public_keys').$type<JWK[]>().notNull().default([]),
+  // Null for an app that sends no emails.
+  email: jsonb('email').$type<AppEmail>(),
   ...timestamps,
 });
 
@@ -100,7 +103,11 @@ export const notifications = pgTable(
     href: text('href').notNull(),
     params: jsonb('params').$type<Record<string, unknown>>().notNull(),
     collapseKey: text('collapse_key'),
+    // Goes in the email digest while it is unread.
+    digest: boolean('digest').notNull().default(false),
     readAt: timestamp('read_at', { withTimezone: true }),
+    // Unlike updated_at, stays when more news joins an unread line.
+    unreadSince: timestamp('unread_since', { withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
   },
   (t) => [
@@ -117,6 +124,10 @@ export const notifications = pgTable(
     index('notifications_unread')
       .on(t.app, t.tenant, t.recipient)
       .where(sql`${t.readAt} is null`),
+    // What a digest may still have to say.
+    index('notifications_digest')
+      .on(t.app, t.tenant, t.recipient, t.seq)
+      .where(sql`${t.digest} and ${t.readAt} is null`),
     // Account deletion.
     index('notifications_recipient').on(t.app, t.recipient),
   ],
@@ -180,4 +191,72 @@ export const deliveries = pgTable(
   ],
 );
 
-export const schema = { apps, eventTypes, idempotencyKeys, notificationSeq, notifications, devices, deliveries };
+// Where a person's emails go: the confirmed address and the language of
+// their last visit, from their app's token. One row per person and tenant.
+export const emailAddresses = pgTable(
+  'email_addresses',
+  {
+    app: text('app').notNull(),
+    tenant: text('tenant').notNull().default(''),
+    recipient: text('recipient').notNull(),
+    email: text('email').notNull(),
+    locale: text('locale'),
+    // The last digest, and the newest notification it covered. It starts at
+    // the newest one there was, so nobody is sent old news.
+    digestAt: timestamp('digest_at', { withTimezone: true }),
+    digestSeq: bigint('digest_seq', { mode: 'number' }).notNull(),
+    // To the day: an address nobody used for half a year is deleted.
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.app, t.tenant, t.recipient] })],
+);
+
+// What a person turned off (or on again). No row: on.
+export const preferences = pgTable(
+  'preferences',
+  {
+    app: text('app').notNull(),
+    tenant: text('tenant').notNull().default(''),
+    recipient: text('recipient').notNull(),
+    // '' for all types.
+    type: text('type').notNull().default(''),
+    channel: text('channel', { enum: ['email', 'push'] }).notNull(),
+    enabled: boolean('enabled').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.app, t.tenant, t.recipient, t.type, t.channel] })],
+);
+
+// One email to one person: the unread ones after `after_seq`, up to
+// `upto_seq`. Kept 30 days.
+export const digests = pgTable(
+  'digests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    app: text('app').notNull(),
+    tenant: text('tenant').notNull().default(''),
+    recipient: text('recipient').notNull(),
+    afterSeq: bigint('after_seq', { mode: 'number' }).notNull(),
+    uptoSeq: bigint('upto_seq', { mode: 'number' }).notNull(),
+    // skipped: nothing was left to say when its turn came.
+    status: text('status', { enum: ['pending', 'sent', 'failed', 'skipped'] })
+      .notNull()
+      .default('pending'),
+    error: text('error'),
+    ...timestamps,
+  },
+  (t) => [index('digests_created_at').on(t.createdAt), index('digests_recipient').on(t.app, t.recipient)],
+);
+
+export const schema = {
+  apps,
+  eventTypes,
+  idempotencyKeys,
+  notificationSeq,
+  notifications,
+  devices,
+  deliveries,
+  emailAddresses,
+  preferences,
+  digests,
+};

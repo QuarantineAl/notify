@@ -15,6 +15,13 @@
       "when": 1798536702812,
       "tag": "0001_phone_push",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798564154401,
+      "tag": "0002_email_digest",
+      "breakpoints": true
     }
   ]
 }
