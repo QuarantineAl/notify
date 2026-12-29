@@ -19,6 +19,7 @@ import { JobsModule } from './jobs/jobs.module.js';
 import { PreferencesModule } from './preferences/preferences.module.js';
 import { RetentionWorker } from './retention/retention.worker.js';
 import { SettingsModule } from './settings/settings.module.js';
+import { CountWorker } from './statistics/count.worker.js';
 import { StreamModule } from './stream/stream.module.js';
 
 // One image, three roles (ADR 0001, 0005): the api serves requests and sends
@@ -46,7 +47,7 @@ export class AppModule {
       ],
       controllers: [HealthController],
       providers: [
-        ...(works(config.role) ? [AppsService, DigestWorker, RetentionWorker] : []),
+        ...(works(config.role) ? [AppsService, CountWorker, DigestWorker, RetentionWorker] : []),
         { provide: APP_PIPE, useFactory: validationPipe },
         { provide: APP_FILTER, useClass: ErrorFilter },
       ],
