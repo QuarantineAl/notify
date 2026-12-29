@@ -138,11 +138,12 @@ could send one.
    saved again, with the new key.
 3. If something was saved on the page in between, restart the worker once
    more. Not sure? Do it, it does no harm.
-4. Look in the worker's log. `Encrypted 2 saved secret(s) again, with the
-   current key` (or another number) means it is done. With `Saved secrets could
-   not be encrypted with the new key`, the old key is still needed: solve what
-   the line says and restart the worker. Neither line means there was nothing
-   left to encrypt.
+4. Look at what the worker logged at its last start. It is safe to go on when
+   there is a line like `Email: on (page), push: on (page)`, neither of the two
+   says `unreadable`, and no line says `Saved secrets could not be encrypted
+   with the new key`. With `unreadable`, `PREVIOUS` is wrong or missing: keep
+   the old key, correct `PREVIOUS` and go back to step 2. With the other line,
+   solve what it says and start the worker again.
 5. Only now remove `NOTIFY_SETTINGS_KEY_PREVIOUS`, and start both again with
    the new values.
 
