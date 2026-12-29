@@ -8,7 +8,27 @@ export const BOSS = Symbol('PgBoss');
 // Queues, created at start (createQueue does nothing for one that exists).
 export const FAN_OUT = 'fan-out';
 export const FAN_OUT_DEAD = 'fan-out-dead';
+export const PUSH = 'push';
+export const PUSH_DEAD = 'push-dead';
+export const PUSH_RECEIPTS = 'push-receipts';
 export const RETENTION = 'retention';
+
+// A job holds names and texts, so once done it goes after an hour (pg-boss
+// would keep it for a week).
+export const DONE_JOB_SECONDS = 3_600;
+
+// How the worker takes jobs that people wait for.
+export const ONE_BY_ONE = {
+  // One job at a time, so a failing one retries alone.
+  batchSize: 1,
+  localConcurrency: 2,
+  // Sending a job wakes the worker (useListenNotify); after a job it
+  // fetches again at once until the queue is empty, instead of waiting
+  // for the next poll. The polls only back that up.
+  burstWhenBatchFull: true,
+  pollingIntervalSeconds: 1,
+  notifyPollingIntervalSeconds: 10,
+};
 
 class BossStopper implements OnApplicationShutdown {
   constructor(@Inject(BOSS) private readonly boss: PgBoss) {}
@@ -59,6 +79,18 @@ export class JobsModule {
               deadLetter: FAN_OUT_DEAD,
               notify: true,
             });
+            await boss.createQueue(PUSH_DEAD);
+            // About three minutes of retries: a push that comes much later
+            // is only noise.
+            await boss.createQueue(PUSH, {
+              retryLimit: 5,
+              retryDelay: 5,
+              retryBackoff: true,
+              deadLetter: PUSH_DEAD,
+              notify: true,
+            });
+            // Runs every five minutes anyway.
+            await boss.createQueue(PUSH_RECEIPTS, { retryLimit: 0 });
             await boss.createQueue(RETENTION, { retryLimit: 3, retryDelay: 600 });
             return boss;
           },

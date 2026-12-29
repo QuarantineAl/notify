@@ -20,7 +20,9 @@ export class RetentionWorker implements OnApplicationBootstrap {
     await this.boss.schedule(RETENTION, '17 3 * * *', null, { tz: 'UTC' });
     await this.boss.work(RETENTION, async () => {
       const pruned = await prune(this.database.db);
-      this.logger.log(`Pruned ${pruned.notifications} notifications, ${pruned.idempotencyKeys} idempotency keys`);
+      this.logger.log(
+        `Pruned ${pruned.notifications} notifications, ${pruned.idempotencyKeys} idempotency keys, ${pruned.deliveries} deliveries`,
+      );
     });
   }
 }

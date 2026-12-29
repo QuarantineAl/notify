@@ -53,7 +53,7 @@ describe('PUT /v1/types and PUT /v1/keys', () => {
         bearer: service.publisher('wishora'),
         body: WISHORA_TYPES,
       });
-      expect(response).toEqual({ status: 200, body: { types: 3 } });
+      expect(response).toEqual({ status: 200, body: { types: WISHORA_TYPES.types.length } });
     });
 
     it('refuses a broken template, naming where', async () => {

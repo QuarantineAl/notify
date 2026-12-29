@@ -8,6 +8,13 @@
       "when": 1798409760668,
       "tag": "0000_first",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798536702812,
+      "tag": "0001_phone_push",
+      "breakpoints": true
     }
   ]
 }

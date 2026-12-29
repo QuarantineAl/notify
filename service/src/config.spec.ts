@@ -55,4 +55,17 @@ describe('loadConfig', () => {
   it.each(['wishora', 'wishora=1=2', 'Bad=1', 'a=1,b=1'])('refuses NOTIFY_PUBLISHERS=%s', (value) => {
     expect(() => loadConfig({ ...base, NOTIFY_PUBLISHERS: value })).toThrow(/NOTIFY_PUBLISHERS/);
   });
+
+  it('keeps pushes off until there is an Expo access token', () => {
+    expect(loadConfig(base).push).toBeNull();
+    expect(loadConfig({ ...base, NOTIFY_EXPO_ACCESS_TOKEN: 'fake-token' }).push).toEqual({
+      accessToken: 'fake-token',
+      url: 'https://exp.host',
+      perSecond: 600,
+    });
+  });
+
+  it.each(['0', '-5', 'fast'])('refuses NOTIFY_EXPO_PER_SECOND=%s', (value) => {
+    expect(() => loadConfig({ ...base, NOTIFY_EXPO_PER_SECOND: value })).toThrow(/NOTIFY_EXPO_PER_SECOND/);
+  });
 });

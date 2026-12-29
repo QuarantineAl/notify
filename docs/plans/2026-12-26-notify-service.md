@@ -89,14 +89,20 @@ published (public). Wishora uses it only later (roadmap D-3, W-B1).
 
 ### N-4: phone push
 
-- [ ] `devices` endpoints; one row per installation, token replaced on
+- [x] `devices` endpoints; one row per installation, token replaced on
       change.
-- [ ] Expo push adapter: batches of 100, timeout, retries on 429 and 5xx
+- [x] Expo push adapter: batches of 100, timeout, retries on 429 and 5xx
       only, ticket ids saved.
-- [ ] Receipt job 15 minutes later; `DeviceNotRegistered` deletes the token.
-- [ ] Rate limit per project (Expo's 600 per second, from settings).
-- [ ] Second adapter (FCM and APNs directly) is *not* built now; the
+- [x] Receipt job 15 minutes later; `DeviceNotRegistered` deletes the token.
+- [x] Rate limit per project (Expo's 600 per second, from settings).
+- [x] Second adapter (FCM and APNs directly) is *not* built now; the
       interface makes room for it.
+
+As built: receipts are read by one job every five minutes for all pushes
+older than 15 minutes, not by a job per send, so one that has no receipt yet
+is simply asked about again. pg-boss counts the attempts, so `deliveries` has
+no `attempts` or `next_attempt_at`. `notify-react` has no `registerDevice`:
+the first phone app (Wishora) calls the endpoint with its own API client.
 
 ### N-5: email, digests, preferences
 

@@ -1,11 +1,12 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
+import { PushQueue } from '../channels/push-queue.js';
 import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
-import type { Database } from '../db/database.js';
+import type { Database, Db } from '../db/database.js';
 import { notifications } from '../db/schema.js';
-import { BOSS, FAN_OUT } from '../jobs/jobs.module.js';
+import { BOSS, FAN_OUT, ONE_BY_ONE } from '../jobs/jobs.module.js';
 import { BATCH, type FanOutJob } from './fan-out.js';
 
 // Works fan-out jobs (ROLE worker or all).
@@ -16,88 +17,81 @@ export class FanOutWorker implements OnApplicationBootstrap {
   constructor(
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: PgBoss,
+    private readonly pushes: PushQueue,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const options = {
-      // One event per job, so a failing event retries alone.
-      batchSize: 1,
-      localConcurrency: 2,
-      // Sending a job wakes the worker (useListenNotify); after a job it
-      // fetches again at once until the queue is empty, instead of waiting
-      // for the next poll. The polls only back that up.
-      burstWhenBatchFull: true,
-      pollingIntervalSeconds: 1,
-      notifyPollingIntervalSeconds: 10,
-    };
-    await this.boss.work<FanOutJob>(FAN_OUT, options, async (jobs: Job<FanOutJob>[]) => {
+    await this.boss.work<FanOutJob>(FAN_OUT, ONE_BY_ONE, async (jobs: Job<FanOutJob>[]) => {
       for (const job of jobs) await this.fanOut(job.data);
     });
   }
 
-  // Each batch writes its rows and their signal in one transaction, so a
-  // stream never hears of rows that aren't there. Safe to run again: a
-  // retried batch adds nothing (IDEM-05).
+  // Each batch writes its rows, their signal and their pushes in one
+  // transaction, so nobody hears of rows that aren't there. Safe to run
+  // again: a retried batch adds nothing (IDEM-05).
   async fanOut(job: FanOutJob): Promise<void> {
     // Every transaction takes recipients' rows in the same order, so two
     // events on one collapse key can't deadlock.
     const recipients = [...job.recipients].sort();
+    const { inApp, push } = job.channels ?? { inApp: true, push: false };
     for (let start = 0; start < recipients.length; start += BATCH) {
       const batch = recipients.slice(start, start + BATCH);
-      await this.database.transaction(async ({ db }) => {
-        const rows = batch.map((recipient) => ({
-          eventId: job.eventId,
-          eventSeq: job.eventSeq,
-          app: job.app,
-          tenant: job.tenant,
-          recipient,
-          type: job.type,
-          href: job.href,
-          params: job.params,
-          collapseKey: job.collapseKey,
-        }));
-        const insert = db.insert(notifications).values(rows);
-        const changed = !job.collapseKey
-          ? await insert.onConflictDoNothing({ target: [notifications.eventId, notifications.recipient] }).returning({
-              recipient: notifications.recipient,
-            })
-          : job.once
-            ? await insert
-                .onConflictDoNothing({
-                  target: [notifications.app, notifications.tenant, notifications.recipient, notifications.collapseKey],
-                  where: sql`collapse_key is not null`,
-                })
-                .returning({ recipient: notifications.recipient })
-            : // A newer event with the same key updates the recipient's line:
-              // back to unread, back to the top. The same event again (a
-              // retry) or an older one (jobs out of order) changes nothing.
-              await insert
-                .onConflictDoUpdate({
-                  target: [notifications.app, notifications.tenant, notifications.recipient, notifications.collapseKey],
-                  targetWhere: sql`collapse_key is not null`,
-                  set: {
-                    eventId: sql`excluded.event_id`,
-                    eventSeq: sql`excluded.event_seq`,
-                    type: sql`excluded.type`,
-                    href: sql`excluded.href`,
-                    params: sql`excluded.params`,
-                    readAt: null,
-                    seq: sql`nextval('notification_seq')`,
-                    updatedAt: sql`now()`,
-                  },
-                  setWhere: sql`${notifications.eventSeq} < excluded.event_seq`,
-                })
-                .returning({ recipient: notifications.recipient });
-        if (changed.length) {
-          await signal(
-            db,
-            job.app,
-            job.tenant,
-            changed.map((row) => row.recipient),
-          );
-        }
+      await this.database.transaction(async (tx) => {
+        // A push goes only to people whose line changed, so a retry or an
+        // older event pushes nothing.
+        const changed = inApp ? await this.fillBell(tx.db, job, batch) : batch;
+        if (inApp && changed.length) await signal(tx.db, job.app, job.tenant, changed);
+        if (push) await this.pushes.add(tx, job, changed);
       });
     }
     this.logger.log(`Event ${job.eventId}: ${job.recipients.length} recipients`);
+  }
+
+  // Adds or updates each person's line; returns the people it changed.
+  private async fillBell(db: Db, job: FanOutJob, batch: string[]): Promise<string[]> {
+    const rows = batch.map((recipient) => ({
+      eventId: job.eventId,
+      eventSeq: job.eventSeq,
+      app: job.app,
+      tenant: job.tenant,
+      recipient,
+      type: job.type,
+      href: job.href,
+      params: job.params,
+      collapseKey: job.collapseKey,
+    }));
+    const insert = db.insert(notifications).values(rows);
+    const changed = !job.collapseKey
+      ? await insert.onConflictDoNothing({ target: [notifications.eventId, notifications.recipient] }).returning({
+          recipient: notifications.recipient,
+        })
+      : job.once
+        ? await insert
+            .onConflictDoNothing({
+              target: [notifications.app, notifications.tenant, notifications.recipient, notifications.collapseKey],
+              where: sql`collapse_key is not null`,
+            })
+            .returning({ recipient: notifications.recipient })
+        : // A newer event with the same key updates the recipient's line:
+          // back to unread, back to the top. The same event again (a
+          // retry) or an older one (jobs out of order) changes nothing.
+          await insert
+            .onConflictDoUpdate({
+              target: [notifications.app, notifications.tenant, notifications.recipient, notifications.collapseKey],
+              targetWhere: sql`collapse_key is not null`,
+              set: {
+                eventId: sql`excluded.event_id`,
+                eventSeq: sql`excluded.event_seq`,
+                type: sql`excluded.type`,
+                href: sql`excluded.href`,
+                params: sql`excluded.params`,
+                readAt: null,
+                seq: sql`nextval('notification_seq')`,
+                updatedAt: sql`now()`,
+              },
+              setWhere: sql`${notifications.eventSeq} < excluded.event_seq`,
+            })
+            .returning({ recipient: notifications.recipient });
+    return changed.map((row) => row.recipient);
   }
 }

@@ -6,6 +6,7 @@ import { ErrorFilter } from './common/error.filter.js';
 import { validationPipe } from './common/validation.js';
 import type { Config } from './config.js';
 import { DbModule } from './db/db.module.js';
+import { DevicesModule } from './devices/devices.module.js';
 import { EventsModule } from './events/events.module.js';
 import { HealthController } from './health/health.controller.js';
 import { InboxModule } from './inbox/inbox.module.js';
@@ -26,7 +27,7 @@ export class AppModule {
         DbModule.forRoot(config),
         JobsModule.forRoot(config),
         EventsModule.forRole(config.role),
-        ...(api ? [AuthModule, AppsModule, InboxModule, StreamModule] : []),
+        ...(api ? [AuthModule, AppsModule, DevicesModule, InboxModule, StreamModule] : []),
       ],
       controllers: [HealthController],
       providers: [

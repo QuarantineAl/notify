@@ -98,6 +98,75 @@ export class FakeZitadel {
   }
 }
 
+// Expo's push service. Accepts every message unless a test says otherwise.
+export class FakeExpo {
+  readonly accessToken = randomBytes(16).toString('hex');
+  // Every send request, in order: its messages.
+  readonly requests: Record<string, any>[][] = [];
+  // Answers waiting to be used once instead of accepting, oldest first.
+  readonly failures: { status: number; code: string }[] = [];
+  // Tokens refused with a ticket error (their code), and tokens that make
+  // Expo refuse the whole request, like one of another Expo project.
+  readonly ticketErrors = new Map<string, string>();
+  readonly poison = new Set<string>();
+  // Ticket id → receipt. An accepted message has none until a test adds it.
+  readonly receipts = new Map<string, Record<string, unknown>>();
+  url = '';
+  private server: Server | null = null;
+
+  async start(): Promise<this> {
+    this.server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      request.on('end', () => {
+        const [status, answer] = this.answer(request.url ?? '', request.headers.authorization, JSON.parse(body));
+        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      });
+    });
+    await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
+    this.url = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
+    return this;
+  }
+
+  sentTo(token: string): Record<string, any>[] {
+    return this.requests.flat().filter((message) => message.to === token);
+  }
+
+  async stop(): Promise<void> {
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+  }
+
+  private answer(path: string, authorization: string | undefined, body: any): [number, unknown] {
+    const refused = (status: number, code: string): [number, unknown] => [
+      status,
+      { errors: [{ code, message: code }] },
+    ];
+    if (authorization !== `Bearer ${this.accessToken}`) return refused(401, 'UNAUTHORIZED');
+    if (path === '/--/api/v2/push/getReceipts') {
+      const known = (body.ids as string[]).filter((id) => this.receipts.has(id));
+      return [200, { data: Object.fromEntries(known.map((id) => [id, this.receipts.get(id)])) }];
+    }
+    if (path !== '/--/api/v2/push/send') return refused(404, 'NOT_FOUND');
+    this.requests.push(body);
+    const failure = this.failures.shift();
+    if (failure) return refused(failure.status, failure.code);
+    if (body.length > 1 && body.some((message: any) => this.poison.has(message.to))) {
+      return refused(400, 'PUSH_TOO_MANY_EXPERIENCE_IDS');
+    }
+    return [
+      200,
+      {
+        data: body.map((message: any) => {
+          const error = this.ticketErrors.get(message.to);
+          return error
+            ? { status: 'error', message: 'refused', details: { error } }
+            : { status: 'ok', id: `ticket-${message.to}-${message.data.href}` };
+        }),
+      },
+    ];
+  }
+}
+
 // An app's ForwardAuth signing key.
 export class AppKey {
   private constructor(
@@ -131,7 +200,12 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function startService(role: Role = 'all', shared?: TestDatabase): Promise<Harness> {
+export async function startService(
+  role: Role = 'all',
+  shared?: TestDatabase,
+  // Without it, pushes are off.
+  expo?: FakeExpo,
+): Promise<Harness> {
   const database = shared ?? (await createDatabase());
   const zitadel = new FakeZitadel();
   const issuer = await zitadel.start();
@@ -141,6 +215,7 @@ export async function startService(role: Role = 'all', shared?: TestDatabase): P
     database: database.config,
     oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
     publishers: new Map(Object.entries(PUBLISHERS).map(([app, user]) => [user, app])),
+    push: expo ? { url: expo.url, accessToken: expo.accessToken, perSecond: 600 } : null,
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, ['warn', 'error']);
@@ -216,6 +291,27 @@ export const WISHORA_TYPES = {
       once: true,
       params: { type: 'object', properties: {} },
       templates: { en: { inApp: { title: 'Welcome' } } },
+    },
+    {
+      type: 'gift.reserved',
+      channels: { inApp: true, email: false, push: true },
+      params: {
+        type: 'object',
+        properties: { event: { type: 'string', maxLength: 80 } },
+        required: ['event'],
+        additionalProperties: false,
+      },
+      pushParams: ['event'],
+      templates: {
+        en: {
+          inApp: { title: 'A gift was reserved for {{event}}' },
+          push: { title: 'A gift was reserved', body: 'For {{event}}' },
+        },
+        sq: {
+          inApp: { title: 'U rezervua një dhuratë për {{event}}' },
+          push: { title: 'U rezervua një dhuratë', body: 'Për {{event}}' },
+        },
+      },
     },
     {
       type: 'silent',
