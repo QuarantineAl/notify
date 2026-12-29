@@ -345,11 +345,11 @@ What is counted, for the events of the last eight days (today and the seven befo
 
 A push has no type of its own: it comes from `idempotency_keys`, whose id is the event's id. Rows that are `pending` aren't counted. Events from before this release have no `type` and are left out.
 
-- [ ] **Step 1: Write the failing tests** (PGlite), with exact expected rows: one event for three people, two read, two phones of which one failed; counting twice gives the same; a delivery that arrives a day later moves from `sent` to `delivered`; a day nine days back stays as it was, even when its rows are gone; an event at 23:59 and one at 00:01 UTC fall on two days; a deleted account leaves the last eight days.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement**: delete those days, then one `insert … select` per row of the table above.
-- [ ] **Step 4: Run them.** Expected: PASS.
-- [ ] **Step 5: Commit** `Count each day before its rows are deleted`.
+- [x] **Step 1: Write the failing tests** (PGlite), with exact expected rows: one event for three people, two read, two phones of which one failed; counting twice gives the same; a delivery that arrives a day later moves from `sent` to `delivered`; a day nine days back stays as it was, even when its rows are gone; an event at 23:59 and one at 00:01 UTC fall on two days; a deleted account leaves the last eight days.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement**: delete those days, then one `insert … select` per row of the table above.
+- [x] **Step 4: Run them.** Expected: PASS.
+- [x] **Step 5: Commit** `Count each day before its rows are deleted`.
 
 ### Task 9: The page
 
