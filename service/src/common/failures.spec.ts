@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAILURES, failureMeaning } from './failures.js';
+import { FAILURES, failureMeaning, failureOf } from './failures.js';
 
 const UNKNOWN = "notify does not know this code. Look it up in the worker's log.";
 
@@ -23,6 +23,16 @@ describe('the failure codes', () => {
       expect(failureMeaning(code)).toBe(UNKNOWN);
     },
   );
+
+  it.each([
+    ['http-503', true],
+    ['UNAUTHORIZED', true],
+    ['MessageTooBig', false],
+    ['PUSH_NEW_CODE', false],
+    ['constructor', false],
+  ])('say for any code whether the channel is down (%s: %s)', (code, channelDown) => {
+    expect(failureOf(code)).toEqual({ meaning: failureMeaning(code), channelDown });
+  });
 
   it('tell a broken channel from one phone or address', () => {
     const down = Object.keys(FAILURES).filter((code) => FAILURES[code]?.channelDown);

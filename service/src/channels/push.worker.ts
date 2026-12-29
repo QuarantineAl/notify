@@ -139,11 +139,11 @@ export class PushWorker implements OnApplicationBootstrap {
       await this.deliver(expo, job.app, messages);
     } catch (error) {
       // What still waits is tried again. Until then, and if it never works,
-      // this is why.
+      // the first reason is why.
       if (error instanceof ExpoError) {
         await this.database.db
           .update(deliveries)
-          .set({ error: error.code, updatedAt: sql`now()` })
+          .set({ error: sql`coalesce(${deliveries.error}, ${error.code})`, updatedAt: sql`now()` })
           .where(waiting);
       }
       throw error;

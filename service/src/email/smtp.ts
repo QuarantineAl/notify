@@ -77,7 +77,7 @@ export class Smtp {
       });
     } catch (error) {
       const refusal = error as Refusal;
-      throw new SmtpError(failureOf(refusal), `${refusal.code ?? 'unknown'}, ${refusal.responseCode ?? '-'}`);
+      throw new SmtpError(codeOf(refusal), `${refusal.code ?? 'unknown'}, ${refusal.responseCode ?? '-'}`);
     }
   }
 }
@@ -90,7 +90,7 @@ interface Refusal {
   response?: string;
 }
 
-function failureOf({ code = '', command, response = '' }: Refusal): string {
+function codeOf({ code = '', command, response = '' }: Refusal): string {
   // Only the codes about the recipient's address. 5.1.7 and 5.1.8 are
   // about ours, and others (5.4.5, a day's limit) about the account.
   if (command === 'RCPT TO' && /^5\d\d[ -]5\.1\.(1|2|3|6|10)\b/.test(response)) return 'no-such-address';

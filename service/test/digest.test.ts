@@ -607,7 +607,7 @@ describe('an installation without a mail server in its variables', () => {
     expect(smtp.mails[0]!.source).toContain('A gift was reserved for E');
   });
 
-  it('says why a try failed while it is still tried, until it works', async () => {
+  it('keeps why the first try failed while it is still tried, until it works', async () => {
     await save();
     const id = await queued();
     smtp.refusals.push('451 try later');
@@ -619,7 +619,7 @@ describe('an installation without a mail server in its variables', () => {
     } finally {
       smtp.login = PAGE_LOGIN;
     }
-    expect(await digests()).toEqual([{ id, status: 'pending', error: 'mail-login-refused' }]);
+    expect(await digests()).toEqual([{ id, status: 'pending', error: 'mail-refused' }]);
     await worker.send(id);
     expect(await digests()).toEqual([{ id, status: 'sent', error: null }]);
   });

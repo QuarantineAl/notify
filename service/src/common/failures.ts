@@ -51,9 +51,18 @@ export const FAILURES: Record<string, Failure> = {
   'test-failed': { meaning: "The test could not be run. Look in the worker's log.", channelDown: false },
 };
 
-export function failureMeaning(code: string): string {
+const UNKNOWN: Failure = {
+  meaning: "notify does not know this code. Look it up in the worker's log.",
+  channelDown: false,
+};
+
+// For any code, also one nobody knows. Ask this, not FAILURES itself.
+export function failureOf(code: string): Failure {
   const known = /^http-5\d\d$/.test(code) ? 'http-5xx' : code;
   // Own names only: the codes come from outside, and `constructor` is none.
-  const failure = Object.hasOwn(FAILURES, known) ? FAILURES[known] : undefined;
-  return failure?.meaning ?? "notify does not know this code. Look it up in the worker's log.";
+  return (Object.hasOwn(FAILURES, known) && FAILURES[known]) || UNKNOWN;
+}
+
+export function failureMeaning(code: string): string {
+  return failureOf(code).meaning;
 }

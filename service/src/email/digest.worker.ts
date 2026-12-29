@@ -23,8 +23,6 @@ const STALE_DAYS = 7;
 const MAX_LINES = 20;
 const BATCH = 500;
 
-type Digest = typeof digests.$inferSelect;
-
 interface DigestJob {
   digestId: string;
 }
@@ -154,8 +152,12 @@ export class DigestWorker implements OnApplicationBootstrap {
     } catch (error) {
       if (!(error instanceof SmtpError)) throw error;
       if (error.code !== 'no-such-address') {
-        // It is tried again. Until then, and if it never works, this is why.
-        await this.save(digestId, 'pending', error.code);
+        // It is tried again. Until then, and if it never works, the first
+        // reason is why.
+        await db
+          .update(digests)
+          .set({ error: sql`coalesce(${digests.error}, ${error.code})`, updatedAt: sql`now()` })
+          .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
         throw error;
       }
       // Writing to it every day would make us look like spam. It is learned
@@ -177,7 +179,7 @@ export class DigestWorker implements OnApplicationBootstrap {
   }
 
   // The newest unread ones of this digest, as the bell shows them.
-  private async lines(digest: Digest, locale: string | null): Promise<DigestLine[]> {
+  private async lines(digest: typeof digests.$inferSelect, locale: string | null): Promise<DigestLine[]> {
     const rows = await this.database.db
       .select({ type: notifications.type, href: notifications.href, params: notifications.params })
       .from(notifications)
@@ -212,7 +214,7 @@ export class DigestWorker implements OnApplicationBootstrap {
     });
   }
 
-  private async save(id: string, status: Digest['status'], error: string | null = null): Promise<void> {
+  private async save(id: string, status: 'sent' | 'failed' | 'skipped', error: string | null = null): Promise<void> {
     await this.database.db
       .update(digests)
       .set({ status, error, updatedAt: sql`now()` })
@@ -228,6 +230,8 @@ export class DigestWorker implements OnApplicationBootstrap {
   // Ends a digest that was never sent, and gives the person's mark back, so
   // that a later one says it: tomorrow's after a failure, which keeps its
   // code. When emails were off (skipped), the 24 hours are given back too.
+  // If the mail server took the mail but its answer was lost, the news can be
+  // sent twice; losing it would be worse.
   private async endUnsaid(digestId: string, status: 'failed' | 'skipped'): Promise<void> {
     await this.database.transaction(async ({ db }) => {
       const [digest] = await db

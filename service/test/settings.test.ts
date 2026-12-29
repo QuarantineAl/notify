@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminLog } from '../src/admin/admin-log.service.js';
 import type { Config } from '../src/config.js';
-import type { Database } from '../src/db/database.js';
+import type { Database, Db } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
 import { adminLog, mailSettings, pushSettings } from '../src/db/schema.js';
 import { SettingsService } from '../src/settings/settings.service.js';
@@ -472,6 +472,18 @@ describe('the settings on the admin page', () => {
     for (const value of [PASSWORD, TOKEN, 'fake-variable-token', saved.host, saved.user, saved.from]) {
       expect(logs()).not.toContain(value);
     }
+  });
+
+  it('starts the worker also when it cannot say that', async () => {
+    const logs = captureLogs();
+    const db = { select: () => ({ from: () => Promise.reject(new Error('no connection')) }) } as unknown as Db;
+    const worker = new SettingsService(
+      { ...config, role: 'worker' },
+      { db, transaction: (work) => database.transaction(work) },
+      new AdminLog(database),
+    );
+    await worker.onModuleInit();
+    expect(logs()).toContain('What the channels send with could not be read: no connection');
   });
 
   describe('changing the key', () => {

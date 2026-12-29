@@ -56,8 +56,13 @@ export class SettingsService implements OnModuleInit {
     } catch (error) {
       this.logger.error(`Saved secrets could not be encrypted with the new key: ${errorText(error)}`);
     }
-    const [mail, push] = [await this.mail(), await this.push()];
-    this.logger.log(`Email: ${stateText(mail)}, push: ${stateText(push)}`);
+    try {
+      const [mail, push] = [await this.mail(), await this.push()];
+      this.logger.log(`Email: ${stateText(mail)}, push: ${stateText(push)}`);
+    } catch (error) {
+      // Each job asks again.
+      this.logger.error(`What the channels send with could not be read: ${errorText(error)}`);
+    }
   }
 
   // `db`: inside a transaction, that transaction's.

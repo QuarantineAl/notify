@@ -319,6 +319,19 @@ describe('phone push', () => {
     expect(await delivery('trying-2')).toMatchObject({ status: 'skipped', error: null });
   });
 
+  it('keeps why the first try failed, also when the retries run out', async () => {
+    await register('first-reason');
+    const job = await waiting(['first-reason']);
+    expo.failures.push({ status: 503, code: 'DOWN' }, { status: 429, code: 'TOO_MANY_REQUESTS' });
+    await expect(worker().send(job)).rejects.toThrow('DOWN');
+    const logged = [vi.spyOn(Logger.prototype, 'error'), vi.spyOn(Logger.prototype, 'warn')];
+    for (const spy of logged) spy.mockImplementation(() => {});
+    await service.app.get<PgBoss>(BOSS).send(PUSH, job, { retryLimit: 0 });
+    expect(await settled('first-reason')).toMatchObject({ status: 'failed', error: 'DOWN' });
+    expect(JSON.stringify(logged[1]!.mock.calls)).toContain('TOO_MANY_REQUESTS');
+    for (const spy of logged) spy.mockRestore();
+  });
+
   it('says only that it gave up when no try had a code', async () => {
     await register('no-code');
     const logged = [vi.spyOn(Logger.prototype, 'error'), vi.spyOn(Logger.prototype, 'warn')];
