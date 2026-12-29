@@ -6,9 +6,9 @@ import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { idempotencyKeys } from '../db/schema.js';
-import { BOSS, FAN_OUT } from '../jobs/jobs.module.js';
+import { BOSS, DONE_JOB_SECONDS, FAN_OUT } from '../jobs/jobs.module.js';
 import type { PostEvent } from './events.contract.js';
-import { DONE_JOB_SECONDS, type FanOutJob } from './fan-out.js';
+import type { FanOutJob } from './fan-out.js';
 
 export interface Accepted {
   eventId: string | null;
@@ -54,6 +54,11 @@ export class EventsService {
     }
 
     const inApp = event.channels?.inApp ?? type.channels.inApp;
+    const push = event.channels?.push ?? type.channels.push;
+    if (type.once && push && !inApp) {
+      // "Once" is remembered by the line in the bell.
+      throw new NotifyError('invalid', 'once-needs-in-app', `${event.type} is sent once, which needs the bell`);
+    }
     const recipients = [...new Set(event.recipients.map((recipient) => ('sub' in recipient ? recipient.sub : '')))];
 
     return this.database.transaction(async ({ db, sql: executor }) => {
@@ -63,9 +68,9 @@ export class EventsService {
         .onConflictDoNothing()
         .returning({ id: idempotencyKeys.id, seq: idempotencyKeys.seq });
       if (!row) return { eventId: null, duplicate: true };
-      // Nothing to show in the bell: the key is kept, so a retry is still a
-      // duplicate, but no job is made. Email and push come with N-4 and N-5.
-      if (!inApp) return { eventId: row.id, duplicate: false };
+      // Nothing to show or send: the key is kept, so a retry is still a
+      // duplicate, but no job is made. Email comes with N-5.
+      if (!inApp && !push) return { eventId: row.id, duplicate: false };
       const job: FanOutJob = {
         eventId: row.id,
         eventSeq: row.seq,
@@ -77,6 +82,7 @@ export class EventsService {
         params: params.data,
         collapseKey: event.collapseKey ?? null,
         once: type.once,
+        channels: { inApp, push },
       };
       await this.boss.send(FAN_OUT, job, { db: executor, deleteAfterSeconds: DONE_JOB_SECONDS });
       return { eventId: row.id, duplicate: false };

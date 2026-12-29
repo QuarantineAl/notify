@@ -6,7 +6,7 @@ import type { Person } from '../auth/access.js';
 import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
-import { notifications } from '../db/schema.js';
+import { deliveries, devices, notifications } from '../db/schema.js';
 import type { DeleteNotifications, ListQuery, MarkRead, NotificationPage, NotificationView } from './inbox.contract.js';
 
 type Row = typeof notifications.$inferSelect;
@@ -108,9 +108,11 @@ export class InboxService {
   // An account was deleted in the app: everything notify holds about the
   // person in that app goes, in every tenant.
   async forget(app: string, sub: string): Promise<void> {
-    await this.database.db
-      .delete(notifications)
-      .where(and(eq(notifications.app, app), eq(notifications.recipient, sub)));
+    await this.database.transaction(async ({ db }) => {
+      for (const table of [notifications, devices, deliveries]) {
+        await db.delete(table).where(and(eq(table.app, app), eq(table.recipient, sub)));
+      }
+    });
   }
 
   // In every tenant. Returns how many went; whoever had one hears that

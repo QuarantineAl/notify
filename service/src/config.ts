@@ -24,6 +24,13 @@ export interface OidcConfig {
   projectId: string;
 }
 
+export interface PushConfig {
+  accessToken: string;
+  url: string;
+  // Expo's limit is 600 a second for one Expo project.
+  perSecond: number;
+}
+
 export interface Config {
   role: Role;
   port: number;
@@ -32,6 +39,8 @@ export interface Config {
   oidc: OidcConfig | null;
   // Zitadel machine user id → the one app it may publish as.
   publishers: ReadonlyMap<string, string>;
+  // Null without an access token: the worker then sends no pushes.
+  push: PushConfig | null;
 }
 
 const port = z.coerce.number().int().min(1).max(65535);
@@ -54,6 +63,9 @@ const envSchema = z.object({
     .regex(/^[0-9]{1,30}$/, 'Zitadel project id (digits)')
     .optional(),
   NOTIFY_PUBLISHERS: z.string().default(''),
+  NOTIFY_EXPO_ACCESS_TOKEN: text.optional(),
+  NOTIFY_EXPO_URL: z.url().default('https://exp.host'),
+  NOTIFY_EXPO_PER_SECOND: z.coerce.number().int().min(1).max(10_000).default(600),
 });
 
 export const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/;
@@ -82,6 +94,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     oidc: servesApi ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET, e.OIDC_PROJECT_ID) : null,
     publishers: servesApi ? readPublishers(e.NOTIFY_PUBLISHERS) : new Map(),
+    push: e.NOTIFY_EXPO_ACCESS_TOKEN
+      ? { accessToken: e.NOTIFY_EXPO_ACCESS_TOKEN, url: e.NOTIFY_EXPO_URL, perSecond: e.NOTIFY_EXPO_PER_SECOND }
+      : null,
   };
 }
 

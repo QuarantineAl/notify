@@ -35,9 +35,9 @@ Versions installed are read from `package-lock.json`.
 
 - **Size:** medium. Real rules (idempotency, collapse keys, one-time types, preferences, retention), about eight feature areas by N-5 and four outside systems (Postgres, Zitadel, then Expo push and SMTP), one team, meant to last.
 - **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api` or `ROLE=worker`, with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
-- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `stream`, `retention`, `health`. Next, from `docs/plans/2026-12-26-notify-service.md`: `devices`, `channels`, `digests` (N-4, N-5). A module is created when its first code is written.
+- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `stream`, `retention`, `health`. Next, from `docs/plans/2026-12-26-notify-service.md`: email in `channels`, and `digests` (N-5). A module is created when its first code is written.
 - **Data access approach:** Drizzle used directly in services; no repositories ([0002](decisions/0002-postgres-for-data-jobs-and-signals.md)).
-- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction.
+- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts.
 - **Decisions (ADRs):** kept in `.ai/project/decisions/`
   - `0001-one-service-modular-monolith.md` — Accepted
   - `0002-postgres-for-data-jobs-and-signals.md` — Accepted
@@ -60,13 +60,15 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── apps/            PUT /v1/types, PUT /v1/keys; params schemas and templates
 │   ├── events/          POST /v1/events; the fan-out worker
 │   ├── inbox/           /v1/me list, count, read; DELETE /v1/recipients/<sub>
+│   ├── devices/         PUT and DELETE /v1/me/devices/<id>: a person's phones
+│   ├── channels/        phone push: expo.ts (the only file that knows Expo), its queue and worker
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
 │   ├── retention/       nightly pruning
 │   ├── health/          GET /v1/health for the container's health check
 │   ├── common/          errors, validation, signals (used by three or more modules)
 │   └── testing/         PGlite for unit tests; not built into the image
 ├── drizzle/             migrations; made by `db:generate`, never edited after release
-├── test/                tests that start the whole service on Postgres (*.test.ts); support/ has the fake Zitadel and keys
+├── test/                tests that start the whole service on Postgres (*.test.ts); support/ has the fake Zitadel, Expo and keys
 └── Dockerfile           the one image; built from the repository root
 packages/
 ├── client/              @quarantineal/notify-client: src/outbox.ts, relay.ts, client.ts, contract.ts; test/ races on Postgres

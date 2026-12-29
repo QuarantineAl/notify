@@ -2,12 +2,13 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '../db/database.js';
 
 // How long notify keeps things (design, Data). Tuned with real use.
-export const KEEP = { readDays: 90, unreadDays: 180, idempotencyDays: 30 } as const;
+export const KEEP = { readDays: 90, unreadDays: 180, idempotencyDays: 30, deliveryDays: 30 } as const;
 const CHUNK = 5_000;
 
 export interface Pruned {
   notifications: number;
   idempotencyKeys: number;
+  deliveries: number;
 }
 
 // Deletes in small chunks, so no statement holds locks for long.
@@ -27,7 +28,14 @@ export async function prune(db: Db): Promise<Pruned> {
       where created_at < now() - make_interval(days => ${KEEP.idempotencyDays})
       limit ${CHUNK})`,
   );
-  return { notifications, idempotencyKeys };
+  const deliveries = await inChunks(
+    db,
+    sql`delete from deliveries where id in (
+      select id from deliveries
+      where created_at < now() - make_interval(days => ${KEEP.deliveryDays})
+      limit ${CHUNK})`,
+  );
+  return { notifications, idempotencyKeys, deliveries };
 }
 
 async function inChunks(db: Db, statement: ReturnType<typeof sql>): Promise<number> {

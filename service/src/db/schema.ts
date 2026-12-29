@@ -16,8 +16,8 @@ import type { JWK } from 'jose';
 import type { ParamsSchema } from '../apps/params-schema.js';
 import type { TemplatesByLocale } from '../apps/templates.js';
 
-// The design's *Data* section. Tables for devices, deliveries, preferences
-// and contacts come with push and email (N-4, N-5).
+// The design's *Data* section. Tables for preferences and contacts
+// come with email (N-5).
 
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -122,4 +122,62 @@ export const notifications = pgTable(
   ],
 );
 
-export const schema = { apps, eventTypes, idempotencyKeys, notificationSeq, notifications };
+// A person's phones, one row per installation of an app.
+export const devices = pgTable(
+  'devices',
+  {
+    app: text('app').notNull(),
+    // Made by the app when it is installed.
+    id: uuid('id').notNull(),
+    recipient: text('recipient').notNull(),
+    // Expo's push token.
+    token: text('token').notNull(),
+    platform: text('platform', { enum: ['android', 'ios'] }).notNull(),
+    locale: text('locale'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.app, t.id] }),
+    uniqueIndex('devices_token').on(t.app, t.token),
+    index('devices_recipient').on(t.app, t.recipient),
+  ],
+);
+
+// One event to one phone, and what became of it. pg-boss counts the
+// attempts. Kept 30 days.
+export const deliveries = pgTable(
+  'deliveries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    eventId: uuid('event_id').notNull(),
+    // Null when the event isn't in the bell.
+    notificationId: uuid('notification_id'),
+    app: text('app').notNull(),
+    recipient: text('recipient').notNull(),
+    channel: text('channel', { enum: ['push'] }).notNull(),
+    token: text('token').notNull(),
+    // sent: Expo took it. delivered: Google or Apple took it. skipped: no
+    // longer wanted when its turn came, or the type has no push text.
+    status: text('status', { enum: ['pending', 'sent', 'delivered', 'failed', 'skipped'] })
+      .notNull()
+      .default('pending'),
+    error: text('error'),
+    // Expo's ticket, to ask for the receipt.
+    providerId: text('provider_id'),
+    ...timestamps,
+  },
+  (t) => [
+    // An event reaches a phone once.
+    uniqueIndex('deliveries_event_token').on(t.eventId, t.channel, t.token),
+    // Those whose receipt is still to be read.
+    index('deliveries_sent')
+      .on(t.id)
+      .where(sql`${t.status} = 'sent'`),
+    index('deliveries_created_at').on(t.createdAt),
+    // Account deletion.
+    index('deliveries_recipient').on(t.app, t.recipient),
+  ],
+);
+
+export const schema = { apps, eventTypes, idempotencyKeys, notificationSeq, notifications, devices, deliveries };
