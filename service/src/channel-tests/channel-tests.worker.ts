@@ -11,8 +11,10 @@ import { BOSS, CHANNEL_TEST, ONE_BY_ONE } from '../jobs/jobs.module.js';
 import { SettingsService } from '../settings/settings.service.js';
 import type { TestJob, TestResult } from './channel-tests.service.js';
 
-// The admin is waiting, so less than a digest gets.
+// The admin is waiting, so less than a digest gets: for each answer of the
+// mail server, and for all of them. The job itself may take 60 seconds.
 const MAIL_ANSWER_MS = 20_000;
+const MAIL_MS = 50_000;
 
 // One test with what the channel sends with now, and since when that is so.
 interface Test {
@@ -40,17 +42,17 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
       try {
         return { code: await this.test(job!.data) };
       } catch (error) {
-        // The page only learns that it failed.
         this.logger.error(`Test ${logId} of ${channel} could not be run: ${errorText(error)}`);
-        throw error;
+        // pg-boss keeps what is thrown, and an error can hold any value.
+        throw new Error('test-failed');
       }
     });
   }
 
   // Null when it worked, or the code of why not. A test counts for the
   // channel like anything else it sends.
-  private async test({ logId, channel }: TestJob): Promise<string | null> {
-    const test = await (channel === 'email' ? this.mail(logId) : this.push());
+  async test({ logId, channel }: TestJob, mailMs = MAIL_MS): Promise<string | null> {
+    const test = await (channel === 'email' ? this.mail(logId, mailMs) : this.push());
     if (!test) return 'channel-off';
     try {
       await test.run();
@@ -64,7 +66,7 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
     return null;
   }
 
-  private async mail(logId: string): Promise<Test | null> {
+  private async mail(logId: string, ms: number): Promise<Test | null> {
     const mail = await this.settings.mail();
     const links = this.config.mailLinks;
     if (mail.state !== 'on' || !links) return null;
@@ -74,13 +76,16 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
     return {
       settingsAt: mail.settingsAt,
       run: () =>
-        smtp.send({
-          id: logId,
-          fromName: 'notify',
-          to,
-          subject: 'Test from notify',
-          text: 'This is a test from notify.\n\nIf you can read it, the mail account works.',
-        }),
+        within(
+          ms,
+          smtp.send({
+            id: logId,
+            fromName: 'notify',
+            to,
+            subject: 'Test from notify',
+            text: 'This is a test from notify.\n\nIf you can read it, the mail account works.',
+          }),
+        ),
     };
   }
 
@@ -88,5 +93,19 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
     const push = await this.settings.push();
     if (push.state !== 'on') return null;
     return { settingsAt: push.settingsAt, run: () => new ExpoPush(push.value).check() };
+  }
+}
+
+// Fails when the mail server needs longer than this in all. What becomes of
+// the mail after that is not looked at.
+async function within(ms: number, sending: Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new SmtpError('mail-unreachable', `not done after ${ms} ms`)), ms);
+  });
+  try {
+    await Promise.race([sending, tooLate]);
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -246,6 +246,8 @@ export class FakeSmtp {
   readonly refusals: string[] = [];
   // The only login it takes. Without one it asks for none.
   login: { user: string; password: string } | null = null;
+  // How long it takes for each answer.
+  slowMs = 0;
   port = 0;
   private server: TcpServer | null = null;
   private readonly sockets = new Set<Socket>();
@@ -269,7 +271,8 @@ export class FakeSmtp {
   private talk(socket: Socket): void {
     this.sockets.add(socket);
     socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
-    const say = (line: string) => socket.write(`${line}\r\n`);
+    const write = (line: string) => socket.write(`${line}\r\n`);
+    const say = (line: string) => (this.slowMs ? setTimeout(write, this.slowMs, line) : write(line));
     let from = '';
     let to = '';
     let source: string[] | null = null;

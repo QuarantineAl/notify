@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import { Logger } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { eq, is, sql } from 'drizzle-orm';
@@ -7,6 +8,7 @@ import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminLog } from '../src/admin/admin-log.service.js';
 import { ChannelStatus } from '../src/channel-status/channel-status.service.js';
+import { ChannelTestWorker } from '../src/channel-tests/channel-tests.worker.js';
 import type { Config } from '../src/config.js';
 import type { Database, Db } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
@@ -39,7 +41,13 @@ const account = { ...saved, password: PASSWORD };
 function captureLogs(): () => string {
   const levels = ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const;
   const spies = levels.map((level) => vi.spyOn(Logger.prototype, level).mockImplementation(() => {}));
-  return () => JSON.stringify(spies.map((spy) => spy.mock.calls));
+  // Not JSON: that leaves out an error's message, stack and cause.
+  const all = { depth: null, maxArrayLength: null, maxStringLength: null, breakLength: Infinity };
+  return () =>
+    inspect(
+      spies.map((spy) => spy.mock.calls),
+      all,
+    );
 }
 
 describe('the settings on the admin page', () => {
@@ -616,6 +624,7 @@ describe('the tests an admin can start', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     smtp.login = null;
+    smtp.slowMs = 0;
     smtp.refusals.length = 0;
   });
 
@@ -667,6 +676,27 @@ describe('the tests an admin can start', () => {
     captureLogs();
     expect(await run('email')).toMatchObject({ code: 'no-such-address' });
     expect(await channel('email')).toMatchObject({ state: 'untested', failure: null });
+  });
+
+  it('stops waiting for a mail server that is slow at every step, whatever it says later', async () => {
+    const { id: logId } = await new AdminLog(database).add(database.db, {
+      admin: { id: 'admin-1', email: OWNER },
+      action: 'tested',
+      object: 'email',
+      requestId: 'request-1',
+    });
+    const logs = captureLogs();
+    smtp.slowMs = 60;
+    const tests = worker.app.get(ChannelTestWorker);
+    expect(await tests.test({ logId, channel: 'email' }, 150)).toBe('mail-unreachable');
+    expect(logs()).toContain(`Test ${logId} of email failed`);
+    const failing = await channel('email');
+    expect(failing).toMatchObject({ state: 'failing', failure: { code: 'mail-unreachable' } });
+
+    // It takes the mail after all. Give that the time to arrive here.
+    await eventually(async () => smtp.mails.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await channel('email')).toEqual(failing);
   });
 
   it('checks the Expo token without sending anything, also for an admin without an address', async () => {
@@ -791,6 +821,10 @@ describe('the tests an admin can start', () => {
       vi.spyOn(SettingsService.prototype, 'push').mockRejectedValue(new Error('broken'));
       expect(await run('push')).toMatchObject({ code: 'test-failed' });
       expect(logs()).toContain('broken');
+      // pg-boss keeps the error for an hour, and any error can hold values.
+      const [job] = await jobs();
+      expect(job).toMatchObject({ state: 'failed', output: { message: 'test-failed' } });
+      expect(JSON.stringify(job)).not.toContain('broken');
       expect(await channel('push')).toMatchObject({ state: 'untested' });
     });
 
@@ -1017,14 +1051,16 @@ describe('all answers of /admin/api', () => {
         expect((await send(`DELETE ${PATH}/settings/push`)).status).toBe(204);
       },
       [`GET ${PATH}/history`]: async () => {
-        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(9);
+        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(7);
         expect((await send(`GET ${PATH}/history`, { query: '?before=SECRET-page' })).status).toBe(400);
       },
     };
     expect(routes()).toEqual(Object.keys(requests).sort());
 
     await fillTables();
-    for (const request of Object.values(requests)) await request();
+    // Deleting comes last, so that there is something left to leak.
+    const deletes = Object.keys(requests).filter((route) => route.startsWith('DELETE'));
+    for (const route of Object.keys(requests)) if (!deletes.includes(route)) await requests[route]!();
     for (const route of routes()) {
       // A refusal names who and which request in the log, so none marked.
       const refused = { id: testId, body: mail, requestId: 'request-1' };
@@ -1034,6 +1070,10 @@ describe('all answers of /admin/api', () => {
       expect((await send(route, { ...refused, bearer: second, origin: 'https://evil.example.test' })).status).toBe(403);
     }
 
+    const [{ passwordSealed } = {}] = await database.db.select().from(mailSettings);
+    const [{ tokenSealed } = {}] = await database.db.select().from(pushSettings);
+    for (const route of deletes) await requests[route]!();
+
     // A new table must be filled above.
     for (const table of Object.values(schema)) {
       if (is(table, PgTable)) expect(await database.db.$count(table)).toBeGreaterThan(0);
@@ -1042,9 +1082,10 @@ describe('all answers of /admin/api', () => {
     expect(logs()).toContain('Refused person-1');
     expect(logs()).toContain('EAUTH');
     expect(logs()).not.toMatch(/secret[- ]/i);
-    // What the variables hold can't be marked.
+    // What the variables hold, and what is encrypted, can't be marked.
     const { settingsKeys, unsubscribeSecret } = service.app.get<Config>(CONFIG);
-    for (const secret of [expo.accessToken, settingsKeys!.current, unsubscribeSecret!]) {
+    for (const secret of [expo.accessToken, settingsKeys!.current, unsubscribeSecret!, passwordSealed, tokenSealed]) {
+      expect(secret).toEqual(expect.any(String));
       expect(answers.join('\n')).not.toContain(secret);
       expect(logs()).not.toContain(secret);
     }

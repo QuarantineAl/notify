@@ -27,7 +27,7 @@ export const FAILURES: Record<string, Failure> = {
     channelDown: true,
   },
   'no-such-address': {
-    meaning: 'The address does not exist. notify has forgotten it, nothing to do.',
+    meaning: 'The mail server says this address does not exist.',
     channelDown: false,
   },
   AUTHENTICATION_ERROR: TOKEN_REFUSED,

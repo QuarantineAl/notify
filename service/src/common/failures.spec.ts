@@ -10,6 +10,8 @@ describe('the failure codes', () => {
       'The mail server refused the user or the password. Enter them again.',
     );
     expect(failureMeaning('AUTHENTICATION_ERROR')).toBe(failureMeaning('UNAUTHORIZED'));
+    // Also for a test to the admin's own address, which notify doesn't forget.
+    expect(failureMeaning('no-such-address')).toBe('The mail server says this address does not exist.');
   });
 
   it.each(['http-500', 'http-503', 'http-5xx'])('have one sentence for %s', (code) => {

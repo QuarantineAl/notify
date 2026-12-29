@@ -409,6 +409,8 @@ describe('whether each channel works', () => {
     it('starts afresh with newer settings', async () => {
       await status.worked('email', at(1));
       await status.failed('email', at(2), 'mail-refused');
+      // Both failures can happen in the same millisecond.
+      await rows(`update channel_status set failing_since = failing_since - interval '1 second'`);
       const failed = await row();
       expect(failed).toMatchObject({ settings_at: at(2), last_success_at: null, failure_code: 'mail-refused' });
 

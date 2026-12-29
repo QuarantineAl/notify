@@ -1,4 +1,5 @@
 import { createTransport, type Transporter } from 'nodemailer';
+import { failureOf } from '../common/failures.js';
 import type { EmailConfig } from '../config.js';
 
 export interface Email {
@@ -26,7 +27,7 @@ export class SmtpError extends Error {
 
   // Whether the account doesn't work, and not only this one address.
   get channelDown(): boolean {
-    return this.code !== 'no-such-address';
+    return failureOf(this.code).channelDown;
   }
 }
 
