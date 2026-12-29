@@ -1,0 +1,938 @@
+<!doctype html>
+<!-- A picture of the design, not product code. Open it in a browser. All
+     data is made up. #overview, #overview-ok, #statistics, #person,
+     #settings pick the page; ?theme=dark or light overrides the browser.
+     Colors come from QuarantineAl/vpn-ui; icons are Tabler (MIT). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>notify admin mockup</title>
+    <style>
+      /* Every color is declared once, for both themes. */
+      :root {
+        color-scheme: light dark;
+        --canvas: light-dark(#fbfbfa, #171614);
+        --surface: light-dark(#ffffff, #201f1c);
+        --soft: light-dark(#f2f1ef, #2b2a27);
+        --hairline: light-dark(#e5e3df, #333230);
+        --field: light-dark(#8f8c86, #77746e);
+        --ink: light-dark(#141312, #f2f1ef);
+        --mute: light-dark(#6b6a67, #a5a39d);
+        --on-ink: light-dark(#fbfbfa, #141312);
+        --accent: light-dark(#2f5a86, #6fa0d4);
+        --good: light-dark(#346538, #7cc47f);
+        --bad: light-dark(#9f2f2d, #ec8580);
+        --bad-soft: light-dark(#faeceb, #3a211f);
+        --bar: light-dark(#255f9f, #5596dc);
+        --bar-bad: light-dark(#9f2f2d, #e0625e);
+        --radius: 12px;
+        --radius-s: 8px;
+        --gutter: 1.25rem;
+        --tabs: calc(60px + env(safe-area-inset-bottom, 0px));
+      }
+      @media (width >= 720px) {
+        :root {
+          --gutter: 2rem;
+          --tabs: 0px;
+        }
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font:
+          0.9375rem/1.5 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        overflow-wrap: break-word;
+        -webkit-text-size-adjust: 100%;
+        -webkit-tap-highlight-color: transparent;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      dl,
+      dd,
+      figure {
+        margin: 0;
+        padding: 0;
+      }
+      ul {
+        list-style: none;
+      }
+      h1 {
+        font-size: 1.5rem;
+        font-weight: 600;
+        line-height: 1.25;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: 1rem;
+        font-weight: 600;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.2em;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      code {
+        font:
+          0.8125rem ui-monospace,
+          'SF Mono',
+          monospace;
+      }
+      .icon {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .meta {
+        font-size: 0.8125rem;
+        color: var(--mute);
+      }
+      .num {
+        font-variant-numeric: tabular-nums;
+      }
+      .good {
+        color: var(--good);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
+      /* Frame: links sit in the bar on a wide screen, at the thumb on a phone. */
+      .bar {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--surface);
+        border-bottom: 1px solid var(--hairline);
+      }
+      .bar > div {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        height: 56px;
+        max-width: 64rem;
+        margin: auto;
+        padding: 0 var(--gutter);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-weight: 600;
+      }
+      .end {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+      }
+      .end a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--ink);
+        font-weight: 500;
+        text-decoration: none;
+      }
+      nav {
+        display: flex;
+      }
+      nav a {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: var(--mute);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      nav a[aria-current] {
+        color: var(--ink);
+      }
+      @media (width >= 720px) {
+        nav {
+          gap: 1.25rem;
+          align-self: stretch;
+        }
+        nav a {
+          border-block: 2px solid transparent;
+        }
+        nav a[aria-current] {
+          border-bottom-color: var(--ink);
+        }
+        nav .icon {
+          display: none;
+        }
+      }
+      @media (width < 720px) {
+        nav {
+          position: fixed;
+          inset: auto 0 0;
+          z-index: 2;
+          height: var(--tabs);
+          padding-bottom: env(safe-area-inset-bottom, 0px);
+          background: var(--surface);
+          border-top: 1px solid var(--hairline);
+        }
+        nav a {
+          flex: 1;
+          flex-direction: column;
+          justify-content: center;
+          gap: 2px;
+          font-size: 0.75rem;
+        }
+        .bar .email {
+          display: none;
+        }
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+        max-width: 64rem;
+        margin: auto;
+        padding: 1.75rem var(--gutter) calc(3rem + var(--tabs));
+      }
+      section {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: 0.75rem;
+      }
+      .stack {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: 2rem;
+      }
+      .head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem 1rem;
+      }
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius);
+      }
+      .pad {
+        padding: 1.25rem;
+      }
+
+      /* Controls */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 44px;
+        padding: 0 1rem;
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius-s);
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .btn.main {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--on-ink);
+      }
+      .btn.quiet {
+        border-color: transparent;
+        background: none;
+        color: var(--mute);
+      }
+      @media (hover: hover) {
+        .btn:hover {
+          background: var(--soft);
+        }
+        .btn.main:hover {
+          background: var(--ink);
+          opacity: 0.88;
+        }
+      }
+      .field {
+        display: grid;
+        gap: 0.375rem;
+        align-content: start;
+        min-width: 0;
+      }
+      .field > span:first-child {
+        font-weight: 500;
+      }
+      input,
+      select {
+        width: 100%;
+        min-height: 44px;
+        padding: 0 0.75rem;
+        border: 1px solid var(--field);
+        border-radius: var(--radius-s);
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-size: 1rem;
+      }
+      .form {
+        display: grid;
+        gap: 1.25rem;
+      }
+      .pair {
+        display: grid;
+        gap: 1.25rem 1rem;
+      }
+      @media (width >= 560px) {
+        .pair {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      .seg {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--soft);
+      }
+      .seg label {
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 clamp(0.5rem, 3vw, 0.875rem);
+        white-space: nowrap;
+        border-radius: 7px;
+        font-weight: 500;
+        color: var(--mute);
+        cursor: pointer;
+      }
+      .seg input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        min-height: 0;
+      }
+      .seg label:has(:checked) {
+        background: var(--surface);
+        color: var(--ink);
+        box-shadow: 0 0 0 1px var(--hairline);
+      }
+      .seg label:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .filters select {
+        width: auto;
+        flex: 1 1 9rem;
+        max-width: 14rem;
+      }
+
+      /* One list pattern for channels, failures, results and history. */
+      .list > li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem 1rem;
+        align-items: center;
+        padding: 0.875rem 1.25rem;
+      }
+      .list > li + li {
+        border-top: 1px solid var(--hairline);
+      }
+      .list .title {
+        display: flex;
+        align-items: center;
+        gap: 0.625rem;
+        font-weight: 500;
+      }
+      .list .title .icon {
+        color: var(--mute);
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        font-weight: 500;
+      }
+      .list .wide {
+        grid-column: 1 / -1;
+      }
+      .list .side {
+        margin-top: 0.5rem;
+      }
+      .list .under {
+        padding-left: calc(20px + 0.625rem);
+      }
+      .head h2 {
+        min-height: 1.5rem;
+      }
+      @media (width >= 720px) {
+        .list.cols > li {
+          grid-template-columns: 11rem 8rem minmax(0, 1fr) auto;
+        }
+        .list.cols .wide {
+          grid-column: auto;
+        }
+        .list.cols .under {
+          padding-left: 0;
+        }
+        .list .side {
+          grid-column: auto;
+          margin: 0;
+        }
+      }
+
+      /* Numbers */
+      .facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 2.25rem;
+      }
+      .facts dt {
+        font-size: 0.8125rem;
+        color: var(--mute);
+      }
+      .facts dd {
+        font-weight: 600;
+      }
+      .big dd {
+        font-size: 1.375rem;
+        line-height: 1.3;
+      }
+      .legend {
+        display: flex;
+        gap: 1rem;
+        font-size: 0.8125rem;
+        color: var(--mute);
+      }
+      .legend span::before {
+        content: '';
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        margin-right: 0.375rem;
+        border-radius: 3px;
+        background: var(--bar);
+      }
+      .legend .f::before {
+        background: var(--bar-bad);
+      }
+      .charts {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1rem;
+      }
+      @media (width >= 720px) {
+        .charts {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .chart svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin-top: 0.75rem;
+        overflow: visible;
+      }
+      .chart text {
+        font:
+          11px system-ui,
+          sans-serif;
+        fill: var(--mute);
+      }
+      .chart .grid {
+        stroke: var(--hairline);
+      }
+      .chart .a {
+        fill: var(--bar);
+      }
+      .chart .f {
+        fill: var(--bar-bad);
+      }
+      .chart .hit {
+        fill: transparent;
+      }
+      .chart .hit:hover {
+        fill: var(--ink);
+        fill-opacity: 0.06;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--mute);
+        text-align: right;
+        padding: 0.75rem 1.25rem;
+      }
+      td {
+        text-align: right;
+        padding: 0.75rem 1.25rem;
+        border-top: 1px solid var(--hairline);
+        font-variant-numeric: tabular-nums;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+        font-weight: 500;
+      }
+      @media (width < 640px) {
+        .pad {
+          padding: 1rem;
+        }
+        .list > li {
+          padding-inline: 1rem;
+        }
+        thead {
+          position: absolute;
+          clip-path: inset(50%);
+        }
+        tr {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 0.5rem;
+          padding: 0.875rem 1rem;
+        }
+        tr + tr {
+          border-top: 1px solid var(--hairline);
+        }
+        td {
+          display: grid;
+          padding: 0;
+          border: 0;
+          text-align: left;
+        }
+        td:first-child {
+          grid-column: 1 / -1;
+        }
+        td:not(:first-child)::before {
+          content: attr(data-label);
+          font-size: 0.75rem;
+          color: var(--mute);
+        }
+      }
+      .split {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+      }
+      @media (width < 860px) {
+        .split > .first {
+          order: -1;
+        }
+      }
+      @media (width >= 860px) {
+        .split {
+          grid-template-columns: minmax(0, 1fr) 17rem;
+        }
+      }
+      .note {
+        display: flex;
+        gap: 0.625rem;
+        padding: 0.75rem 1rem;
+        border-radius: var(--radius-s);
+        background: var(--soft);
+      }
+      .alert {
+        display: grid;
+        gap: 0.75rem;
+        justify-items: start;
+        padding: 1.25rem;
+        border-radius: var(--radius);
+        background: var(--bad-soft);
+      }
+      .alert h1 {
+        display: flex;
+        gap: 0.625rem;
+        align-items: center;
+      }
+      .alert .icon {
+        width: 26px;
+        height: 26px;
+        color: var(--bad);
+      }
+      .alert p {
+        max-width: 42rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar">
+      <div>
+        <span class="brand"
+          ><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+            <path
+              d="M20 28H10a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6h12a6 6 0 0 1 6 6v10M18 18 29 29"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="3"
+            />
+            <path fill="var(--accent)" d="M10 10h8v8h-8z" /></svg
+          >notify</span
+        >
+        <nav aria-label="Pages"></nav>
+        <span class="end"><span class="email meta">arta@example.com</span><a href="#">Sign out</a></span>
+      </div>
+    </header>
+    <main></main>
+    <script>
+      // ---- Made-up data: every number on the pages is computed from it. ----
+      const DAYS = 30;
+      const TYPES = [
+        // name, events a day, people per event, share with a phone, share read
+        ['event.chat', 9, 4.1, 0.62, 0.64],
+        ['gift.reserved', 5, 1, 0.71, 0.78],
+        ['group.chat', 7, 6.3, 0.58, 0.49],
+        ['group.drawn', 1, 7.2, 0.55, 0.83],
+        ['group.joined', 2, 1, 0.66, 0.57],
+      ];
+      const wave = (i, seed) => 0.55 + Math.abs(Math.sin(i * 1.7 + seed * 2.3)) * 0.7 + i / 90;
+      const byType = TYPES.map(([name, events, people, phones, read], t) => {
+        const days = Array.from({ length: DAYS }, (_, i) => {
+          const e = Math.round(events * wave(i, t)),
+            p = Math.round(e * people),
+            push = Math.round(p * phones);
+          const failed =
+            i === 29 ? Math.round(push * 0.25) : i === 18 ? Math.round(push * 0.7) : (i * 7 + t * 3) % 11 === 0 ? 1 : 0;
+          return { events: e, people: p, ok: Math.max(0, push - failed), failed: Math.min(push, failed) };
+        });
+        const sum = (key) => days.reduce((total, day) => total + day[key], 0);
+        return { name, days, events: sum('events'), people: sum('people'), ok: sum('ok'), failed: sum('failed'), read };
+      });
+      const pushDays = Array.from({ length: DAYS }, (_, i) => ({
+        ok: byType.reduce((n, t) => n + t.days[i].ok, 0),
+        failed: byType.reduce((n, t) => n + t.days[i].failed, 0),
+      }));
+      const emailDays = Array.from({ length: DAYS }, (_, i) => ({
+        ok: Math.round(11 * wave(i, 9)),
+        failed: i % 13 === 5 ? 2 : 0,
+      }));
+      const total = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
+      const day = (i) =>
+        new Date(Date.UTC(2026, 10, 30 + i)).toLocaleDateString('en-GB', {
+          day: 'numeric',
+          month: 'short',
+          timeZone: 'UTC',
+        });
+      const n = (value) => value.toLocaleString('en-US');
+
+      // ---- Pieces used by more than one page ----
+      const PATHS = {
+        overview:
+          'M19.5 13.572l-7.5 7.428l-2.896 -2.868m-6.117 -8.104a5 5 0 0 1 9.013 -3.022a5 5 0 1 1 7.5 6.572M3 13h2l2 3l2 -6l1 3h3',
+        statistics:
+          'M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1zM15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1zM9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z',
+        person:
+          'M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0M6 21v-2a4 4 0 0 1 4 -4h1.5M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M20.2 20.2l1.8 1.8',
+        settings:
+          'M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0',
+        bell: 'M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6M9 17v1a3 3 0 0 0 6 0v-1',
+        push: 'M6 5a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2zM11 4h2M12 17v.01',
+        email: 'M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2zM3 7l9 6l9 -6',
+        warn: 'M12 9v4M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0M12 16h.01',
+        ok: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M9 12l2 2l4 -4',
+      };
+      const icon = (name) =>
+        `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
+      const state = (ok, text) =>
+        `<span class="state ${ok ? 'good' : 'bad'}">${icon(ok ? 'ok' : 'warn')}${text}</span>`;
+      const section = (title, body, end = '') =>
+        `<section><div class="head"><h2>${title}</h2>${end}</div>${body}</section>`;
+      const list = (rows, cols = '') =>
+        `<ul class="panel list ${cols}">${rows.map((row) => `<li>${row}</li>`).join('')}</ul>`;
+      const facts = (pairs, big = '') =>
+        `<dl class="facts ${big}">${pairs.map(([k, v]) => `<div><dt>${k}</dt><dd class="num">${v}</dd></div>`).join('')}</dl>`;
+      const field = (label, control, hint = '') =>
+        `<label class="field"><span>${label}</span>${control}${hint && `<span class="meta">${hint}</span>`}</label>`;
+      const select = (label, ...options) =>
+        `<select aria-label="${label}">${options.map((o) => `<option>${o}</option>`).join('')}</select>`;
+
+      function chart(title, days, okWord) {
+        const phone = innerWidth < 720,
+          W = phone ? 300 : 440,
+          H = phone ? 130 : 150,
+          left = 30,
+          step = (W - left) / days.length,
+          max = Math.ceil(Math.max(...days.map((d) => d.ok + d.failed)) / 20) * 20;
+        const y = (v) => H - (v / max) * H,
+          bar = Math.min(step - 3, 24);
+        const column = (cls, x, from, to) => {
+          const h = y(from) - y(to);
+          return h <= 0
+            ? ''
+            : `<path class="${cls}" d="M${x} ${y(from)}v${-Math.max(h - 3, 0)}q0 -3 3 -3h${bar - 6}q3 0 3 3v${Math.max(h - 3, 0)}z"/>`;
+        };
+        return `<figure class="panel pad chart"><div class="head"><h2>${title}</h2><div class="legend"><span>${okWord}</span><span class="f">Failed</span></div></div>
+  <svg viewBox="0 0 ${W} ${H + 24}" role="img" aria-label="${title} per day: ${n(total(days, 'ok'))} ${okWord.toLowerCase()}, ${n(total(days, 'failed'))} failed. The numbers are in the table.">
+  ${[0, max / 2, max].map((v) => `<path class="grid" d="M${left} ${y(v)}H${W}"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
+  ${days
+    .map((d, i) => {
+      const x = left + i * step + (step - bar) / 2;
+      const gap = d.failed && d.ok ? (max / H) * 2 : 0;
+      return (
+        column('a', x, 0, d.ok) +
+        column('f', x, d.ok + gap, d.ok + gap + d.failed) +
+        `<rect class="hit" x="${left + i * step}" width="${step}" height="${H}"><title>${day(i)}: ${d.ok} ${okWord.toLowerCase()}, ${d.failed} failed</title></rect>`
+      );
+    })
+    .join('')}
+  ${(phone ? [0, 14, 29] : [0, 10, 20, 29]).map((i) => `<text x="${left + (i + 0.5) * step}" y="${H + 18}" text-anchor="${i === 29 ? 'end' : 'middle'}">${day(i)}</text>`).join('')}
+  </svg></figure>`;
+      }
+
+      // ---- Pages ----
+      const channel = (name, label, ok, detail, waiting) =>
+        `<span class="title">${icon(name)}${label}</span>${state(ok, ok ? 'Working' : 'Failing')}<span class="wide under meta">${detail}</span><span class="wide under meta num">${waiting} waiting</span>`;
+      const overview = (well) => `
+${
+  well
+    ? `<h1>Everything is working</h1>`
+    : `<div class="alert" role="status"><h1>${icon('warn')}Push is failing</h1>
+<p>Since 14:20, Expo has refused the access token. Phones get nothing until it is replaced. The bell and emails still work.</p><a class="btn main" href="#settings">Replace the token</a></div>`
+}
+${section(
+  'Channels',
+  list(
+    [
+      channel('bell', 'Bell', true, 'Last line written 2 min ago', 0),
+      channel(
+        'push',
+        'Push',
+        well,
+        well ? 'Last accepted 6 min ago' : 'Refused by Expo: <code>UNAUTHORIZED</code>',
+        well ? 0 : 3,
+      ),
+      channel('email', 'Email', true, 'Last sent today at 09:15', 0),
+    ],
+    'cols',
+  ),
+  '<span class="meta">Worker seen 20 s ago</span>',
+)}
+${
+  well
+    ? section(
+        'Events that failed for good',
+        '<div class="panel pad"><p>None. An event lands here when notify has tried it nine times. You can retry it for seven days.</p></div>',
+      )
+    : section(
+        'Events that failed for good',
+        list(
+          [
+            ['group.chat', '12 people', '14:02', 'database-unavailable'],
+            ['event.chat', '3 people', '13:58', 'database-unavailable'],
+          ].map(
+            ([type, people, time, code]) =>
+              `<span><span class="title">${type}</span><span class="meta">wishora, ${people}, ${time}, <code>${code}</code></span></span><span class="actions wide side"><button class="btn">Retry</button><button class="btn quiet">Discard</button></span>`,
+          ),
+        ),
+        '<button class="btn">Retry both</button>',
+      )
+}
+${section(
+  'Failed in the last 24 hours',
+  list(
+    [
+      ...(well ? [] : [['UNAUTHORIZED', 14, 'Expo refused the access token. Replace it in Settings.']]),
+      [
+        'DeviceNotRegistered',
+        5,
+        'The app was removed from the phone. notify has forgotten these phones, nothing to do.',
+      ],
+      [
+        'no-such-address',
+        1,
+        'The mail server says the address does not exist. notify has forgotten it, nothing to do.',
+      ],
+    ].map(
+      ([code, count, help]) =>
+        `<code>${code}</code><strong class="num">${count}</strong><span class="wide meta">${help}</span>`,
+    ),
+  ),
+)}`;
+
+      const statistics = () => `
+<h1>Statistics</h1>
+<div class="filters"><div class="seg" role="radiogroup" aria-label="Period">${[7, 30, 90].map((d) => `<label><input type="radio" name="p" ${d === 30 ? 'checked' : ''}>${d} days</label>`).join('')}</div>${select('App', 'All apps', 'wishora')}${select('Type', 'All types', ...TYPES.map(([t]) => t))}</div>
+${facts(
+  [
+    ['Events', n(total(byType, 'events'))],
+    ['People told', n(total(byType, 'people'))],
+    [
+      'Read in the bell',
+      Math.round((byType.reduce((s, t) => s + t.read * t.people, 0) / total(byType, 'people')) * 100) + '%',
+    ],
+  ],
+  'big',
+)}
+<div class="charts">${chart('Push', pushDays, 'Accepted')}${chart('Email', emailDays, 'Sent')}</div>
+<p class="meta">Accepted means Google or Apple took the push, and sent means the mail server took the email. Neither proves that it arrived.</p>
+${section(
+  'By type',
+  `<div class="panel"><table><thead><tr>${['Type', 'Events', 'People', 'Read', 'Push accepted', 'Push failed'].map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>
+${byType
+  .map(
+    (t) =>
+      `<tr><td>${t.name}</td>${[
+        ['Events', n(t.events)],
+        ['People', n(t.people)],
+        ['Read', Math.round(t.read * 100) + '%'],
+        ['Push accepted', n(t.ok)],
+        ['Push failed', n(t.failed)],
+      ]
+        .map(([l, v]) => `<td data-label="${l}">${v}</td>`)
+        .join('')}</tr>`,
+  )
+  .join('')}</tbody></table></div>`,
+)}
+${section(
+  'Right now',
+  `<div class="panel pad">${facts([
+    ['Android phones', 46],
+    ['iPhones', 31],
+    ['People with an address', 118],
+    ['Turned email off', 9],
+    ['Turned push off', 4],
+  ])}</div>`,
+)}`;
+
+      const result = (time, type, outcomes) =>
+        `<span class="title">${type}</span><span class="meta num">${time}</span><span class="wide facts meta">${Object.entries(
+          outcomes,
+        )
+          .map(([k, v]) => `<span>${k}: ${v}</span>`)
+          .join('')}</span>`;
+      const person = () => `
+<h1>Find a person</h1>
+<form class="panel pad form" onsubmit="return false"><div class="pair">${field('App', select('App', 'wishora'))}${field('Email address or person id', '<input type="search" value="liri@example.com" autocomplete="off">')}</div><div class="actions"><button class="btn main">Find</button><span class="meta">The history records that you looked someone up, not whom.</span></div></form>
+<div class="split"><div class="stack">
+${section(
+  'Today',
+  list([
+    result('14:22', 'event.chat', {
+      Bell: 'not read',
+      Push: '<span class="bad">failed, <code>UNAUTHORIZED</code></span>',
+    }),
+    result('11:30', 'gift.reserved', { Bell: 'read at 11:41', Push: 'accepted, Android' }),
+    result('09:15', 'Daily email', { Email: 'sent' }),
+  ]),
+)}
+${section(
+  'Yesterday',
+  list([
+    result('20:04', 'group.chat', { Bell: 'read at 20:06', Push: 'accepted, Android' }),
+    result('16:47', 'group.joined', { Bell: 'read at 20:06', Push: 'none' }),
+  ]),
+)}
+<div><button class="btn">Show older</button></div></div>
+<div class="first">${section(
+        'This person now',
+        `<div class="panel pad"><dl class="form">${[
+          ['Phones', 'Android, last seen today'],
+          ['Email', 'Has a confirmed address'],
+          ['Turned off', 'Nothing'],
+          ['Language', 'Albanian'],
+        ]
+          .map(([k, v]) => `<div><dt class="meta">${k}</dt><dd>${v}</dd></div>`)
+          .join('')}</dl></div>`,
+      )}</div></div>`;
+
+      const settings = () => `
+<h1>Settings</h1>
+<div class="split"><div class="stack">
+${section(
+  'Email',
+  `<form class="panel pad form" onsubmit="return false">
+<div class="pair">${field('Mail server', '<input value="smtp.example.com" autocomplete="off">')}${field('Port', select('Port', '587 (STARTTLS)', '465 (TLS)', '2525 (STARTTLS)'))}</div>
+<div class="pair">${field('User', '<input value="notify@example.com" autocomplete="off">')}${field('Password', '<input type="password" placeholder="Saved. Leave empty to keep it" autocomplete="new-password">', 'Needed again if you change the server, port or user.')}</div>
+${field('Emails come from', '<input type="email" value="notify@example.com">', 'Each app puts its own name in front of it.')}
+<div class="note good">${icon('ok')}<span>The test email was sent to arta@example.com at 13:05.</span></div>
+<div class="actions"><button class="btn main">Save</button><button class="btn">Send me a test</button><button class="btn quiet">Remove</button></div></form>`,
+  state(true, 'Working'),
+)}
+${section(
+  'Push',
+  `<form class="panel pad form" onsubmit="return false">
+${field('Expo access token', '<input type="password" placeholder="Saved. Enter a new one to replace it" autocomplete="off">', 'Expo refused the saved token at 14:20.')}
+<div class="actions"><button class="btn main">Save</button><button class="btn">Check it</button><button class="btn quiet">Remove</button></div></form>`,
+  state(false, 'Failing'),
+)}</div>
+${section(
+  'History',
+  list(
+    [
+      ['Tested email', 'Today, 13:05'],
+      ['Changed the mail password', 'Today, 13:04'],
+      ['Looked someone up in wishora', 'Yesterday, 17:20'],
+      ['Retried 1 event', '27 Dec, 10:12'],
+      ['Saved the Expo token', '26 Dec, 15:31'],
+    ].map(([what, when]) => `<span class="wide">${what}<br><span class="meta">${when}, arta@example.com</span></span>`),
+  ),
+)}</div>`;
+
+      const PAGES = {
+        overview: ['Overview', () => overview(false)],
+        statistics: ['Statistics', statistics],
+        person: ['Find a person', person],
+        settings: ['Settings', settings],
+      };
+      function show() {
+        const asked = location.hash.slice(1),
+          page = PAGES[asked] ? asked : 'overview';
+        document.querySelector('main').innerHTML = asked === 'overview-ok' ? overview(true) : PAGES[page][1]();
+        document.querySelector('nav').innerHTML = Object.entries(PAGES)
+          .map(
+            ([id, [label]]) => `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(id)}${label}</a>`,
+          )
+          .join('');
+        scrollTo(0, 0);
+      }
+      const theme = new URLSearchParams(location.search).get('theme');
+      if (theme) document.documentElement.style.colorScheme = theme;
+      addEventListener('hashchange', show);
+      matchMedia('(width < 720px)').addEventListener('change', show);
+      show();
+    </script>
+  </body>
+</html>

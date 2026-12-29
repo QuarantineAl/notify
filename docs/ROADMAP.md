@@ -94,6 +94,22 @@ points there. All were taken by the owner on 2026-12-26.
 | [ ] W-B8 | wishora | Stop writing the old notifications table; drop it one release later | Q-3 |
 | [ ] T-1 | termini | The second app on notify | Q-3 |
 
+## Admin page
+
+Waits for the owner's approval of the
+[design](plans/2026-12-29-admin-page-design.md). Nothing here is started.
+
+| Step | Repository | What | Needs |
+|---|---|---|---|
+| [ ] A-1 | notify | Roles, login, Settings with tests and history, channel states, hourly counting | N-5, the design approved |
+| [ ] A-2 | platform | The page's container and login proxy, the role `notify:admin`, the settings key; release | A-1 |
+| [ ] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there | A-2 |
+| [ ] A-4 | notify | Failed events with retry, failures by code, Find a person | A-1 |
+| [ ] A-5 | notify | Statistics | A-1 |
+| [ ] A-6 | notify, platform | `/health/channels` and the Uptime Kuma check | A-1 |
+
+A-1 to A-3 come before Q-3, so prod's mail password is entered on the page.
+
 ## Later, only when the design's triggers are hit
 
 Replicas and rolling deploys (C1, C2), PgBouncer (C3), notify's own
