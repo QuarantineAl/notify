@@ -21,7 +21,7 @@ export class RetentionWorker implements OnApplicationBootstrap {
     await this.boss.work(RETENTION, async () => {
       const pruned = await prune(this.database.db);
       this.logger.log(
-        `Pruned ${pruned.notifications} notifications, ${pruned.idempotencyKeys} idempotency keys, ${pruned.deliveries} deliveries, ${pruned.digests} digests, ${pruned.emailAddresses} addresses`,
+        `Pruned ${pruned.notifications} notifications, ${pruned.idempotencyKeys} idempotency keys, ${pruned.deliveries} deliveries, ${pruned.digests} digests, ${pruned.emailAddresses} addresses, ${pruned.adminLog} history rows, ${pruned.dailyCounts} daily counts`,
       );
     });
   }

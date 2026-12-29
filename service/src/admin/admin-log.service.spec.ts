@@ -1,0 +1,123 @@
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Admin } from '../auth/access.js';
+import type { Database } from '../db/database.js';
+import { adminLog } from '../db/schema.js';
+import { pgliteDatabase } from '../testing/pglite.js';
+import { AdminLog } from './admin-log.service.js';
+
+const owner: Admin = { id: 'admin-1', email: 'owner@example.test' };
+
+describe('AdminLog', () => {
+  let database: Database & { close(): Promise<void> };
+  let log: AdminLog;
+
+  beforeAll(async () => {
+    database = await pgliteDatabase();
+    log = new AdminLog(database);
+  });
+
+  afterAll(async () => {
+    await database.close();
+  });
+
+  beforeEach(async () => {
+    await database.db.delete(adminLog);
+  });
+
+  const add = (requestId: string, admin = owner) =>
+    log.add(database.db, { admin, action: 'saved', object: 'email', requestId });
+
+  // The fields say which entry is which.
+  const addNumbered = async (from: number, to: number) => {
+    for (let n = from; n <= to; n++) {
+      await log.add(database.db, { admin: owner, action: 'saved', object: 'email', fields: [`${n}`], requestId: 'r' });
+    }
+  };
+  const numbers = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => `${from - i}`);
+
+  it('saves who did what, and shows it without their id or the request id', async () => {
+    await log.add(database.db, {
+      admin: owner,
+      action: 'saved',
+      object: 'email',
+      fields: ['host', 'password'],
+      requestId: 'request-1',
+    });
+    await log.add(database.db, {
+      admin: { id: 'admin-2', email: null },
+      action: 'removed',
+      object: 'push',
+      requestId: 'request-2',
+    });
+
+    const at = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(await log.list(null)).toStrictEqual({
+      entries: [
+        { at, email: null, action: 'removed', object: 'push', fields: [] },
+        { at, email: 'owner@example.test', action: 'saved', object: 'email', fields: ['host', 'password'] },
+      ],
+      next: null,
+    });
+    expect(await database.db.select({ requestId: adminLog.requestId, result: adminLog.result }).from(adminLog)).toEqual(
+      expect.arrayContaining([
+        { requestId: 'request-1', result: 'ok' },
+        { requestId: 'request-2', result: 'ok' },
+      ]),
+    );
+  });
+
+  it('gives 20 at a time, newest first, with no gap or repeat when one is added in between', async () => {
+    await addNumbered(1, 25);
+    const first = await log.list(null);
+    expect(first.entries.map((entry) => entry.fields[0])).toEqual(numbers(25, 6));
+
+    await addNumbered(26, 26);
+    const second = await log.list(first.next);
+    expect(second.entries.map((entry) => entry.fields[0])).toEqual(numbers(5, 1));
+    expect(second.next).toBeNull();
+  });
+
+  it('says there is nothing older when exactly 20 are left', async () => {
+    await addNumbered(1, 20);
+    const page = await log.list(null);
+    expect(page.entries).toHaveLength(20);
+    expect(page.next).toBeNull();
+  });
+
+  it('adds with the caller’s transaction, so a failed change leaves no history', async () => {
+    const failed = database.transaction(async ({ db }) => {
+      await log.add(db, { admin: owner, action: 'saved', object: 'email', requestId: 'r' });
+      throw new Error('the change failed');
+    });
+    await expect(failed).rejects.toThrow('the change failed');
+    expect((await log.list(null)).entries).toEqual([]);
+  });
+
+  it('counts the tests one admin asked for in the last minutes', async () => {
+    const tested = { admin: owner, action: 'tested', object: 'push', requestId: 'r' } as const;
+    await log.add(database.db, tested);
+    await log.add(database.db, tested);
+    await log.add(database.db, { ...tested, admin: { id: 'admin-2', email: null } });
+    await add('r');
+    await database.db.insert(adminLog).values({
+      adminId: owner.id,
+      action: 'tested',
+      object: 'push',
+      result: 'ok',
+      requestId: 'r',
+      at: sql`now() - make_interval(mins => 11)`,
+    });
+
+    expect(await log.testsSince(database.db, owner.id, 10)).toBe(2);
+    expect(await log.testsSince(database.db, owner.id, 12)).toBe(3);
+    expect(await log.testsSince(database.db, 'nobody', 10)).toBe(0);
+  });
+
+  it('finds the address of who made an entry', async () => {
+    const { id } = await add('r');
+    await add('r', { id: 'admin-2', email: 'other@example.test' });
+    expect(await log.adminEmail(id)).toBe('owner@example.test');
+    expect(await log.adminEmail(crypto.randomUUID())).toBeNull();
+  });
+});

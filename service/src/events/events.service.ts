@@ -72,7 +72,7 @@ export class EventsService {
     return this.database.transaction(async ({ db, sql: executor }) => {
       const [row] = await db
         .insert(idempotencyKeys)
-        .values({ app: event.app, key: event.idempotencyKey })
+        .values({ app: event.app, key: event.idempotencyKey, type: event.type, recipients: recipients.length })
         .onConflictDoNothing()
         .returning({ id: idempotencyKeys.id, seq: idempotencyKeys.seq });
       if (!row) return { eventId: null, duplicate: true };

@@ -1,7 +1,15 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../db/database.js';
-import { deliveries, digests, emailAddresses, idempotencyKeys, notifications } from '../db/schema.js';
+import {
+  adminLog,
+  dailyCounts,
+  deliveries,
+  digests,
+  emailAddresses,
+  idempotencyKeys,
+  notifications,
+} from '../db/schema.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { prune } from './retention.js';
 
@@ -67,9 +75,36 @@ describe('prune', () => {
       deliveries: 1,
       digests: 1,
       emailAddresses: 1,
+      adminLog: 0,
+      dailyCounts: 0,
     });
     expect(await database.db.select({ who: emailAddresses.recipient }).from(emailAddresses)).toEqual([{ who: 'here' }]);
     const left = await database.db.select({ recipient: notifications.recipient }).from(notifications);
     expect(left.map((r) => r.recipient).sort()).toEqual(['read-new', 'unread-mid']);
+  });
+
+  it('keeps the admin history 365 days and the counts 13 months', async () => {
+    const entry = (requestId: string, days: number) => ({
+      adminId: 'admin-1',
+      action: 'saved',
+      object: 'email',
+      result: 'ok',
+      requestId,
+      at: sql`now() - make_interval(days => ${days})`,
+    });
+    await database.db.insert(adminLog).values([entry('kept', 364), entry('old', 366)]);
+    const count = (app: string, months: number) => ({
+      day: sql`(now() at time zone 'utc' - make_interval(months => ${months}))::date`,
+      app,
+      type: 't',
+      channel: 'bell' as const,
+      outcome: 'sent',
+      number: 1,
+    });
+    await database.db.insert(dailyCounts).values([count('kept', 12), count('old', 14)]);
+
+    expect(await prune(database.db)).toMatchObject({ adminLog: 1, dailyCounts: 1 });
+    expect(await database.db.select({ which: adminLog.requestId }).from(adminLog)).toEqual([{ which: 'kept' }]);
+    expect(await database.db.select({ which: dailyCounts.app }).from(dailyCounts)).toEqual([{ which: 'kept' }]);
   });
 });
