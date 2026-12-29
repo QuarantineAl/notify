@@ -3,7 +3,13 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ExpoPush, type PushMessage } from './expo.js';
 
-const message: PushMessage = { token: 'ExponentPushToken[a]', title: 'Hi', href: '/', notificationId: null };
+const message: PushMessage = {
+  token: 'ExponentPushToken[a]',
+  title: 'Hi',
+  href: '/',
+  notificationId: null,
+  replaces: 'e',
+};
 
 describe('ExpoPush when Expo is not well', () => {
   let server: Server | undefined;
@@ -30,7 +36,7 @@ describe('ExpoPush when Expo is not well', () => {
     await expect(expo.send([message])).rejects.toMatchObject({ code: 'http-502', retry: true });
   });
 
-  it.each(['{"data":{}}', '{"data":[]}', '{"data":[{"status":"ok"}]}'])(
+  it.each(['<html>cut off', '{"data":{}}', '{"data":[]}', '{"data":[{"status":"ok"}]}'])(
     'is not tried again after an answer it cannot read, since Expo may have sent it: %s',
     async (body) => {
       const expo = await answering(200, body);

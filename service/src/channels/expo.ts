@@ -20,6 +20,8 @@ export interface PushMessage {
   href: string;
   // Null for an event that isn't in the bell.
   notificationId: string | null;
+  // A push with the same one takes this one's place on the screen.
+  replaces: string;
 }
 
 // Accepted, with an id to ask about later, or refused.
@@ -85,8 +87,9 @@ export class ExpoPush {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       status = response.status;
-      // An error page from a proxy is not JSON; its status says enough.
-      answer = response.ok ? await response.json() : await response.json().catch(() => null);
+      // From here on Expo has answered. What can't be read is not
+      // "unreachable": after a 200 it may have sent the messages.
+      answer = await response.json().catch(() => null);
     } catch (error) {
       throw new ExpoError('unreachable', null, { cause: error });
     }
@@ -100,7 +103,7 @@ export class ExpoPush {
   }
 }
 
-function toExpo({ token, title, body, href, notificationId }: PushMessage) {
+function toExpo({ token, title, body, href, notificationId, replaces }: PushMessage) {
   return {
     to: token,
     title,
@@ -109,10 +112,10 @@ function toExpo({ token, title, body, href, notificationId }: PushMessage) {
     // Otherwise Android holds it back while the phone sleeps.
     priority: 'high',
     data: { notificationId: notificationId ?? undefined, href },
-    // A newer push about the same line in the bell replaces the older one on
-    // the screen: `tag` on Android, `collapseId` on iPhone. It also hides a
-    // repeat, since Expo has no way to refuse a message sent twice.
-    ...(notificationId ? { tag: notificationId, collapseId: notificationId } : {}),
+    // Android's name for it, then iPhone's. It also hides a repeat, since
+    // Expo has no way to refuse a message sent twice.
+    tag: replaces,
+    collapseId: replaces,
   };
 }
 

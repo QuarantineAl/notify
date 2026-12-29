@@ -157,8 +157,8 @@ export const deliveries = pgTable(
     recipient: text('recipient').notNull(),
     channel: text('channel', { enum: ['push'] }).notNull(),
     token: text('token').notNull(),
-    // sent: Expo took it. delivered: Google or Apple took it. skipped: the
-    // phone or the notification was gone before it was sent.
+    // sent: Expo took it. delivered: Google or Apple took it. skipped: no
+    // longer wanted when its turn came, or the type has no push text.
     status: text('status', { enum: ['pending', 'sent', 'delivered', 'failed', 'skipped'] })
       .notNull()
       .default('pending'),

@@ -79,7 +79,7 @@ export class JobsModule {
               deadLetter: FAN_OUT_DEAD,
               notify: true,
             });
-            await boss.createQueue(PUSH_DEAD);
+            await boss.createQueue(PUSH_DEAD, { deleteAfterSeconds: DONE_JOB_SECONDS });
             // About three minutes of retries: a push that comes much later
             // is only noise.
             await boss.createQueue(PUSH, {

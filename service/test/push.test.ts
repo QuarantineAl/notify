@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import pg from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { PgBoss } from 'pg-boss';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PushWorker } from '../src/channels/push.worker.js';
 import { FanOutWorker } from '../src/events/fan-out.worker.js';
 import type { PushJob } from '../src/channels/push-queue.js';
+import { BOSS, PUSH } from '../src/jobs/jobs.module.js';
 import { AppKey, call, eventually, FakeExpo, type Harness, startService, WISHORA_TYPES } from './support/harness.js';
 
 describe('phone push', () => {
@@ -143,7 +146,13 @@ describe('phone push', () => {
     await register('push-only');
     await publish(['push-only'], { channels: { inApp: false } });
     expect(await settled('push-only')).toMatchObject({ status: 'sent' });
-    expect(expo.sentTo(token('push-only'))[0]).toMatchObject({ data: { href: '/events/e1' } });
+    // The event's own id hides a repeat, as the notification's id does.
+    const [{ event_id: eventId }] = await rows(`select event_id from deliveries where recipient = 'push-only'`);
+    expect(expo.sentTo(token('push-only'))[0]).toMatchObject({
+      data: { href: '/events/e1' },
+      tag: eventId,
+      collapseId: eventId,
+    });
     expect(await rows(`select 1 from notifications where recipient = 'push-only'`)).toEqual([]);
   });
 
@@ -237,8 +246,68 @@ describe('phone push', () => {
     expect((await delivery('late')).status).toBe('skipped');
   });
 
+  it('never lets an older push replace a newer one', async () => {
+    await register('order');
+    const job = await waiting(['order']);
+    // Meanwhile a newer event took over the same line in the bell.
+    await database.query(
+      `with line as (
+         insert into notifications (event_id, event_seq, app, recipient, type, href, params, collapse_key)
+         values (gen_random_uuid(), 2, 'wishora', 'order', 'gift.reserved', '/newer', '{}', 'k') returning id)
+       update deliveries set notification_id = line.id from line where recipient = 'order'`,
+    );
+    await worker().send(job);
+    expect(expo.sentTo(token('order'))).toEqual([]);
+    expect((await delivery('order')).status).toBe('skipped');
+  });
+
+  it('does not send a push that waited for hours', async () => {
+    await register('stale');
+    const job = await waiting(['stale']);
+    await database.query(`update deliveries set created_at = now() - interval '2 hours' where recipient = 'stale'`);
+    await worker().send(job);
+    expect(expo.sentTo(token('stale'))).toEqual([]);
+    expect((await delivery('stale')).status).toBe('skipped');
+  });
+
+  it('says so when the retries run out, and marks the push failed', async () => {
+    await register('gave-up');
+    const logged = vi.spyOn(Logger.prototype, 'error');
+    expo.failures.push({ status: 503, code: 'DOWN' });
+    await service.app.get<PgBoss>(BOSS).send(PUSH, await waiting(['gave-up']), { retryLimit: 0 });
+    expect(await settled('gave-up')).toMatchObject({ status: 'failed', error: 'gave-up' });
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/Gave up on 1 push.*gift\.reserved.*wishora/));
+    logged.mockRestore();
+  });
+
+  it('warns about a type that has no push text', async () => {
+    await register('no-text');
+    const logged = vi.spyOn(Logger.prototype, 'warn');
+    await worker().send(await waiting(['no-text'], { type: 'welcome', params: {} }));
+    expect((await delivery('no-text')).status).toBe('skipped');
+    expect(logged).toHaveBeenCalledWith(expect.stringMatching(/welcome.*wishora.*no push text/));
+    logged.mockRestore();
+  });
+
+  it('remembers what was sent even when removing a dead phone fails', async () => {
+    await register('kept-ok');
+    await register('kept-dead');
+    expo.ticketErrors.set(token('kept-dead'), 'DeviceNotRegistered');
+    const job = await waiting(['kept-ok', 'kept-dead']);
+    await database.query(`
+      create function refuse() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$;
+      create trigger refuse before delete on devices for each row execute function refuse()`);
+    try {
+      await expect(worker().send(job)).rejects.toThrow();
+    } finally {
+      await database.query('drop trigger refuse on devices; drop function refuse()');
+    }
+    await worker().send(job);
+    expect(expo.sentTo(token('kept-ok'))).toHaveLength(1);
+  });
+
   it('reads the receipts 15 minutes later', async () => {
-    const people = ['r-ok', 'r-gone', 'r-moved', 'r-big', 'r-none', 'r-young'];
+    const people = ['r-ok', 'r-gone', 'r-moved', 'r-again', 'r-big', 'r-none', 'r-young'];
     const ids = new Map<string, string>();
     for (const name of people) ids.set(name, await register(name));
     await worker().send(await waiting(people, { href: '/receipts' }));
@@ -252,9 +321,12 @@ describe('phone push', () => {
     receipt('r-young', { status: 'ok' });
     receipt('r-gone', failed('DeviceNotRegistered'));
     receipt('r-moved', failed('DeviceNotRegistered'));
+    receipt('r-again', failed('DeviceNotRegistered'));
     receipt('r-big', failed('MessageTooBig'));
     // Since the push, this phone got a new token: only the old one is dead.
     await register('r-moved', 'r-moved-new', 'en', ids.get('r-moved'));
+    // And this one registered the same token again, so it is alive.
+    await register('r-again', 'r-again', 'en', ids.get('r-again'));
 
     await worker().checkReceipts();
 
@@ -264,7 +336,7 @@ describe('phone push', () => {
     expect(await delivery('r-none')).toMatchObject({ status: 'sent' });
     expect(await delivery('r-young')).toMatchObject({ status: 'sent' });
     const left = await rows(`select recipient from devices where recipient like 'r-%' order by recipient`);
-    expect(left.map((row) => row.recipient)).toEqual(['r-big', 'r-moved', 'r-none', 'r-ok', 'r-young']);
+    expect(left.map((row) => row.recipient)).toEqual(['r-again', 'r-big', 'r-moved', 'r-none', 'r-ok', 'r-young']);
   });
 
   it('forgets what was sent to a deleted account', async () => {
