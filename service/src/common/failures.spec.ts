@@ -10,6 +10,11 @@ describe('the failure codes', () => {
       'The mail server refused the user or the password. Enter them again.',
     );
     expect(failureMeaning('AUTHENTICATION_ERROR')).toBe(failureMeaning('UNAUTHORIZED'));
+    expect(failureOf('unreadable')).toEqual({
+      meaning:
+        "The worker can't open the saved secret. Enter it again. If that doesn't help, notify-admin and notify-worker have different keys (NOTIFY_SETTINGS_KEY).",
+      channelDown: false,
+    });
     // Also for a test to the admin's own address, which notify doesn't forget.
     expect(failureMeaning('no-such-address')).toBe('The mail server says this address does not exist.');
   });

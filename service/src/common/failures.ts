@@ -49,6 +49,11 @@ export const FAILURES: Record<string, Failure> = {
     channelDown: true,
   },
   'channel-off': { meaning: 'The channel is off.', channelDown: false },
+  unreadable: {
+    meaning:
+      "The worker can't open the saved secret. Enter it again. If that doesn't help, notify-admin and notify-worker have different keys (NOTIFY_SETTINGS_KEY).",
+    channelDown: false,
+  },
   'test-failed': { meaning: "The test could not be run. Look in the worker's log.", channelDown: false },
 };
 

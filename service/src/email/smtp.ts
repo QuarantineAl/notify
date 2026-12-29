@@ -31,9 +31,9 @@ export class SmtpError extends Error {
   }
 }
 
-// nodemailer's codes for a server that isn't there, breaks off or can't
-// encrypt.
-const UNREACHABLE = ['ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS'];
+// nodemailer's codes for a server that isn't there, breaks off, can't encrypt
+// or doesn't greet like a mail server.
+const UNREACHABLE = ['EPROTOCOL', 'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS'];
 
 // The only file that knows how emails are sent. Another provider is a change
 // of settings (design, Email in detail).

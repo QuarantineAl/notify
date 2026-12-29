@@ -1,9 +1,8 @@
+import type { ChannelState } from '../admin/admin.contract.js';
 import type { channelStatus } from '../db/schema.js';
 import type { Saved } from '../settings/settings.service.js';
 
 export type StatusRow = typeof channelStatus.$inferSelect;
-export type Channel = StatusRow['channel'];
-export type ChannelState = 'off' | 'untested' | 'working' | 'failing' | 'unreadable';
 
 // `row`: what the worker last wrote. `saved`: what the admin page changed.
 export function channelState(row: StatusRow | null, saved: Saved | null): ChannelState {

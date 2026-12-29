@@ -261,7 +261,7 @@ export class PushWorker implements OnApplicationBootstrap {
     try {
       return await expo.receipts(tickets);
     } catch (error) {
-      if (error instanceof ExpoError) await this.status.failed('push', settingsAt, error.code);
+      if (error instanceof ExpoError && error.channelDown) await this.status.failed('push', settingsAt, error.code);
       throw error;
     }
   }

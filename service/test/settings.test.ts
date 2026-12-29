@@ -735,16 +735,23 @@ describe('the tests an admin can start', () => {
     await page.savePush('fake-token');
     await database.db.update(pushSettings).set({ keyMark: '00000000' });
     await worker.app.get(ChannelStatus).beat();
-    expect(await ask('push')).toMatchObject({ status: 422, body: { code: 'channel-off' } });
+    expect(await ask('push')).toMatchObject({ status: 422, body: { code: 'unreadable' } });
   });
 
-  it.each(['email', 'push'])('says so when %s is off by the time the worker looks', async (name) => {
+  it.each(['email', 'push'])('says so when the worker cannot open the secret of %s', async (name) => {
     await page.saveMail(smtp, 'page@example.test');
     await page.savePush(expo.accessToken);
     // The worker has not reported it yet, so asking is still allowed.
     for (const table of [mailSettings, pushSettings]) await database.db.update(table).set({ keyMark: '00000000' });
-    expect(await run(name)).toMatchObject({ code: 'channel-off' });
+    expect(await run(name)).toMatchObject({ code: 'unreadable' });
     expect(smtp.mails).toEqual([]);
+  });
+
+  it('says so when a channel is off by the time the worker looks', async () => {
+    captureLogs();
+    vi.spyOn(SettingsService.prototype, 'push').mockResolvedValue({ settingsAt: NEVER, state: 'off', missing: null });
+    expect(await run('push')).toMatchObject({ code: 'channel-off' });
+    expect(await channel('push')).toMatchObject({ state: 'untested', failure: null });
   });
 
   it.each([

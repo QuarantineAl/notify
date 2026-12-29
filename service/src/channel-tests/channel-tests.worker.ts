@@ -21,6 +21,8 @@ interface Test {
   settingsAt: Date;
   run: () => Promise<void>;
 }
+// The codes for a channel that has nothing to send with.
+type NoTest = 'channel-off' | 'unreadable';
 
 // Runs the tests that admins ask for (ROLE worker or all).
 @Injectable()
@@ -53,7 +55,7 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
   // channel like anything else it sends.
   async test({ logId, channel }: TestJob, mailMs = MAIL_MS): Promise<string | null> {
     const test = await (channel === 'email' ? this.mail(logId, mailMs) : this.push());
-    if (!test) return 'channel-off';
+    if (typeof test === 'string') return test;
     try {
       await test.run();
     } catch (error) {
@@ -66,10 +68,11 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
     return null;
   }
 
-  private async mail(logId: string, ms: number): Promise<Test | null> {
+  private async mail(logId: string, ms: number): Promise<Test | NoTest> {
     const mail = await this.settings.mail();
     const links = this.config.mailLinks;
-    if (mail.state !== 'on' || !links) return null;
+    if (mail.state === 'unreadable') return 'unreadable';
+    if (mail.state === 'off' || !links) return 'channel-off';
     const to = await this.log.adminEmail(logId);
     if (!to) throw new Error('its history entry has no address');
     const smtp = new Smtp(mail.value, links.publicUrl, MAIL_ANSWER_MS);
@@ -89,9 +92,10 @@ export class ChannelTestWorker implements OnApplicationBootstrap {
     };
   }
 
-  private async push(): Promise<Test | null> {
+  private async push(): Promise<Test | NoTest> {
     const push = await this.settings.push();
-    if (push.state !== 'on') return null;
+    if (push.state === 'unreadable') return 'unreadable';
+    if (push.state === 'off') return 'channel-off';
     return { settingsAt: push.settingsAt, run: () => new ExpoPush(push.value).check() };
   }
 }

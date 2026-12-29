@@ -780,11 +780,7 @@ ${section(
         5,
         'The app was removed from the phone. notify has forgotten these phones, nothing to do.',
       ],
-      [
-        'no-such-address',
-        1,
-        'The mail server says the address does not exist. notify has forgotten it, nothing to do.',
-      ],
+      ['no-such-address', 1, 'The mail server says this address does not exist.'],
     ].map(
       ([code, count, help]) =>
         `<code>${code}</code><strong class="num">${count}</strong><span class="wide meta">${help}</span>`,

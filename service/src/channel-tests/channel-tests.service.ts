@@ -5,6 +5,7 @@ import type { PostTest, TestAsked, TestView } from '../admin/admin.contract.js';
 import { AdminLog } from '../admin/admin-log.service.js';
 import type { Admin } from '../auth/access.js';
 import { ChannelStatus } from '../channel-status/channel-status.service.js';
+import { failureMeaning } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
@@ -40,7 +41,8 @@ export class ChannelTests {
     // As the worker reported it: only the worker has the variables.
     const { channels } = await this.status.view();
     const state = channels.find((one) => one.channel === channel)?.state;
-    if (state === 'off' || state === 'unreadable') {
+    if (state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
+    if (state === 'off') {
       throw new NotifyError('invalid', 'channel-off', `Set up ${channel} first`);
     }
     if (channel === 'email' && !admin.email) {

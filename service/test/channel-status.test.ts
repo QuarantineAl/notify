@@ -5,6 +5,7 @@ import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminLog } from '../src/admin/admin-log.service.js';
 import { ChannelStatus } from '../src/channel-status/channel-status.service.js';
+import { ExpoError, ExpoPush } from '../src/channels/expo.js';
 import { PushWorker } from '../src/channels/push.worker.js';
 import type { Config } from '../src/config.js';
 import type { Database } from '../src/db/database.js';
@@ -163,9 +164,9 @@ describe('whether each channel works', () => {
     expect(await channels()).toStrictEqual({
       workerSeenAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/),
       channels: [
-        { channel: 'bell', state: 'working', source: null, ...nothing },
-        { channel: 'push', state: 'untested', source: 'variables', ...nothing },
-        { channel: 'email', state: 'untested', source: 'variables', ...nothing },
+        { channel: 'bell', state: 'working', source: null, hasVariables: false, ...nothing },
+        { channel: 'push', state: 'untested', source: 'variables', hasVariables: true, ...nothing },
+        { channel: 'email', state: 'untested', source: 'variables', hasVariables: true, ...nothing },
       ],
     });
   });
@@ -349,6 +350,15 @@ describe('whether each channel works', () => {
       });
     });
 
+    // As when sending: a 400 is about the request.
+    it('does not fail when Expo cannot take the question for receipts', async () => {
+      await push('odd-receipts');
+      await rows(`update deliveries set updated_at = now() - interval '16 minutes' where recipient = 'odd-receipts'`);
+      vi.spyOn(ExpoPush.prototype, 'receipts').mockRejectedValue(new ExpoError('VALIDATION_ERROR', 400));
+      await expect(service.app.get(PushWorker).checkReceipts()).rejects.toThrow('VALIDATION_ERROR');
+      expect(await channel('push')).toMatchObject({ state: 'working', failure: null });
+    });
+
     it('fails when Expo refuses to give the receipts', async () => {
       await push('no-receipts');
       await rows(`update deliveries set updated_at = now() - interval '16 minutes' where recipient = 'no-receipts'`);
@@ -496,6 +506,13 @@ describe('whether each channel works', () => {
       expect(await channel('push')).toMatchObject({ state: 'unreadable', source: 'page' });
       await page.savePush('token');
       expect(await channel('push')).toMatchObject({ state: 'untested' });
+    });
+
+    it('says whether there are variables to go back to, also while the page wins', async () => {
+      await page.saveMail(smtp, 'page@example.test');
+      expect(await channel('email')).toMatchObject({ source: 'page', hasVariables: true });
+      await other({ email: null }).beat();
+      expect(await channel('email')).toMatchObject({ source: 'page', hasVariables: false });
     });
 
     it('is only logged when it cannot be written', async () => {

@@ -1,13 +1,13 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { type SQL, sql } from 'drizzle-orm';
-import type { ChannelsView, ChannelView } from '../admin/admin.contract.js';
+import type { Channel, ChannelsView, ChannelView } from '../admin/admin.contract.js';
 import { errorText } from '../common/error-text.js';
 import type { Config } from '../config.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { channelStatus } from '../db/schema.js';
 import { NEVER, type Saved, SettingsService } from '../settings/settings.service.js';
-import { type Channel, channelState, resultsCount, type StatusRow } from './channel-state.js';
+import { channelState, resultsCount, type StatusRow } from './channel-state.js';
 
 const ORDER: readonly Channel[] = ['bell', 'push', 'email'];
 
@@ -139,11 +139,12 @@ function problems(channel: Awaited<ReturnType<SettingsService['mail' | 'push']>>
 function toView(channel: Channel, row: StatusRow | null, saved: Saved | null): ChannelView {
   // Without a row nothing says that this is the bell.
   const state = channel === 'bell' && !row ? 'working' : channelState(row, saved);
-  const variables = row?.variables ? 'variables' : null;
+  const hasVariables = row?.variables === true;
   return {
     channel,
     state,
-    source: saved?.present ? 'page' : variables,
+    source: saved?.present ? 'page' : hasVariables ? 'variables' : null,
+    hasVariables,
     missing: row?.missing ?? null,
     failure:
       state === 'failing' && row?.failureCode && row.failingSince

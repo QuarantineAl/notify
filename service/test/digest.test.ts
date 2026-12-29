@@ -684,6 +684,20 @@ describe('the mail server’s answers', () => {
     expect(await failure(new Smtp(config(port), PUBLIC_URL).send(mail))).toMatchObject({ code: 'mail-unreachable' });
   });
 
+  it.each([
+    ['a server that is no mail server', 'HTTP/1.1 400 Bad Request\r\n\r\n'],
+    ['a refused greeting', '554 go away\r\n'],
+  ])('%s is mail-unreachable', async (_what, greeting) => {
+    const other = createServer((socket) => socket.on('error', () => {}).end(greeting));
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    try {
+      const smtp = new Smtp(config((other.address() as AddressInfo).port), PUBLIC_URL);
+      expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });
+    } finally {
+      other.close();
+    }
+  });
+
   it('a server without the encryption asked for is mail-unreachable', async () => {
     const smtp = new Smtp({ ...config(server.port), security: 'starttls' }, PUBLIC_URL);
     expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });

@@ -255,7 +255,7 @@ The codes and their sentences:
 | `mail-login-refused` | yes | The mail server refused the user or the password. Enter them again. |
 | `mail-unreachable` | yes | The mail server can't be reached. Check its name and port. |
 | `mail-refused` | yes | The mail server refused the email. Check the sender address and the account's limits. |
-| `no-such-address` | no | The address does not exist. notify has forgotten it, nothing to do. |
+| `no-such-address` | no | The mail server says this address does not exist. |
 | `AUTHENTICATION_ERROR`, `UNAUTHORIZED` | yes | Expo refused the access token. Enter a new one. |
 | `InvalidCredentials`, `MismatchSenderId` | yes | Expo can't reach Google or Apple for this app. Check the app's keys at Expo. |
 | `DeviceNotRegistered` | no | The app was removed from the phone. notify has forgotten the phone, nothing to do. |
@@ -265,7 +265,7 @@ The codes and their sentences:
 
 An unknown code gets "notify does not know this code. Look it up in the worker's log." The column "Channel down" decides for one phone's or one address's result. When Expo or the mail server refuses the whole request, the channel is down whatever the code.
 
-nodemailer's codes: `EAUTH` is `mail-login-refused`; `ECONNECTION`, `ESOCKET`, `ETIMEDOUT`, `EDNS` and `ETLS` are `mail-unreachable`; the rest `mail-refused`.
+nodemailer's codes: `EAUTH` is `mail-login-refused`; `EPROTOCOL`, `ECONNECTION`, `ESOCKET`, `ETIMEDOUT`, `EDNS` and `ETLS` are `mail-unreachable`; the rest `mail-refused`.
 
 - [ ] **Step 1: Write the failing tests.**
   - An account saved on the page while the worker runs is used by the next digest, with no restart. The same for the token and the next push. The page's account wins over the variables.

@@ -234,8 +234,8 @@ browser ─▶ Traefik ─▶ oauth2-proxy ─▶ notify-admin (ROLE=admin) ─�
 
 Today the worker reads the mail account and the token once, at start. Now it
 reads the saved row whenever it needs one (once per job or batch, by primary
-key) and builds a new mail connection only when the row changed. So a change
-works at once, with no restart and no cache to clear.
+key) and builds a new mail connection for each job. So a change counts from the
+next job on, with no restart and no cache to clear.
 
 This also means:
 

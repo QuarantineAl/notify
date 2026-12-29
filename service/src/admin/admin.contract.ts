@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import type { Channel, ChannelState } from '../channel-status/channel-state.js';
+
+// The page takes its types from this file too, and can't compile the
+// service's code: import nothing of ours here (admin.contract.spec.ts).
 
 // GET /admin/api/me: who is signed in.
 export interface MeView {
@@ -93,11 +95,16 @@ export const testIdSchema = z.uuid();
 export type TestView = { state: 'waiting' } | { state: 'done'; code: string | null };
 
 // GET /admin/api/channels: whether each channel works.
+export type Channel = 'bell' | 'push' | 'email';
+export type ChannelState = 'off' | 'untested' | 'working' | 'failing' | 'unreadable';
+
 export interface ChannelView {
   channel: Channel;
   state: ChannelState;
   // Where its settings come from. Null for the bell, which has none.
   source: 'page' | 'variables' | null;
+  // Whether it goes on with the variables when what is saved is removed.
+  hasVariables: boolean;
   // The variable without which it can't be switched on.
   missing: string | null;
   // Only while it fails: the newest code, and since when.
