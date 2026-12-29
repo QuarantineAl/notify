@@ -1,7 +1,7 @@
 # An admin page for notify: design
 
-Status: **waiting for the owner's approval.** Nothing is built.
-Asked for on 2026-12-29. The service itself is designed in
+Status: **approved by the owner on 2026-12-29.** Nothing is built yet.
+Part 1 is planned in [2026-12-29-admin-page-part-1.md](2026-12-29-admin-page-part-1.md). The service itself is designed in
 QuarantineAl/platform `docs/superpowers/specs/2026-12-26-notify-design.md`.
 
 ## Why
@@ -396,7 +396,7 @@ entered on the page. The move to Postgres on prod (Q-2) doesn't wait for it.
 Names of files, components and codes, small changes to words and layout, and
 how the jobs are read (pg-boss's own functions where they do it).
 
-## What the owner approves with this
+## What the owner approved with this
 
 1. The mail password and the Expo token may be kept in notify's database,
    encrypted, with the key outside it.
@@ -406,5 +406,4 @@ how the jobs are read (pg-boss's own functions where they do it).
 5. The look in the mockups.
 
 The first two are also written down as
-[ADR 0005](../../.ai/project/decisions/0005-admin-page-as-a-third-role.md),
-which stays *Proposed* until then.
+[ADR 0005](../../.ai/project/decisions/0005-admin-page-as-a-third-role.md).

@@ -1,6 +1,6 @@
 # 0005. The admin page is a third role, and secrets entered there are kept encrypted in Postgres
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-29
 - **Deciders:** project owner
 
