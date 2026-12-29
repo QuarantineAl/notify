@@ -3,11 +3,12 @@ import { All, Controller, type INestApplication, Logger, Module } from '@nestjs/
 import { APP_FILTER, APP_PIPE, NestFactory } from '@nestjs/core';
 import { decodeJwt, exportSPKI, SignJWT } from 'jose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { AppModule } from '../src/app.module.js';
 import { type Admin, Allow, CurrentAdmin } from '../src/auth/access.js';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { ErrorFilter } from '../src/common/error.filter.js';
 import { validationPipe } from '../src/common/validation.js';
-import type { Role } from '../src/config.js';
+import type { Config, Role } from '../src/config.js';
 import { CONFIG, DbModule } from '../src/db/db.module.js';
 import {
   AppKey,
@@ -170,6 +171,15 @@ describe('GET /admin/api/me', () => {
       expect(line).not.toContain('ana@example.test');
       expect(line).not.toContain(token);
     });
+
+    it('logs what was refused, without the query', async () => {
+      const token = await zitadel.loginToken('person-8');
+      await fetch(`${service.url}${ME}?q=in-the-query`, { headers: { authorization: `Bearer ${token}` } });
+      const line = String(warned.mock.calls[0]);
+      expect(line).toContain(`GET ${ME}`);
+      expect(line).toContain('admin-role-needed');
+      expect(line).not.toContain('in-the-query');
+    });
   });
 });
 
@@ -198,6 +208,17 @@ describe("when Zitadel's keys are not the usual ones", () => {
 
     service.zitadel.keysDown = false;
     expect((await get(service.url, token)).status).toBe(200);
+  });
+
+  it('says why they cannot be fetched', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const token = await service.zitadel.loginToken('admin-1', ADMIN);
+    await service.zitadel.stop();
+    const response = await get(service.url, token);
+    const lines = logged.mock.calls.map(String);
+    logged.mockRestore();
+    expect(response.status).toBe(401);
+    expect(lines).toEqual([expect.stringMatching(/keys.*fetch failed.*ECONNREFUSED/)]);
   });
 
   // The key is right here; only the fixed algorithm refuses the token.
@@ -320,9 +341,18 @@ describe('the guard, on routes of a test', () => {
 
   describe('a request that changes something', () => {
     let url: string;
+    let warned: MockInstance;
 
     beforeAll(async () => {
       url = await probe('admin');
+    });
+
+    beforeEach(() => {
+      warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warned.mockRestore();
     });
 
     // A Buffer, because fetch adds a Content-Type of its own to a text.
@@ -377,6 +407,24 @@ describe('the guard, on routes of a test', () => {
       expect(await response.json()).toMatchObject({ code: 'wrong-origin' });
     });
 
+    it('logs who was refused and which origin was expected, not the one that came', async () => {
+      await fetch(`${url}/admin?q=in-the-query`, {
+        method: 'DELETE',
+        headers: {
+          authorization: `Bearer ${login}`,
+          origin: 'https://evil.example.test',
+          'content-type': 'application/json',
+          'x-request-id': 'request-9',
+        },
+      });
+      expect(warned).toHaveBeenCalledOnce();
+      const line = String(warned.mock.calls[0]);
+      for (const part of ['admin-1', 'DELETE /probe/admin', 'wrong-origin', ORIGIN, 'request-9']) {
+        expect(line).toContain(part);
+      }
+      for (const part of ['in-the-query', 'evil.example.test', ADMIN.email, login]) expect(line).not.toContain(part);
+    });
+
     it.each(['GET', 'HEAD'])('%s changes nothing, so it needs neither', async (method) => {
       expect((await send(method, {})).status).toBe(200);
     });
@@ -387,15 +435,49 @@ describe('the guard, on routes of a test', () => {
     });
   });
 
-  // The api doesn't have the admin check, nor the admin role the other two.
-  it.each<[Role, string[]]>([
-    ['admin', ['publisher', 'person', 'forgotten']],
-    ['api', ['admin', 'forgotten']],
-  ])('ROLE=%s refuses a route it has no check for', async (role, routes) => {
-    const url = await probe(role);
-    const headers = { authorization: `Bearer ${login}`, 'x-notify-token': login };
-    for (const route of routes) {
-      expect([401, 403], route).toContain((await fetch(`${url}/${route}`, { headers })).status);
-    }
+  it('ROLE=api refuses a route it has no check for', async () => {
+    const url = await probe('api');
+    const headers = { authorization: `Bearer ${login}` };
+    expect((await fetch(`${url}/admin`, { headers })).status).toBe(401);
+    expect((await fetch(`${url}/forgotten`, { headers })).status).toBe(403);
+  });
+
+  it("ROLE=admin refuses a publisher's and a person's token that the api accepts", async () => {
+    const api = await probe('api');
+    const key = await AppKey.create();
+    const bearer = service.publisher('wishora');
+    const saved = await call(new URL(api).origin, 'PUT', '/v1/keys', { bearer, body: { keys: [key.publicJwk] } });
+    expect(saved.status).toBe(200);
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      'x-notify-token': await key.sign({ sub: 'p1', app: 'wishora' }),
+    };
+    const answers = async (url: string) => ({
+      publisher: (await fetch(`${url}/publisher`, { headers })).status,
+      person: (await fetch(`${url}/person`, { headers })).status,
+      forgotten: (await fetch(`${url}/forgotten`, { headers })).status,
+    });
+    expect(await answers(api)).toEqual({ publisher: 200, person: 200, forgotten: 403 });
+    expect(await answers(await probe('admin'))).toEqual({ publisher: 401, person: 401, forgotten: 403 });
+  });
+
+  // The whole worker, with the probe's routes added to it.
+  it('ROLE=worker has the guard too, and serves only its health check', async () => {
+    const config: Config = { ...service.app.get<Config>(CONFIG), role: 'worker', oidc: null, publicUrl: null };
+    const app = await NestFactory.create(
+      { module: ProbeModule, imports: [AppModule.forRoot(config)], controllers: [ProbeController] },
+      { logger: ['warn', 'error'] },
+    );
+    probes.push(app);
+    await app.listen(0, '127.0.0.1');
+    const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+    const status = async (path: string, token: string, method = 'GET') =>
+      (await fetch(`${url}${path}`, { method, headers: { authorization: `Bearer ${token}` } })).status;
+    const publisher = service.publisher('wishora');
+    expect(await status('/probe/forgotten', publisher)).toBe(403);
+    expect(await status('/probe/publisher', publisher)).toBe(401);
+    expect(await status('/probe/admin', login)).toBe(401);
+    expect(await status('/v1/health', '')).toBe(200);
+    expect(await status('/v1/types', publisher, 'PUT')).toBe(404);
   });
 });

@@ -119,8 +119,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid settings: ${problems.join('; ')}`);
   }
   const e = parsed.data;
-  if (servesAdmin(e.ROLE) && (!e.NOTIFY_PUBLIC_URL || !e.NOTIFY_SETTINGS_KEY)) {
-    throw new Error('Invalid settings: NOTIFY_PUBLIC_URL and NOTIFY_SETTINGS_KEY are required for ROLE admin or all');
+  if (servesAdmin(e.ROLE)) {
+    const missing = (['NOTIFY_PUBLIC_URL', 'NOTIFY_SETTINGS_KEY'] as const).filter((name) => !e[name]);
+    if (missing.length) {
+      const required = `${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} required`;
+      throw new Error(`Invalid settings: ${required} for ROLE admin or all`);
+    }
   }
   const publicUrl = e.NOTIFY_PUBLIC_URL?.replace(/\/+$/, '') ?? null;
   const unsubscribeSecret = e.NOTIFY_UNSUBSCRIBE_SECRET ?? null;

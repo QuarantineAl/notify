@@ -30,7 +30,7 @@ export class AppModule {
         DbModule.forRoot(config),
         JobsModule.forRoot(config),
         EventsModule.forRole(config.role),
-        ...(servesApi(config.role) || servesAdmin(config.role) ? [AuthModule.forRole(config.role)] : []),
+        AuthModule.forRole(config.role),
         ...(servesApi(config.role) ? [AppsModule, DevicesModule, InboxModule, PreferencesModule, StreamModule] : []),
         ...(servesAdmin(config.role) ? [AdminModule] : []),
       ],

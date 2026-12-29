@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
+import { errorText } from '../common/error-text.js';
 import type { Config, OidcConfig } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
 import type { Admin } from './access.js';
@@ -43,9 +44,7 @@ export class AdminTokens {
       return { admin: { id: payload.sub, email }, allowed: hasRole(payload, projectId, ADMIN_ROLE) };
     } catch (error) {
       if (!isTokenProblem(error)) {
-        this.logger.error(
-          `Zitadel's keys could not be used: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        this.logger.error(`Zitadel's keys could not be used: ${errorText(error)}${causeText(error)}`);
       }
       return null;
     }
@@ -60,4 +59,12 @@ function isTokenProblem(error: unknown): boolean {
     !(error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid) &&
     error.code !== errors.JOSEError.code
   );
+}
+
+// fetch only says "fetch failed"; the reason, like ECONNREFUSED, is in the cause.
+function causeText(error: unknown): string {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (cause === undefined) return '';
+  const code = cause instanceof Error && 'code' in cause && typeof cause.code === 'string' ? cause.code : null;
+  return ` (${code ?? errorText(cause)})`;
 }

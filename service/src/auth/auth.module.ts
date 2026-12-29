@@ -7,8 +7,8 @@ import { AppTokens } from './app-tokens.js';
 import { AuthGuard } from './auth.guard.js';
 import { Publishers } from './publishers.js';
 
-// Only the checks this process needs. The guard refuses a route whose check
-// isn't here.
+// The guard for every role, with only the checks the process needs: none for
+// the worker. The guard refuses a route whose check isn't here.
 @Module({})
 export class AuthModule {
   static forRole(role: Role): DynamicModule {

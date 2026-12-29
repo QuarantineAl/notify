@@ -139,6 +139,17 @@ describe('loadConfig', () => {
     }
   });
 
+  it.each([
+    [['NOTIFY_PUBLIC_URL'], 'NOTIFY_PUBLIC_URL is required'],
+    [['NOTIFY_SETTINGS_KEY'], 'NOTIFY_SETTINGS_KEY is required'],
+    [['NOTIFY_PUBLIC_URL', 'NOTIFY_SETTINGS_KEY'], 'NOTIFY_PUBLIC_URL and NOTIFY_SETTINGS_KEY are required'],
+  ])('names what is missing for the page, and only that: %j', (names, problem) => {
+    const missing = Object.fromEntries(names.map((name) => [name, '']));
+    expect(() => loadConfig({ ...page, ROLE: 'admin', ...missing })).toThrow(
+      `Invalid settings: ${problem} for ROLE admin or all`,
+    );
+  });
+
   it('reads the previous settings key, for changing the key', () => {
     const config = loadConfig({ ...page, ROLE: 'admin', NOTIFY_SETTINGS_KEY_PREVIOUS: 'p'.repeat(32) });
     expect(config.settingsKeys?.previous).toBe('p'.repeat(32));

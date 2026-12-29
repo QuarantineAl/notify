@@ -12,7 +12,7 @@ import { Reflector } from '@nestjs/core';
 import { requestId } from '../common/request-id.js';
 import type { Config } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
-import { ACCESS, type Access, type AuthedRequest } from './access.js';
+import { ACCESS, type Access, type Admin, type AuthedRequest } from './access.js';
 import { AdminTokens } from './admin-tokens.js';
 import { AppTokens } from './app-tokens.js';
 import { Publishers } from './publishers.js';
@@ -66,11 +66,12 @@ export class AuthGuard implements CanActivate {
         const login = token ? await this.adminTokens?.verify(token) : null;
         if (!login) throw new UnauthorizedException({ code: 'unauthorized', message: 'A login is needed' });
         if (!login.allowed) {
-          // An id, not personal data: the owner sees who tried, or whom to give the role.
-          this.logger.warn(`Refused ${login.admin.id}, who has no ${ADMIN_ROLE} (request ${requestId(request)})`);
+          this.logRefusal(request, login.admin, 'admin-role-needed');
           throw new ForbiddenException({ code: 'admin-role-needed', message: `The role ${ADMIN_ROLE} is needed` });
         }
         if (!['GET', 'HEAD'].includes(request.method) && !this.isFromPage(request)) {
+          // The expected one, so that a wrong NOTIFY_PUBLIC_URL is easy to spot.
+          this.logRefusal(request, login.admin, `wrong-origin, expected JSON from ${this.pageOrigin}`);
           throw new ForbiddenException({ code: 'wrong-origin', message: 'Only the page itself may change something' });
         }
         request.admin = login.admin;
@@ -79,6 +80,14 @@ export class AuthGuard implements CanActivate {
       default:
         return false;
     }
+  }
+
+  // Who was refused what (AUTHZ-09). An id, not personal data, and the path
+  // without the query, which could hold anything.
+  private logRefusal(request: AuthedRequest, admin: Admin, reason: string): void {
+    this.logger.warn(
+      `Refused ${admin.id}: ${request.method} ${request.path}: ${reason} (request ${requestId(request)})`,
+    );
   }
 
   // The proxy's cookie goes along when another website sends a request, so a
