@@ -21,10 +21,17 @@ export type Effective<T> = { settingsAt: Date } & (
   | { state: 'unreadable' }
 );
 
+// The last change on the page. `present`: something is saved, not removed.
+export interface Saved {
+  changedAt: Date;
+  present: boolean;
+}
+
 // Who does it, for the history.
 export type By = Pick<AdminLogEntry, 'admin' | 'requestId'>;
 
-const NEVER = new Date(0);
+// The time of settings that never changed.
+export const NEVER = new Date(0);
 const EXPO_TOKEN: Secret = { name: 'expo-token' };
 const mailPassword = ({ host, user }: { host: string; user: string }): Secret => ({
   name: 'mail-password',
@@ -117,6 +124,17 @@ export class SettingsService implements OnModuleInit {
         },
       },
       push: { saved: push && { changedAt: push.changedAt.toISOString() } },
+    };
+  }
+
+  // For the channels' states. Null when the page never changed it.
+  async saved(): Promise<Record<'email' | 'push', Saved | null>> {
+    const { db } = this.database;
+    const [mail] = await db.select().from(mailSettings);
+    const [push] = await db.select().from(pushSettings);
+    return {
+      email: mail ? { changedAt: mail.changedAt, present: savedMail(mail) !== null } : null,
+      push: push ? { changedAt: push.changedAt, present: savedPush(push) !== null } : null,
     };
   }
 

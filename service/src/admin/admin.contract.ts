@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Channel, ChannelState } from '../channel-status/channel-state.js';
 
 // GET /admin/api/me: who is signed in.
 export interface MeView {
@@ -75,3 +76,22 @@ export const putPushSchema = z
   .strict();
 
 export type PutPush = z.infer<typeof putPushSchema>;
+
+// GET /admin/api/channels: whether each channel works.
+export interface ChannelView {
+  channel: Channel;
+  state: ChannelState;
+  // Where its settings come from. Null for the bell, which has none.
+  source: 'page' | 'variables' | null;
+  // The variable without which it can't be switched on.
+  missing: string | null;
+  // Only while it fails: the newest code, and since when.
+  failure: { code: string; since: string } | null;
+  lastSuccessAt: string | null;
+}
+
+export interface ChannelsView {
+  // Null when no worker ever ran.
+  workerSeenAt: string | null;
+  channels: ChannelView[];
+}

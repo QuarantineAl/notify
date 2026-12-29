@@ -4,6 +4,7 @@ import { and, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
 import { pickLocale, render } from '../apps/templates.js';
+import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import type { Config } from '../config.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
@@ -39,6 +40,7 @@ export class DigestWorker implements OnApplicationBootstrap {
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly apps: AppsService,
     private readonly settings: SettingsService,
+    private readonly status: ChannelStatus,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -64,10 +66,15 @@ export class DigestWorker implements OnApplicationBootstrap {
 
   // What to send with now, or null while emails are off. A saved account that
   // can't be read counts as off.
-  private async sender(): Promise<{ smtp: Smtp; links: NonNullable<Config['mailLinks']> } | null> {
+  private async sender(): Promise<{
+    smtp: Smtp;
+    links: NonNullable<Config['mailLinks']>;
+    settingsAt: Date;
+  } | null> {
     const mail = await this.settings.mail();
     const links = this.config.mailLinks;
-    return mail.state === 'on' && links ? { smtp: new Smtp(mail.value, links.publicUrl), links } : null;
+    if (mail.state !== 'on' || !links) return null;
+    return { smtp: new Smtp(mail.value, links.publicUrl), links, settingsAt: mail.settingsAt };
   }
 
   // Finds everyone with something unread long enough, and queues one email
@@ -158,6 +165,7 @@ export class DigestWorker implements OnApplicationBootstrap {
           .update(digests)
           .set({ error: sql`coalesce(${digests.error}, ${error.code})`, updatedAt: sql`now()` })
           .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
+        await this.status.failed('email', sender.settingsAt, error.code);
         throw error;
       }
       // Writing to it every day would make us look like spam. It is learned
@@ -176,6 +184,7 @@ export class DigestWorker implements OnApplicationBootstrap {
       return this.save(digestId, 'failed', error.code);
     }
     await this.save(digestId, 'sent');
+    await this.status.worked('email', sender.settingsAt);
   }
 
   // The newest unread ones of this digest, as the bell shows them.

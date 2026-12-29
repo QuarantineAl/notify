@@ -4,6 +4,7 @@ import { AdminModule } from './admin/admin.module.js';
 import { AppsModule } from './apps/apps.module.js';
 import { AppsService } from './apps/apps.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { ChannelStatusModule } from './channel-status/channel-status.module.js';
 import { ErrorFilter } from './common/error.filter.js';
 import { validationPipe } from './common/validation.js';
 import { type Config, servesAdmin, servesApi, works } from './config.js';
@@ -34,7 +35,9 @@ export class AppModule {
         AuthModule.forRole(config.role),
         ...(servesApi(config.role) ? [AppsModule, DevicesModule, InboxModule, PreferencesModule, StreamModule] : []),
         ...(servesAdmin(config.role) ? [AdminModule] : []),
-        ...(servesAdmin(config.role) || works(config.role) ? [SettingsModule.forRole(config.role)] : []),
+        ...(servesAdmin(config.role) || works(config.role)
+          ? [SettingsModule.forRole(config.role), ChannelStatusModule.forRole(config.role)]
+          : []),
       ],
       controllers: [HealthController],
       providers: [
