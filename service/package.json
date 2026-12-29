@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",
     "db:generate": "drizzle-kit generate",
-    "test:db": "vitest run --project db"
+    "test:db": "vitest run --project db",
+    "test:browser": "vitest run --project browser"
   },
   "dependencies": {
     "@nestjs/common": "12.7.6",
@@ -38,7 +39,9 @@
     "@types/node": "26.6.12",
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",
+    "axe-core": "4.14.1",
     "drizzle-kit": "0.31.11",
+    "playwright": "1.66.1",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

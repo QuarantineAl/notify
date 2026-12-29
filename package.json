@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "workspaces": [
+    "admin",
     "service",
     "packages/*"
   ],
@@ -18,7 +19,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test --workspaces --if-present",
-    "test:db": "npm run test:db --workspaces --if-present"
+    "test:db": "npm run test:db --workspaces --if-present",
+    "test:browser": "npm run test:browser --workspaces --if-present"
   },
   "devDependencies": {
     "oxlint": "1.99.0",
