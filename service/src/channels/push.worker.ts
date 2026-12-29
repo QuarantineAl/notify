@@ -36,8 +36,8 @@ export class PushWorker implements OnApplicationBootstrap {
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly apps: AppsService,
   ) {
-    this.expo = config.push && new ExpoPush(config.push);
-    this.pace = new Pace(config.push?.perSecond ?? 1);
+    this.expo = config.push && new ExpoPush({ ...config.push, ...config.expo });
+    this.pace = new Pace(config.expo.perSecond);
   }
 
   async onApplicationBootstrap(): Promise<void> {

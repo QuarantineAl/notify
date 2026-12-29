@@ -332,7 +332,7 @@ const UNSUBSCRIBE_SECRET = randomBytes(32).toString('hex');
 // One for all roles of a run, as they share it in a real installation.
 const SETTINGS_KEY = randomBytes(32).toString('hex');
 // Only goes into links: the service's real port is not known yet here.
-const PUBLIC_URL = 'https://notify.example.test';
+export const PUBLIC_URL = 'https://notify.example.test';
 
 export interface Harness {
   app: INestApplication;
@@ -349,6 +349,8 @@ export async function startService(
   // Without them, pushes and emails are off.
   expo?: FakeExpo,
   smtp?: FakeSmtp,
+  // Settings that differ from the usual ones.
+  overrides: Partial<Config> = {},
 ): Promise<Harness> {
   const database = shared ?? (await createDatabase());
   const zitadel = new FakeZitadel();
@@ -359,7 +361,9 @@ export async function startService(
     database: database.config,
     oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
     publishers: new Map(Object.entries(PUBLISHERS).map(([app, user]) => [user, app])),
-    push: expo ? { url: expo.url, accessToken: expo.accessToken, perSecond: 600 } : null,
+    push: expo ? { accessToken: expo.accessToken } : null,
+    // Never the real Expo: without a fake one, nobody listens there.
+    expo: { url: expo?.url ?? 'http://127.0.0.1:1', perSecond: 600 },
     email: smtp
       ? {
           host: '127.0.0.1',
@@ -369,10 +373,13 @@ export async function startService(
           from: 'mail@example.test',
         }
       : null,
+    // FakeSmtp has no encryption, also for an account saved on the page.
+    smtpSecurity: 'none',
     unsubscribeSecret: UNSUBSCRIBE_SECRET,
     publicUrl: PUBLIC_URL,
     mailLinks: { publicUrl: PUBLIC_URL, unsubscribeSecret: UNSUBSCRIBE_SECRET },
     settingsKeys: { current: SETTINGS_KEY, previous: null },
+    ...overrides,
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, ['warn', 'error']);
@@ -401,11 +408,12 @@ export async function call(
   url: string,
   method: string,
   path: string,
-  options: { bearer?: string; notifyToken?: string; body?: unknown } = {},
+  options: { bearer?: string; notifyToken?: string; origin?: string; body?: unknown } = {},
 ): Promise<{ status: number; body: any }> {
   const headers: Record<string, string> = {};
   if (options.bearer) headers.authorization = `Bearer ${options.bearer}`;
   if (options.notifyToken) headers['x-notify-token'] = options.notifyToken;
+  if (options.origin) headers.origin = options.origin;
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${url}${path}`, {
     method,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig, type Role, servesAdmin, servesApi, works } from './config.js';
+import { type Config, loadConfig, type Role, savedMailSecurity, servesAdmin, servesApi, works } from './config.js';
 
 const base = {
   DATABASE_HOST: 'localhost',
@@ -58,11 +58,13 @@ describe('loadConfig', () => {
 
   it('keeps pushes off until there is an Expo access token', () => {
     expect(loadConfig(base).push).toBeNull();
-    expect(loadConfig({ ...base, NOTIFY_EXPO_ACCESS_TOKEN: 'fake-token' }).push).toEqual({
-      accessToken: 'fake-token',
-      url: 'https://exp.host',
-      perSecond: 600,
-    });
+    expect(loadConfig({ ...base, NOTIFY_EXPO_ACCESS_TOKEN: 'fake-token' }).push).toEqual({ accessToken: 'fake-token' });
+  });
+
+  it("knows Expo's address and pace also without a token, which the page may give later", () => {
+    expect(loadConfig(base).expo).toEqual({ url: 'https://exp.host', perSecond: 600 });
+    const changed = { ...base, NOTIFY_EXPO_URL: 'http://localhost:8081', NOTIFY_EXPO_PER_SECOND: '300' };
+    expect(loadConfig(changed).expo).toEqual({ url: 'http://localhost:8081', perSecond: 300 });
   });
 
   it.each(['0', '-5', 'fast'])('refuses NOTIFY_EXPO_PER_SECOND=%s', (value) => {
@@ -89,6 +91,29 @@ describe('loadConfig', () => {
     });
     expect(loadConfig({ ...mail, NOTIFY_SMTP_PORT: '465' }).email?.security).toBe('tls');
     expect(() => loadConfig({ ...mail, NOTIFY_SMTP_SECURITY: 'none' })).toThrow(/NOTIFY_SMTP_SECURITY/);
+  });
+
+  it('says which encryption the variable asks for, also without a mail server', () => {
+    expect(loadConfig(base).smtpSecurity).toBeNull();
+    expect(loadConfig({ ...base, NOTIFY_SMTP_SECURITY: 'none' }).smtpSecurity).toBe('none');
+  });
+
+  it.each<[string, number, Config['smtpSecurity'], string]>([
+    ['smtp.example.test', 465, null, 'tls'],
+    ['smtp.example.test', 587, null, 'starttls'],
+    ['smtp.example.test', 2525, null, 'starttls'],
+    // Only for a server on this machine.
+    ['127.0.0.1', 587, 'none', 'none'],
+    ['localhost', 465, 'none', 'none'],
+    ['::1', 2525, 'none', 'none'],
+    ['smtp.example.test', 587, 'none', 'starttls'],
+    ['localhost.example.test', 465, 'none', 'tls'],
+    ['localhost', 587, null, 'starttls'],
+    // Otherwise the port decides, whatever the variable says.
+    ['smtp.example.test', 587, 'tls', 'starttls'],
+    ['smtp.example.test', 465, 'starttls', 'tls'],
+  ])('an account saved on the page: %s:%s with %s is sent with %s', (host, port, variable, security) => {
+    expect(savedMailSecurity(host, port, variable)).toBe(security);
   });
 
   it.each(['NOTIFY_SMTP_FROM', 'NOTIFY_PUBLIC_URL', 'NOTIFY_UNSUBSCRIBE_SECRET'])('needs %s to send emails', (name) => {

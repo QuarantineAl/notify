@@ -34,3 +34,43 @@ export interface HistoryPage {
   // Null when there is nothing older.
   next: number | null;
 }
+
+// GET /admin/api/settings: what is saved here. Never a secret, not even how
+// long it is.
+export interface SettingsView {
+  email: { saved: { host: string; port: number; user: string; from: string; changedAt: string } | null };
+  push: { saved: { changedAt: string } | null };
+}
+
+// PUT /admin/api/settings/email. Without a password (or an empty one) the
+// saved one stays.
+export const putEmailSchema = z
+  .object({
+    host: z.union([z.hostname().max(253), z.ipv6()], 'A host name or an IP address is needed'),
+    port: z.literal([465, 587, 2525]),
+    // Not blank, and no control characters.
+    user: z
+      .string()
+      .max(320)
+      .regex(/^(?=.*\S)\P{Cc}+$/u, 'A user name is needed'),
+    from: z.email().max(320),
+    password: z.string().max(1024).optional(),
+  })
+  .strict();
+
+export type PutEmail = z.infer<typeof putEmailSchema>;
+
+// PUT /admin/api/settings/push.
+export const putPushSchema = z
+  .object({
+    accessToken: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      // It is sent in a header, which takes no others.
+      .regex(/^[!-~]*$/, 'Only letters, digits and signs, without spaces'),
+  })
+  .strict();
+
+export type PutPush = z.infer<typeof putPushSchema>;
