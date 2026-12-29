@@ -2,12 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import pg from 'pg';
 import type { PgBoss } from 'pg-boss';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PushWorker } from '../src/channels/push.worker.js';
 import { FanOutWorker } from '../src/events/fan-out.worker.js';
 import type { PushJob } from '../src/channels/push-queue.js';
 import { BOSS, PUSH } from '../src/jobs/jobs.module.js';
-import { AppKey, call, eventually, FakeExpo, type Harness, startService, WISHORA_TYPES } from './support/harness.js';
+import {
+  AppKey,
+  call,
+  eventually,
+  FakeExpo,
+  type Harness,
+  settingsPage,
+  startService,
+  WISHORA_TYPES,
+} from './support/harness.js';
 
 describe('phone push', () => {
   let service: Harness;
@@ -289,9 +298,53 @@ describe('phone push', () => {
     const logged = vi.spyOn(Logger.prototype, 'error');
     expo.failures.push({ status: 503, code: 'DOWN' });
     await service.app.get<PgBoss>(BOSS).send(PUSH, await waiting(['gave-up']), { retryLimit: 0 });
-    expect(await settled('gave-up')).toMatchObject({ status: 'failed', error: 'gave-up' });
+    expect(await settled('gave-up')).toMatchObject({ status: 'failed', error: 'DOWN' });
     expect(logged).toHaveBeenCalledWith(expect.stringMatching(/Gave up on 1 push.*gift\.reserved.*wishora/));
     logged.mockRestore();
+  });
+
+  it('says why a try failed while it is still tried, until it works', async () => {
+    await register('trying-1');
+    await register('trying-2');
+    const job = await waiting(['trying-1', 'trying-2']);
+    expo.failures.push({ status: 503, code: 'DOWN' });
+    await expect(worker().send(job)).rejects.toThrow(/Expo/);
+    for (const sub of ['trying-1', 'trying-2']) {
+      expect(await delivery(sub)).toMatchObject({ status: 'pending', error: 'DOWN' });
+    }
+    // Meanwhile this one has no phone any more: it isn't a failure.
+    await database.query(`delete from devices where recipient = 'trying-2'`);
+    await worker().send(job);
+    expect(await delivery('trying-1')).toMatchObject({ status: 'sent', error: null });
+    expect(await delivery('trying-2')).toMatchObject({ status: 'skipped', error: null });
+  });
+
+  it('says only that it gave up when no try had a code', async () => {
+    await register('no-code');
+    const logged = [vi.spyOn(Logger.prototype, 'error'), vi.spyOn(Logger.prototype, 'warn')];
+    for (const spy of logged) spy.mockImplementation(() => {});
+    const job = await waiting(['no-code']);
+    const broken = vi.spyOn(worker(), 'send').mockRejectedValueOnce(new Error('broken'));
+    await service.app.get<PgBoss>(BOSS).send(PUSH, job, { retryLimit: 0 });
+    expect(await settled('no-code')).toMatchObject({ status: 'failed', error: 'gave-up' });
+    for (const spy of [...logged, broken]) spy.mockRestore();
+  });
+
+  it('uses the token saved on the page before the variable, without a restart', async () => {
+    const page = await settingsPage(service);
+    for (const sub of ['page-wrong', 'page-right', 'variable']) await register(sub);
+    const logged = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    await page.savePush('fake-wrong-token');
+    await publish(['page-wrong']);
+    expect(await settled('page-wrong')).toMatchObject({ status: 'failed', error: 'AUTHENTICATION_ERROR' });
+    await eventually(async () => logged.mock.calls.length);
+    logged.mockRestore();
+    await page.savePush(expo.accessToken);
+    await publish(['page-right']);
+    expect(await settled('page-right')).toMatchObject({ status: 'sent' });
+    await page.removePush();
+    await publish(['variable']);
+    expect(await settled('variable')).toMatchObject({ status: 'sent' });
   });
 
   it('warns about a type that has no push text', async () => {
@@ -388,6 +441,117 @@ describe('without an Expo access token', () => {
     } finally {
       await database.end();
       await service.close();
+    }
+  });
+});
+
+describe('while pushes are off', () => {
+  let service: Harness;
+  let expo: FakeExpo;
+  let database: pg.Pool;
+  let page: Awaited<ReturnType<typeof settingsPage>>;
+
+  const rows = async (sql: string, values: unknown[] = []) => (await database.query(sql, values)).rows;
+  const deliveries = () => rows('select status, error from deliveries');
+  const worker = () => service.app.get(PushWorker);
+  const fanOut = (target = service) =>
+    target.app.get(FanOutWorker).fanOut({
+      eventId: randomUUID(),
+      eventSeq: 1,
+      app: 'wishora',
+      tenant: '',
+      type: 'gift.reserved',
+      recipients: ['ana'],
+      href: '/',
+      params: { event: 'E' },
+      collapseKey: null,
+      once: false,
+      channels: { inApp: true, push: true },
+    });
+  // A push whose turn comes when the test says so.
+  const waiting = async (status = 'pending', age = '0 minutes'): Promise<PushJob> => {
+    const [{ id }] = await rows(
+      `insert into deliveries (event_id, app, recipient, channel, token, status, provider_id, updated_at)
+       values (gen_random_uuid(), 'wishora', 'ana', 'push', 'ExponentPushToken[a]', $1, 'ticket', now() - $2::interval)
+       returning id`,
+      [status, age],
+    );
+    return { app: 'wishora', type: 'gift.reserved', href: '/', params: { event: 'E' }, deliveryIds: [id] };
+  };
+  const off = [
+    ['off', () => page.removePush()],
+    ['unreadable', () => rows(`update push_settings set key_mark = '00000000'`)],
+  ] as const;
+
+  beforeAll(async () => {
+    expo = await new FakeExpo().start();
+    service = await startService('all', undefined, undefined, undefined, { expo: { url: expo.url, perSecond: 600 } });
+    database = new pg.Pool({ ...service.database.config });
+    page = await settingsPage(service);
+    await call(service.url, 'PUT', '/v1/types', { bearer: service.publisher('wishora'), body: WISHORA_TYPES });
+    await rows(
+      `insert into devices (app, id, recipient, token, platform) values ('wishora', gen_random_uuid(), 'ana', 'ExponentPushToken[a]', 'ios')`,
+    );
+  });
+
+  beforeEach(async () => {
+    await rows('truncate deliveries');
+    expo.requests.length = 0;
+    expo.failures.length = 0;
+    await page.savePush(expo.accessToken);
+  });
+
+  afterAll(async () => {
+    await database?.end();
+    await service?.close();
+    await expo?.stop();
+  });
+
+  it.each(off)('makes none for an event (%s), and again once there is a token', async (_state, turnOff) => {
+    await turnOff();
+    await fanOut();
+    expect(await deliveries()).toEqual([]);
+    await page.savePush(expo.accessToken);
+    await fanOut();
+    await eventually(async () => (await deliveries())[0]?.status === 'sent');
+    expect(expo.requests).toHaveLength(1);
+  });
+
+  it.each(off)('skips one that waits (%s), also after a failed try', async (_state, turnOff) => {
+    const job = await waiting();
+    expo.failures.push({ status: 503, code: 'DOWN' });
+    await expect(worker().send(job)).rejects.toThrow('DOWN');
+    expect(await deliveries()).toEqual([{ status: 'pending', error: 'DOWN' }]);
+    await turnOff();
+    await worker().send(job);
+    expect(await deliveries()).toEqual([{ status: 'skipped', error: null }]);
+    await page.savePush(expo.accessToken);
+    await worker().send(job);
+    expect(expo.requests).toHaveLength(1);
+  });
+
+  it.each(off)('asks for no receipts (%s)', async (_state, turnOff) => {
+    await waiting('sent', '16 minutes');
+    expo.receipts.set('ticket', { status: 'ok' });
+    await turnOff();
+    await worker().checkReceipts();
+    expect(await deliveries()).toEqual([{ status: 'sent', error: null }]);
+    await page.savePush(expo.accessToken);
+    await worker().checkReceipts();
+    expect(await deliveries()).toEqual([{ status: 'delivered', error: null }]);
+  });
+
+  // With one connection for everything, a second one inside the event's
+  // transaction would never come.
+  it('needs no second connection to ask for the token', async () => {
+    const small = await startService('worker', service.database, expo, undefined, {
+      database: { ...service.database.config, poolMax: 1 },
+    });
+    try {
+      await fanOut(small);
+      await eventually(async () => (await deliveries())[0]?.status === 'sent');
+    } finally {
+      await small.close();
     }
   });
 });

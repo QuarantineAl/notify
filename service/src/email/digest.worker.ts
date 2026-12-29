@@ -10,6 +10,7 @@ import type { Database } from '../db/database.js';
 import { digests, emailAddresses, notifications } from '../db/schema.js';
 import { BOSS, DIGEST, DIGEST_DEAD, DIGEST_SWEEP, DONE_JOB_SECONDS, ONE_BY_ONE } from '../jobs/jobs.module.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { type DigestLine, digestTexts, writeDigest } from './digest.js';
 import { Smtp, SmtpError } from './smtp.js';
 import { unsubscribeToken } from './unsubscribe-token.js';
@@ -22,35 +23,30 @@ const STALE_DAYS = 7;
 const MAX_LINES = 20;
 const BATCH = 500;
 
+type Digest = typeof digests.$inferSelect;
+
 interface DigestJob {
   digestId: string;
 }
 
 // Once a day at most, emails a person what they have not read (ROLE worker
-// or all, and only with a mail server).
+// or all). The mail account can change at any time, so each job asks for it.
 @Injectable()
 export class DigestWorker implements OnApplicationBootstrap {
   private readonly logger = new Logger('Digest');
-  private readonly smtp: Smtp | null;
 
   constructor(
     @Inject(CONFIG) private readonly config: Config,
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly apps: AppsService,
-  ) {
-    this.smtp = config.email && config.mailLinks && new Smtp(config.email, config.mailLinks.publicUrl);
-  }
+    private readonly settings: SettingsService,
+  ) {}
 
   async onApplicationBootstrap(): Promise<void> {
     await this.boss.work<DigestJob>(DIGEST_DEAD, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await this.giveUp(data.digestId);
     });
-    if (!this.smtp) {
-      this.logger.log('No NOTIFY_SMTP_HOST: emails are off');
-      await this.boss.unschedule(DIGEST_SWEEP);
-      return;
-    }
     await this.boss.work<DigestJob>(DIGEST, ONE_BY_ONE, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await this.orWarn(`Digest ${data.digestId}`, () => this.send(data.digestId));
     });
@@ -68,10 +64,20 @@ export class DigestWorker implements OnApplicationBootstrap {
     }
   }
 
+  // What to send with now, or null while emails are off. A saved account that
+  // can't be read counts as off.
+  private async sender(): Promise<{ smtp: Smtp; links: NonNullable<Config['mailLinks']> } | null> {
+    const mail = await this.settings.mail();
+    const links = this.config.mailLinks;
+    return mail.state === 'on' && links ? { smtp: new Smtp(mail.value, links.publicUrl), links } : null;
+  }
+
   // Finds everyone with something unread long enough, and queues one email
   // each. Marking the person and queueing are one transaction, and the mark
-  // is checked again under the row's lock: two sweeps make one digest.
+  // is checked again under the row's lock: two sweeps make one digest. While
+  // emails are off nobody is marked, so nothing is missed.
   async sweep(): Promise<void> {
+    if (!(await this.sender())) return;
     for (;;) {
       const made = await this.database.transaction(async ({ db, sql: executor }) => {
         const { rows } = (await db.execute(sql`
@@ -119,8 +125,10 @@ export class DigestWorker implements OnApplicationBootstrap {
       .select()
       .from(digests)
       .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
-    const { mailLinks } = this.config;
-    if (!digest || !this.smtp || !mailLinks) return;
+    if (!digest) return;
+    const sender = await this.sender();
+    // Switched off since the sweep.
+    if (!sender) return this.endUnsaid(digestId, 'skipped');
     const { app, tenant, recipient } = digest;
     const [address] = await db
       .select({ email: emailAddresses.email, locale: emailAddresses.locale })
@@ -133,10 +141,10 @@ export class DigestWorker implements OnApplicationBootstrap {
     if (!address || !email || !lines.length) return this.save(digestId, 'skipped');
 
     const { defaultLocale } = await this.apps.textsFor(app, []);
-    const token = unsubscribeToken({ app, tenant, sub: recipient }, mailLinks.unsubscribeSecret);
-    const unsubscribeUrl = `${mailLinks.publicUrl}/v1/unsubscribe?t=${token}`;
+    const token = unsubscribeToken({ app, tenant, sub: recipient }, sender.links.unsubscribeSecret);
+    const unsubscribeUrl = `${sender.links.publicUrl}/v1/unsubscribe?t=${token}`;
     try {
-      await this.smtp.send({
+      await sender.smtp.send({
         id: digestId,
         fromName: email.name,
         to: address.email,
@@ -144,7 +152,12 @@ export class DigestWorker implements OnApplicationBootstrap {
         unsubscribeUrl,
       });
     } catch (error) {
-      if (!(error instanceof SmtpError) || !error.noSuchAddress) throw error;
+      if (!(error instanceof SmtpError)) throw error;
+      if (error.code !== 'no-such-address') {
+        // It is tried again. Until then, and if it never works, this is why.
+        await this.save(digestId, 'pending', error.code);
+        throw error;
+      }
       // Writing to it every day would make us look like spam. It is learned
       // again at the person's next visit.
       await db
@@ -158,13 +171,13 @@ export class DigestWorker implements OnApplicationBootstrap {
           ),
         );
       this.logger.warn(`Digest ${digestId}: no such address`);
-      return this.save(digestId, 'failed', 'no-such-address');
+      return this.save(digestId, 'failed', error.code);
     }
     await this.save(digestId, 'sent');
   }
 
   // The newest unread ones of this digest, as the bell shows them.
-  private async lines(digest: typeof digests.$inferSelect, locale: string | null): Promise<DigestLine[]> {
+  private async lines(digest: Digest, locale: string | null): Promise<DigestLine[]> {
     const rows = await this.database.db
       .select({ type: notifications.type, href: notifications.href, params: notifications.params })
       .from(notifications)
@@ -199,26 +212,37 @@ export class DigestWorker implements OnApplicationBootstrap {
     });
   }
 
-  private async save(id: string, status: 'sent' | 'failed' | 'skipped', error: string | null = null): Promise<void> {
+  private async save(id: string, status: Digest['status'], error: string | null = null): Promise<void> {
     await this.database.db
       .update(digests)
       .set({ status, error, updatedAt: sql`now()` })
       .where(and(eq(digests.id, id), eq(digests.status, 'pending')));
   }
 
-  // The retries ran out: the mail server was down for hours. The person's
-  // mark goes back, so tomorrow's digest says it.
+  // The retries ran out: the mail server was down for hours.
   async giveUp(digestId: string): Promise<void> {
+    await this.endUnsaid(digestId, 'failed');
+    this.logger.error(`Gave up on digest ${digestId}`);
+  }
+
+  // Ends a digest that was never sent, and gives the person's mark back, so
+  // that a later one says it: tomorrow's after a failure, which keeps its
+  // code. When emails were off (skipped), the 24 hours are given back too.
+  private async endUnsaid(digestId: string, status: 'failed' | 'skipped'): Promise<void> {
     await this.database.transaction(async ({ db }) => {
       const [digest] = await db
         .update(digests)
-        .set({ status: 'failed', error: 'gave-up', updatedAt: sql`now()` })
+        .set({
+          status,
+          error: status === 'failed' ? sql`coalesce(${digests.error}, 'gave-up')` : null,
+          updatedAt: sql`now()`,
+        })
         .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')))
         .returning();
       if (!digest) return;
       await db
         .update(emailAddresses)
-        .set({ digestSeq: digest.afterSeq })
+        .set({ digestSeq: digest.afterSeq, ...(status === 'skipped' && { digestAt: null }) })
         .where(
           and(
             eq(emailAddresses.app, digest.app),
@@ -228,6 +252,5 @@ export class DigestWorker implements OnApplicationBootstrap {
           ),
         );
     });
-    this.logger.error(`Gave up on digest ${digestId}`);
   }
 }

@@ -1,8 +1,25 @@
 import { randomUUID } from 'node:crypto';
+import { type AddressInfo, createServer, type Socket } from 'node:net';
+import { Logger } from '@nestjs/common';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PgBoss } from 'pg-boss';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EmailConfig } from '../src/config.js';
 import { DigestWorker } from '../src/email/digest.worker.js';
-import { AppKey, call, eventually, FakeSmtp, type Harness, startService, WISHORA_TYPES } from './support/harness.js';
+import { Smtp, SmtpError } from '../src/email/smtp.js';
+import { BOSS, DIGEST } from '../src/jobs/jobs.module.js';
+import {
+  AppKey,
+  call,
+  eventually,
+  FakeSmtp,
+  type Harness,
+  PAGE_LOGIN,
+  PUBLIC_URL,
+  settingsPage,
+  startService,
+  WISHORA_TYPES,
+} from './support/harness.js';
 
 const texts = {
   subject: 'What is new',
@@ -323,15 +340,47 @@ describe('the email digest', () => {
     await hoursLater('outage');
     const id = await waiting('outage');
     const digest = service.app.get(DigestWorker);
+    // The queue gives up only once the last try has ended.
+    await eventually(async () => (await digests('outage'))[0]?.error);
     await digest.giveUp(id);
     await digest.giveUp(id);
-    expect(await digests('outage')).toEqual([{ status: 'failed', error: 'gave-up' }]);
+    expect(await digests('outage')).toEqual([{ status: 'failed', error: 'mail-refused' }]);
     await sweep();
     expect(await digests('outage')).toHaveLength(1);
 
     await nextDay('outage');
     await sweep();
     await eventually(async () => smtp.to(address('outage')).length === 1);
+  });
+
+  it('uses the account saved on the page before the variables’, without a restart', async () => {
+    const other = await new FakeSmtp().start();
+    other.login = PAGE_LOGIN;
+    const page = await settingsPage(service);
+    const news = async (sub: string) => {
+      await visit(sub);
+      await publish(sub);
+      await hoursLater(sub);
+      await sweep();
+      expect(await settled(sub)).toEqual([{ status: 'sent', error: null }]);
+    };
+    try {
+      await news('variables');
+      await page.saveMail(other, 'page@example.test');
+      await news('page');
+      await page.saveMail(other, 'changed@example.test');
+      await news('page-changed');
+    } finally {
+      await page.removeMail();
+      await other.stop();
+    }
+    await news('variables-again');
+    expect(other.mails.map(({ from, to }) => [from, to])).toEqual([
+      ['page@example.test', address('page')],
+      ['changed@example.test', address('page-changed')],
+    ]);
+    expect(smtp.to(address('variables'))).toHaveLength(1);
+    expect(smtp.to(address('variables-again'))).toHaveLength(1);
   });
 
   it('leaves out what is a week old, also beside something new', async () => {
@@ -388,7 +437,8 @@ describe('the email digest', () => {
     await sweep();
     await eventually(async () => smtp.refusals.length === 0 && (await digests('fine')).length === 1);
     expect(await rows(`select 1 from email_addresses where recipient = 'fine'`)).toHaveLength(1);
-    expect(await digests('fine')).toEqual([{ status: 'pending', error: null }]);
+    await eventually(async () => (await digests('fine'))[0]?.error);
+    expect(await digests('fine')).toEqual([{ status: 'pending', error: 'mail-refused' }]);
   });
 
   it('forgets an address that does not exist', async () => {
@@ -454,6 +504,215 @@ describe('the email digest', () => {
       },
     });
     expect(pushOnly.status).toBe(202);
+  });
+});
+
+describe('an installation without a mail server in its variables', () => {
+  let service: Harness;
+  let smtp: FakeSmtp;
+  let database: pg.Pool;
+  let page: Awaited<ReturnType<typeof settingsPage>>;
+  let worker: DigestWorker;
+
+  const rows = async (sql: string, values: unknown[] = []) => (await database.query(sql, values)).rows;
+  const save = () => page.saveMail(smtp, 'page@example.test');
+  const unreadable = () => rows(`update mail_settings set key_mark = '00000000'`);
+  const digests = () => rows('select id, status, error from digests order by created_at');
+  const mark = async () => (await rows('select digest_at, digest_seq from email_addresses'))[0];
+
+  beforeAll(async () => {
+    smtp = await new FakeSmtp().start();
+    smtp.login = PAGE_LOGIN;
+    service = await startService('all');
+    database = new pg.Pool({ ...service.database.config });
+    page = await settingsPage(service);
+    worker = service.app.get(DigestWorker);
+    await call(service.url, 'PUT', '/v1/types', { bearer: service.publisher('wishora'), body: TYPES });
+    // The tests take each digest's turn themselves.
+    await service.app.get<PgBoss>(BOSS).offWork(DIGEST);
+  });
+
+  // Ana has something to hear of, and no digest yet.
+  beforeEach(async () => {
+    await rows('truncate digests, email_addresses, notifications');
+    await rows(
+      `insert into email_addresses (app, recipient, email, digest_seq) values ('wishora', 'ana', 'ana@example.test', 0)`,
+    );
+    await rows(
+      `insert into notifications (event_id, event_seq, app, recipient, type, href, params, digest, unread_since)
+       values (gen_random_uuid(), 1, 'wishora', 'ana', 'gift.reserved', '/', '{"event":"E"}', true, now() - interval '5 hours')`,
+    );
+  });
+
+  afterEach(async () => {
+    smtp.mails.length = 0;
+    smtp.refusals.length = 0;
+    await page.removeMail();
+  });
+
+  afterAll(async () => {
+    await database?.end();
+    await service?.close();
+    await smtp?.stop();
+  });
+
+  const queued = async () => {
+    await worker.sweep();
+    const [digest] = await digests();
+    expect(digest).toMatchObject({ status: 'pending' });
+    return digest.id as string;
+  };
+
+  it.each([
+    ['off', () => page.removeMail()],
+    ['unreadable', unreadable],
+  ])('makes no digest and moves no mark while emails are %s', async (_state, turnOff) => {
+    await save();
+    await turnOff();
+    const before = await mark();
+    await worker.sweep();
+    expect(await digests()).toEqual([]);
+    expect(await mark()).toEqual(before);
+  });
+
+  // Also when the account goes between the sweep and the digest's turn.
+  it.each([
+    ['off', () => page.removeMail(), 0],
+    ['off after a failed try', () => page.removeMail(), 1],
+    ['unreadable', unreadable, 0],
+  ])('tells the news once, later, when emails are %s at a digest’s turn', async (_state, turnOff, failures) => {
+    await save();
+    const before = await mark();
+    const id = await queued();
+    expect((await mark()).digest_seq).not.toBe(before.digest_seq);
+    if (failures) {
+      smtp.refusals.push('451 try later');
+      await expect(worker.send(id)).rejects.toThrow(SmtpError);
+    }
+    await turnOff();
+    await worker.send(id);
+    await worker.send(id);
+    expect(await digests()).toEqual([{ id, status: 'skipped', error: null }]);
+    expect(await mark()).toEqual({ digest_at: null, digest_seq: before.digest_seq });
+    expect(smtp.mails).toEqual([]);
+
+    await save();
+    await worker.sweep();
+    const [, second] = await digests();
+    await worker.send(second.id);
+    await worker.send(id);
+    await worker.sweep();
+    expect((await digests()).map(({ status }) => status)).toEqual(['skipped', 'sent']);
+    expect(smtp.to('ana@example.test')).toHaveLength(1);
+    expect(smtp.mails[0]!.source).toContain('A gift was reserved for E');
+  });
+
+  it('says why a try failed while it is still tried, until it works', async () => {
+    await save();
+    const id = await queued();
+    smtp.refusals.push('451 try later');
+    await expect(worker.send(id)).rejects.toThrow('EENVELOPE, 451');
+    expect(await digests()).toEqual([{ id, status: 'pending', error: 'mail-refused' }]);
+    smtp.login = { ...PAGE_LOGIN, password: 'another' };
+    try {
+      await expect(worker.send(id)).rejects.toThrow('EAUTH, 535');
+    } finally {
+      smtp.login = PAGE_LOGIN;
+    }
+    expect(await digests()).toEqual([{ id, status: 'pending', error: 'mail-login-refused' }]);
+    await worker.send(id);
+    expect(await digests()).toEqual([{ id, status: 'sent', error: null }]);
+  });
+
+  it('says only that it gave up when no try had a code', async () => {
+    await save();
+    const id = await queued();
+    const { digest_at: digestAt } = await mark();
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    await worker.giveUp(id);
+    logged.mockRestore();
+    expect(await digests()).toEqual([{ id, status: 'failed', error: 'gave-up' }]);
+    // Heard tomorrow, not at the next sweep.
+    expect(await mark()).toEqual({ digest_at: digestAt, digest_seq: '0' });
+  });
+});
+
+describe('the mail server’s answers', () => {
+  let server: FakeSmtp;
+  const mail = { id: 'm1', fromName: 'notify', to: 'ana@example.test', subject: 'S', text: 'T', html: '<p>T</p>' };
+  const config = (port: number): EmailConfig => ({
+    host: '127.0.0.1',
+    port,
+    security: 'none',
+    login: PAGE_LOGIN,
+    from: 'mail@example.test',
+  });
+  const failure = async (sending: Promise<void>): Promise<SmtpError> => {
+    const error = await sending.then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    if (!(error instanceof SmtpError)) throw new Error(`Not an SmtpError: ${String(error)}`);
+    expect(error.message).not.toContain('example.test');
+    return error;
+  };
+
+  beforeEach(async () => {
+    server = await new FakeSmtp().start();
+  });
+  afterEach(() => server.stop());
+
+  it.each([
+    ['550 5.1.1 <ana@example.test> no such user', 'no-such-address'],
+    ['550 5.1.8 <mail@example.test> sender refused', 'mail-refused'],
+    ['451 try later', 'mail-refused'],
+  ])('"%s" is %s', async (answer, code) => {
+    server.refusals.push(answer);
+    expect(await failure(new Smtp(config(server.port), PUBLIC_URL).send(mail))).toMatchObject({ code });
+  });
+
+  it('a wrong password is mail-login-refused', async () => {
+    server.login = { ...PAGE_LOGIN, password: 'another' };
+    const error = await failure(new Smtp(config(server.port), PUBLIC_URL).send(mail));
+    expect(error).toMatchObject({ code: 'mail-login-refused' });
+    expect(error.message).toContain('EAUTH, 535');
+  });
+
+  it('nobody there is mail-unreachable', async () => {
+    const { port } = server;
+    await server.stop();
+    expect(await failure(new Smtp(config(port), PUBLIC_URL).send(mail))).toMatchObject({ code: 'mail-unreachable' });
+  });
+
+  it('a server without the encryption asked for is mail-unreachable', async () => {
+    const smtp = new Smtp({ ...config(server.port), security: 'starttls' }, PUBLIC_URL);
+    expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });
+    expect(server.mails).toEqual([]);
+  });
+
+  it('silence is mail-unreachable once the time to answer is over', async () => {
+    const sockets: Socket[] = [];
+    const silent = createServer((socket) => {
+      sockets.push(socket);
+      socket.on('error', () => {}).write('220 fake\r\n');
+      socket.on('data', (chunk) => {
+        if (!chunk.toString().startsWith('MAIL')) socket.write('250 ok\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    try {
+      const smtp = new Smtp(config((silent.address() as AddressInfo).port), PUBLIC_URL, 200);
+      expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      silent.close();
+    }
+  });
+
+  it('a mail without an unsubscribe link has no headers for one', async () => {
+    await new Smtp(config(server.port), PUBLIC_URL).send(mail);
+    expect(server.mails[0]!.source).toContain('Subject: S');
+    expect(server.mails[0]!.source).not.toContain('List-Unsubscribe');
   });
 });
 

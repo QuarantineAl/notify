@@ -47,8 +47,8 @@ export class SettingsService implements OnModuleInit {
     this.box = new SecretBox(config.settingsKeys);
   }
 
-  // Before any job is worked. A failure is no reason to stop: the previous
-  // key still opens what wasn't sealed again.
+  // Before any job is worked. A failure to encrypt again is no reason to
+  // stop: the previous key still opens what wasn't.
   async onModuleInit(): Promise<void> {
     if (!works(this.config.role)) return;
     try {
@@ -56,6 +56,8 @@ export class SettingsService implements OnModuleInit {
     } catch (error) {
       this.logger.error(`Saved secrets could not be encrypted with the new key: ${errorText(error)}`);
     }
+    const [mail, push] = [await this.mail(), await this.push()];
+    this.logger.log(`Email: ${stateText(mail)}, push: ${stateText(push)}`);
   }
 
   // `db`: inside a transaction, that transaction's.
@@ -229,6 +231,11 @@ export class SettingsService implements OnModuleInit {
     if (this.config.mailLinks) return null;
     return this.config.publicUrl ? 'NOTIFY_UNSUBSCRIBE_SECRET' : 'NOTIFY_PUBLIC_URL';
   }
+}
+
+// For the log: never a value.
+function stateText(channel: Effective<unknown>): string {
+  return channel.state === 'on' ? `on (${channel.source})` : channel.state;
 }
 
 interface Sealed {

@@ -6,6 +6,9 @@ import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
 import { createApp } from '../../src/app.setup.js';
 import type { Config, Role } from '../../src/config.js';
+import type { Database } from '../../src/db/database.js';
+import { DATABASE } from '../../src/db/db.module.js';
+import { mailSettings } from '../../src/db/schema.js';
 
 // Tests that start the whole service need a real Postgres (pg-boss, LISTEN):
 // TEST_DATABASE_URL points at a server where the user may create databases.
@@ -210,7 +213,7 @@ export class FakeExpo {
       status,
       { errors: [{ code, message: code }] },
     ];
-    if (authorization !== `Bearer ${this.accessToken}`) return refused(401, 'UNAUTHORIZED');
+    if (authorization !== `Bearer ${this.accessToken}`) return refused(401, 'AUTHENTICATION_ERROR');
     if (path === '/--/api/v2/push/getReceipts') {
       const known = (body.ids as string[]).filter((id) => this.receipts.has(id));
       return [200, { data: Object.fromEntries(known.map((id) => [id, this.receipts.get(id)])) }];
@@ -241,6 +244,8 @@ export class FakeSmtp {
   readonly mails: { from: string; to: string; source: string }[] = [];
   // Answers to the next mails' recipient instead of taking them, oldest first.
   readonly refusals: string[] = [];
+  // The only login it takes. Without one it asks for none.
+  login: { user: string; password: string } | null = null;
   port = 0;
   private server: TcpServer | null = null;
   private readonly sockets = new Set<Socket>();
@@ -282,6 +287,16 @@ export class FakeSmtp {
       }
       const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
       const command = line.slice(0, 4).toUpperCase();
+      if (command === 'STAR') return void say('502 no encryption here');
+      if (command === 'EHLO' && this.login) {
+        say('250-fake');
+        return void say('250 AUTH PLAIN');
+      }
+      if (command === 'AUTH' && this.login) {
+        const { user, password } = this.login;
+        const right = `AUTH PLAIN ${Buffer.from(`\0${user}\0${password}`).toString('base64')}`;
+        return void say(line === right ? '235 welcome' : '535 5.7.8 wrong user or password');
+      }
       if (command === 'MAIL') from = address;
       if (command === 'RCPT') {
         to = address;
@@ -400,6 +415,32 @@ export async function startService(
       await zitadel.stop();
       if (!shared) await database.drop();
     },
+  };
+}
+
+// The login of the mail account that settingsPage() saves.
+export const PAGE_LOGIN = { user: 'mailer', password: 'fake-mail-password' };
+
+// What the owner does on the admin page, of a service with ROLE all.
+export async function settingsPage(service: Harness) {
+  const bearer = await service.zitadel.loginToken('owner', { roles: ['notify:admin'], email: 'owner@example.test' });
+  const send = async (method: string, path: string, body: unknown = {}) => {
+    const { status } = await call(service.url, method, `/admin/api/settings/${path}`, {
+      bearer,
+      origin: PUBLIC_URL,
+      body,
+    });
+    if (status !== 204) throw new Error(`${method} ${path}: ${status}`);
+  };
+  return {
+    saveMail: async (smtp: FakeSmtp, from: string) => {
+      await send('PUT', 'email', { host: '127.0.0.1', port: 587, from, ...PAGE_LOGIN });
+      // The page allows only real mail ports; the fake one has any.
+      await service.app.get<Database>(DATABASE).db.update(mailSettings).set({ port: smtp.port });
+    },
+    removeMail: () => send('DELETE', 'email'),
+    savePush: (accessToken: string) => send('PUT', 'push', { accessToken }),
+    removePush: () => send('DELETE', 'push'),
   };
 }
 

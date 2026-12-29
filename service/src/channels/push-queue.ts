@@ -1,11 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
-import type { Config } from '../config.js';
-import { CONFIG } from '../db/db.module.js';
 import type { Tx } from '../db/database.js';
 import { BOSS, DONE_JOB_SECONDS, PUSH } from '../jobs/jobs.module.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { MAX_MESSAGES } from './expo.js';
 
 // One request to Expo: what to say, and the deliveries (phones) to say it to.
@@ -22,15 +21,19 @@ export type PushedEvent = Omit<PushJob, 'deliveryIds'> & { eventId: string; tena
 @Injectable()
 export class PushQueue {
   constructor(
-    @Inject(CONFIG) private readonly config: Config,
     @Inject(BOSS) private readonly boss: PgBoss,
+    private readonly settings: SettingsService,
   ) {}
 
   // Records a delivery for every phone of these people and queues the
   // sending, in the caller's transaction: a push is never without its
-  // notification, and an event reaches a phone once.
+  // notification, and an event reaches a phone once. Nothing while pushes
+  // are off.
   async add({ db, sql: executor }: Tx, event: PushedEvent, recipients: readonly string[]): Promise<void> {
-    if (!this.config.push || !recipients.length) return;
+    if (!recipients.length) return;
+    // On this transaction's connection: waiting for a second one while
+    // holding the first could use up the pool.
+    if ((await this.settings.push(db)).state !== 'on') return;
     const { eventId, app, tenant, type, href, params } = event;
     const people = sql.join(
       recipients.map((recipient) => sql`${recipient}`),

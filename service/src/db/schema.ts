@@ -176,7 +176,8 @@ export const deliveries = pgTable(
     channel: text('channel', { enum: ['push'] }).notNull(),
     token: text('token').notNull(),
     // sent: Expo took it. delivered: Google or Apple took it. skipped: no
-    // longer wanted when its turn came, or the type has no push text.
+    // longer wanted when its turn came, pushes were off by then, or the type
+    // has no push text.
     status: text('status', { enum: ['pending', 'sent', 'delivered', 'failed', 'skipped'] })
       .notNull()
       .default('pending'),
@@ -245,7 +246,8 @@ export const digests = pgTable(
     recipient: text('recipient').notNull(),
     afterSeq: bigint('after_seq', { mode: 'number' }).notNull(),
     uptoSeq: bigint('upto_seq', { mode: 'number' }).notNull(),
-    // skipped: nothing was left to say when its turn came.
+    // skipped: nothing was left to say when its turn came, or emails were
+    // off by then.
     status: text('status', { enum: ['pending', 'sent', 'failed', 'skipped'] })
       .notNull()
       .default('pending'),

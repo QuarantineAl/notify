@@ -62,11 +62,11 @@ export interface Config {
   oidc: OidcConfig | null;
   // Zitadel machine user id → the one app it may publish as.
   publishers: ReadonlyMap<string, string>;
-  // Null without an access token: the worker then sends no pushes.
+  // The access token in the variables, or null. One saved on the page wins.
   push: { accessToken: string } | null;
   // Always there: the token may also be saved on the page.
   expo: ExpoConfig;
-  // Null without a mail server: the worker then sends no emails.
+  // The mail account in the variables, or null. One saved on the page wins.
   email: EmailConfig | null;
   // What NOTIFY_SMTP_SECURITY says. For an account saved on the page only
   // `none` matters (savedMailSecurity).

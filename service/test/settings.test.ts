@@ -456,6 +456,24 @@ describe('the settings on the admin page', () => {
     });
   });
 
+  it("says at the worker's start what each channel sends with, and no values", async () => {
+    const logs = captureLogs();
+    const start = (variables: Partial<Config> = {}) => settings({ role: 'worker', ...variables }).onModuleInit();
+    await start();
+    expect(logs()).toContain('Email: off, push: off');
+    await start({ push: { accessToken: 'fake-variable-token' } });
+    expect(logs()).toContain('Email: off, push: on (variables)');
+    await put(account);
+    await putPush({ accessToken: TOKEN });
+    await start();
+    expect(logs()).toContain('Email: on (page), push: on (page)');
+    await start({ settingsKeys: null });
+    expect(logs()).toContain('Email: unreadable, push: unreadable');
+    for (const value of [PASSWORD, TOKEN, 'fake-variable-token', saved.host, saved.user, saved.from]) {
+      expect(logs()).not.toContain(value);
+    }
+  });
+
   describe('changing the key', () => {
     it("seals again at the worker's start, and then the old key can go", async () => {
       await put(account);
