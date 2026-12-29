@@ -1,5 +1,6 @@
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { Response } from 'express';
+import { errorText } from './error-text.js';
 import { NotifyError, type NotifyErrorKind } from './notify-error.js';
 
 const STATUS: Record<NotifyErrorKind, number> = {
@@ -18,7 +19,7 @@ export class ErrorFilter implements ExceptionFilter {
     const response = host.switchToHttp().getResponse<Response>();
     // A stream that already started can't take a JSON answer.
     if (response.headersSent) {
-      this.logger.error(error instanceof Error ? error.stack : String(error));
+      this.logger.error(errorText(error, 'stack'));
       response.end();
       return;
     }
@@ -44,7 +45,7 @@ export class ErrorFilter implements ExceptionFilter {
       });
       return;
     }
-    this.logger.error(error instanceof Error ? error.stack : String(error));
+    this.logger.error(errorText(error, 'stack'));
     response
       .status(HttpStatus.INTERNAL_SERVER_ERROR)
       .json({ statusCode: 500, code: 'internal-error', message: 'Something went wrong' });

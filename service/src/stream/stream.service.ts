@@ -1,4 +1,5 @@
 import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import { errorText } from '../common/error-text.js';
 import type { Response } from 'express';
 import type { Person } from '../auth/access.js';
 import { InboxService } from '../inbox/inbox.service.js';
@@ -63,7 +64,7 @@ export class StreamService implements BeforeApplicationShutdown {
         for (const row of await this.inbox.recent(person, lastSeq, LATE_SECONDS)) sent.set(row.seq, Date.now());
       }
     } catch (error) {
-      this.logger.error(`Stream start failed: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(`Stream start failed: ${errorText(error)}`);
       response.end();
       cleanUp();
       return;
@@ -106,7 +107,7 @@ export class StreamService implements BeforeApplicationShutdown {
           response.write(`event: count\ndata: ${JSON.stringify({ unread: await this.inbox.unread(person) })}\n\n`);
         } while (again && !closed);
       } catch (error) {
-        this.logger.error(`Stream update failed: ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.error(`Stream update failed: ${errorText(error)}`);
       } finally {
         busy = false;
       }

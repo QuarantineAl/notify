@@ -2,6 +2,7 @@ export { NotifyClient, NotifyHttpError, zitadelToken } from './client.js';
 export type { NotifyClientOptions, ZitadelTokenOptions } from './client.js';
 export type {
   Accepted,
+  AppEmail,
   Channels,
   DeleteNotifications,
   NotifyEvent,

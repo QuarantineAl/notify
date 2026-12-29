@@ -59,6 +59,7 @@ export class FanOutWorker implements OnApplicationBootstrap {
       href: job.href,
       params: job.params,
       collapseKey: job.collapseKey,
+      digest: job.channels?.digest ?? false,
     }));
     const insert = db.insert(notifications).values(rows);
     const changed = !job.collapseKey
@@ -85,7 +86,9 @@ export class FanOutWorker implements OnApplicationBootstrap {
                 type: sql`excluded.type`,
                 href: sql`excluded.href`,
                 params: sql`excluded.params`,
+                digest: sql`excluded.digest`,
                 readAt: null,
+                unreadSince: sql`case when ${notifications.readAt} is null then ${notifications.unreadSince} else now() end`,
                 seq: sql`nextval('notification_seq')`,
                 updatedAt: sql`now()`,
               },

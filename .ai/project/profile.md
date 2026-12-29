@@ -22,6 +22,7 @@ Versions installed are read from `package-lock.json`.
 | ORM / data layer | Drizzle with `pg` | drizzle-orm 0.45.4, drizzle-kit 0.31.11, pg 8.23.1 | `service/src/db/`, migrations in `service/drizzle/` |
 | Jobs | pg-boss (schema `pgboss` in notify's database) | 12.43.0 | `service/src/jobs/` |
 | Tokens | `jose` (app tokens); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
+| Email | nodemailer (planned in N-5, accepted with the design) | 10.6.1 | `service/src/email/smtp.ts` |
 | Input checks | zod, through Nest's `StandardSchemaValidationPipe` (`@Body({ schema })`) | 4.6.7 | `service/src/**/*.contract.ts` |
 | Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.1.0, one version with the service | `packages/client/`, `packages/react/` |
 | React package tests | Testing Library, jsdom | @testing-library/react 16.3.3, jsdom 31.3.0 | `packages/react/` |
@@ -35,9 +36,9 @@ Versions installed are read from `package-lock.json`.
 
 - **Size:** medium. Real rules (idempotency, collapse keys, one-time types, preferences, retention), about eight feature areas by N-5 and four outside systems (Postgres, Zitadel, then Expo push and SMTP), one team, meant to last.
 - **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api` or `ROLE=worker`, with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
-- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `stream`, `retention`, `health`. Next, from `docs/plans/2026-12-26-notify-service.md`: email in `channels`, and `digests` (N-5). A module is created when its first code is written.
+- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `retention`, `health`. A module is created when its first code is written.
 - **Data access approach:** Drizzle used directly in services; no repositories ([0002](decisions/0002-postgres-for-data-jobs-and-signals.md)).
-- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts.
+- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP.
 - **Decisions (ADRs):** kept in `.ai/project/decisions/`
   - `0001-one-service-modular-monolith.md` — Accepted
   - `0002-postgres-for-data-jobs-and-signals.md` — Accepted
@@ -62,6 +63,8 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── inbox/           /v1/me list, count, read; DELETE /v1/recipients/<sub>
 │   ├── devices/         PUT and DELETE /v1/me/devices/<id>: a person's phones
 │   ├── channels/        phone push: expo.ts (the only file that knows Expo), its queue and worker
+│   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), the sweep, its texts, people's addresses
+│   ├── preferences/     GET and PUT /v1/me/preferences; /v1/unsubscribe, the one public page
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
 │   ├── retention/       nightly pruning
 │   ├── health/          GET /v1/health for the container's health check
@@ -133,4 +136,4 @@ Technologies in the project with no rule file: Drizzle, PostgreSQL, pg-boss, PGl
 ## 11. Open questions
 
 - Does `expo/fetch` stream server-sent events on both phone platforms? To be confirmed with `packages/react` in N-2; if not, the app refetches on focus and on push.
-- Contacts (recipients without an account) are refused with `contacts-not-supported` until email exists (N-5).
+- Contacts (recipients without an account) and emails sent at once are refused (`contacts-not-supported`, `immediate-not-supported`) until an app needs them.

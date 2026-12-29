@@ -106,13 +106,24 @@ the first phone app (Wishora) calls the endpoint with its own API client.
 
 ### N-5: email, digests, preferences
 
-- [ ] One SMTP adapter (nodemailer, as Wishora). The provider is only
+- [x] One SMTP adapter (nodemailer, as Wishora). The provider is only
       settings: whatever SMTP account an organization has first, SES's SMTP
       later (the design's *Email in detail*).
-- [ ] Digest job per person and app; immediate mail for types that ask
-      for it.
-- [ ] Preferences endpoints; signed unsubscribe link and
+- [x] Digest job per person and app.
+- [ ] Immediate mail for types that ask for it, and contacts without an
+      account. Left out until an app needs them; both are refused.
+- [x] Preferences endpoints; signed unsubscribe link and
       `List-Unsubscribe-Post`.
+
+Decided by the owner, 2026-12-29: one digest a day at most, on by default,
+with what is still unread after four hours. The address comes from the app's
+own token (a new optional claim `email`), so notify needs no right to read
+accounts in Zitadel. It is deleted with the account, and after 180 days
+without a visit.
+
+As built: no delayed job per person. A sweep every 15 minutes finds who is
+due and makes one row in `digests` and one job each, so a changed window or
+a day without a mail server needs no repair.
 
 ### N-3: load test (with Wishora, after W-B4)
 

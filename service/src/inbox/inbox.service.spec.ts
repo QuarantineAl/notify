@@ -6,8 +6,8 @@ import { notifications } from '../db/schema.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { InboxService } from './inbox.service.js';
 
-const ana: Person = { app: 'wishora', tenant: '', sub: 'ana' };
-const ben: Person = { app: 'wishora', tenant: '', sub: 'ben' };
+const ana: Person = { app: 'wishora', tenant: '', sub: 'ana', email: null };
+const ben: Person = { app: 'wishora', tenant: '', sub: 'ben', email: null };
 
 describe('InboxService', () => {
   let database: Database & { close(): Promise<void> };

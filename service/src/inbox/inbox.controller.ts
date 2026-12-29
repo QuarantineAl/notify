@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { Allow, CurrentPerson, type Person, PublisherApp } from '../auth/access.js';
+import { AddressesService } from '../email/addresses.service.js';
 import {
   type DeleteNotifications,
   deleteNotificationsSchema,
@@ -16,13 +17,17 @@ import { InboxService } from './inbox.service.js';
 @Controller('v1/me')
 @Allow('person')
 export class InboxController {
-  constructor(private readonly inbox: InboxService) {}
+  constructor(
+    private readonly inbox: InboxService,
+    private readonly addresses: AddressesService,
+  ) {}
 
   @Get('notifications')
-  list(
+  async list(
     @CurrentPerson() person: Person,
     @Query({ schema: listQuerySchema }) query: ListQuery,
   ): Promise<NotificationPage> {
+    await this.addresses.remember(person, query.locale);
     return this.inbox.list(person, query);
   }
 

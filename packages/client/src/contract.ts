@@ -63,9 +63,26 @@ export interface TypeDefinition {
   >;
 }
 
+// What an app's email digest needs. Needed as soon as one type has
+// `email: 'digest'`. Its lines are the types' in-app titles.
+export interface AppEmail {
+  // The sender's name.
+  name: string;
+  // The app's address, https:// and the host only. Links are this plus href.
+  url: string;
+  // The app's own list of notifications.
+  inboxPath: string;
+  // Per language, the default one included.
+  templates: Record<
+    string,
+    { subject: string; intro: string; open: string; reason: string; unsubscribe: string; unsubscribed: string }
+  >;
+}
+
 export interface TypesBody {
   defaultLocale: string;
   types: TypeDefinition[];
+  email?: AppEmail;
 }
 
 // A public key, as a JWK with a kid.

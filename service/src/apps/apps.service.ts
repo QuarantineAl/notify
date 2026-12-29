@@ -4,8 +4,8 @@ import { importJWK, type JWK } from 'jose';
 import { NotifyError, type ErrorDetail } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
-import { apps, eventTypes } from '../db/schema.js';
-import type { PutKeys, PutTypes } from './apps.contract.js';
+import { apps, eventTypes, type TypeChannels } from '../db/schema.js';
+import type { AppEmail, PutKeys, PutTypes } from './apps.contract.js';
 import { paramNames, sampleParams } from './params-schema.js';
 import { checkTemplates } from './templates.js';
 
@@ -33,13 +33,32 @@ export class AppsService {
         problems.push({ path: `${at}.templates.${problem.path}`, message: problem.message });
       }
     });
+    if (body.email && !(body.defaultLocale in body.email.templates)) {
+      problems.push({
+        path: 'email.templates',
+        message: `No texts in the default language ${body.defaultLocale}`,
+      });
+    }
     if (problems.length) throw new NotifyError('invalid', 'invalid-templates', 'Some types are not valid', problems);
+    // Refused rather than dropped, so no mail is silently lost.
+    if (body.types.some((type) => type.channels.email === 'immediate')) {
+      throw new NotifyError('invalid', 'immediate-not-supported', 'Emails go in a digest only (not yet at once)');
+    }
+    if (body.types.some((type) => type.channels.email && !type.channels.inApp)) {
+      throw new NotifyError('invalid', 'digest-needs-in-app', 'A digest says what is unread in the bell');
+    }
+    if (!body.email && body.types.some((type) => type.channels.email)) {
+      throw new NotifyError('invalid', 'email-not-set-up', 'Types with email need the body’s `email` part');
+    }
 
     await this.database.transaction(async ({ db }) => {
       await db
         .insert(apps)
-        .values({ app, defaultLocale: body.defaultLocale })
-        .onConflictDoUpdate({ target: apps.app, set: { defaultLocale: body.defaultLocale, updatedAt: sql`now()` } });
+        .values({ app, defaultLocale: body.defaultLocale, email: body.email ?? null })
+        .onConflictDoUpdate({
+          target: apps.app,
+          set: { defaultLocale: body.defaultLocale, email: body.email ?? null, updatedAt: sql`now()` },
+        });
       const names = body.types.map((type) => type.type);
       await db
         .delete(eventTypes)
@@ -95,6 +114,20 @@ export class AppsService {
   async publicKeys(app: string): Promise<JWK[]> {
     const [row] = await this.database.db.select({ publicKeys: apps.publicKeys }).from(apps).where(eq(apps.app, app));
     return row?.publicKeys ?? [];
+  }
+
+  async email(app: string): Promise<AppEmail | null> {
+    const [row] = await this.database.db.select({ email: apps.email }).from(apps).where(eq(apps.app, app));
+    return row?.email ?? null;
+  }
+
+  // Every type of the app, with the channels it allows.
+  async channels(app: string): Promise<{ type: string; channels: TypeChannels }[]> {
+    return this.database.db
+      .select({ type: eventTypes.type, channels: eventTypes.channels })
+      .from(eventTypes)
+      .where(eq(eventTypes.app, app))
+      .orderBy(eventTypes.type);
   }
 
   async eventType(app: string, type: string): Promise<EventType | undefined> {

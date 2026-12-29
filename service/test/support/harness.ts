@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
@@ -167,6 +167,74 @@ export class FakeExpo {
   }
 }
 
+// A mail server without encryption. Takes every mail unless a test says otherwise.
+export class FakeSmtp {
+  readonly mails: { from: string; to: string; source: string }[] = [];
+  // Answers to the next mails' recipient instead of taking them, oldest first.
+  readonly refusals: string[] = [];
+  port = 0;
+  private server: TcpServer | null = null;
+  private readonly sockets = new Set<Socket>();
+
+  async start(): Promise<this> {
+    this.server = createTcpServer((socket) => this.talk(socket));
+    await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
+    this.port = (this.server!.address() as AddressInfo).port;
+    return this;
+  }
+
+  to(address: string): { from: string; to: string; source: string }[] {
+    return this.mails.filter((mail) => mail.to === address);
+  }
+
+  async stop(): Promise<void> {
+    for (const socket of this.sockets) socket.destroy();
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+  }
+
+  private talk(socket: Socket): void {
+    this.sockets.add(socket);
+    socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
+    const say = (line: string) => socket.write(`${line}\r\n`);
+    let from = '';
+    let to = '';
+    let source: string[] | null = null;
+    let rest = '';
+    const read = (line: string) => {
+      if (source) {
+        if (line !== '.') {
+          source.push(line.startsWith('..') ? line.slice(1) : line);
+          return;
+        }
+        this.mails.push({ from, to, source: source.join('\n') });
+        source = null;
+        say('250 taken');
+        return;
+      }
+      const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
+      const command = line.slice(0, 4).toUpperCase();
+      if (command === 'MAIL') from = address;
+      if (command === 'RCPT') {
+        to = address;
+        const refusal = this.refusals.shift();
+        if (refusal) return void say(refusal);
+      }
+      if (command === 'DATA') {
+        source = [];
+        return void say('354 go on');
+      }
+      say(command === 'QUIT' ? '221 bye' : '250 ok');
+    };
+    say('220 fake');
+    socket.on('data', (chunk) => {
+      rest += chunk.toString();
+      const lines = rest.split('\r\n');
+      rest = lines.pop() ?? '';
+      lines.forEach(read);
+    });
+  }
+}
+
 // An app's ForwardAuth signing key.
 export class AppKey {
   private constructor(
@@ -191,6 +259,8 @@ export class AppKey {
 
 export const PUBLISHERS = { wishora: 'machine-wishora', termini: 'machine-termini' } as const;
 
+const UNSUBSCRIBE_SECRET = randomBytes(32).toString('hex');
+
 export interface Harness {
   app: INestApplication;
   url: string;
@@ -203,8 +273,9 @@ export interface Harness {
 export async function startService(
   role: Role = 'all',
   shared?: TestDatabase,
-  // Without it, pushes are off.
+  // Without them, pushes and emails are off.
   expo?: FakeExpo,
+  smtp?: FakeSmtp,
 ): Promise<Harness> {
   const database = shared ?? (await createDatabase());
   const zitadel = new FakeZitadel();
@@ -216,6 +287,17 @@ export async function startService(
     oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
     publishers: new Map(Object.entries(PUBLISHERS).map(([app, user]) => [user, app])),
     push: expo ? { url: expo.url, accessToken: expo.accessToken, perSecond: 600 } : null,
+    email: smtp
+      ? {
+          host: '127.0.0.1',
+          port: smtp.port,
+          security: 'none',
+          login: null,
+          from: 'mail@example.test',
+          publicUrl: 'https://notify.example.test',
+        }
+      : null,
+    unsubscribeSecret: UNSUBSCRIBE_SECRET,
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, ['warn', 'error']);

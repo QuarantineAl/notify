@@ -48,13 +48,21 @@ export class EventsService {
       throw new NotifyError('invalid', 'collapse-key-needed', `${event.type} is sent once per collapse key`);
     }
     if (event.recipients.some((recipient) => 'contact' in recipient)) {
-      // Contacts get email or SMS only, which come with N-5. Refused rather
-      // than dropped, so no mail is silently lost.
-      throw new NotifyError('invalid', 'contacts-not-supported', 'Recipients without an account need email (not yet)');
+      // Contacts get single emails or SMS only. Refused rather than dropped,
+      // so no mail is silently lost.
+      throw new NotifyError('invalid', 'contacts-not-supported', 'Recipients without an account are not supported yet');
     }
 
     const inApp = event.channels?.inApp ?? type.channels.inApp;
     const push = event.channels?.push ?? type.channels.push;
+    const email = event.channels?.email ?? type.channels.email;
+    if (email === 'immediate') {
+      throw new NotifyError('invalid', 'immediate-not-supported', 'Emails go in a digest only (not yet at once)');
+    }
+    // Asked for by the event itself. A type's own digest is just left out.
+    if (event.channels?.email && !inApp) {
+      throw new NotifyError('invalid', 'digest-needs-in-app', 'A digest says what is unread in the bell');
+    }
     if (type.once && push && !inApp) {
       // "Once" is remembered by the line in the bell.
       throw new NotifyError('invalid', 'once-needs-in-app', `${event.type} is sent once, which needs the bell`);
@@ -69,7 +77,7 @@ export class EventsService {
         .returning({ id: idempotencyKeys.id, seq: idempotencyKeys.seq });
       if (!row) return { eventId: null, duplicate: true };
       // Nothing to show or send: the key is kept, so a retry is still a
-      // duplicate, but no job is made. Email comes with N-5.
+      // duplicate, but no job is made.
       if (!inApp && !push) return { eventId: row.id, duplicate: false };
       const job: FanOutJob = {
         eventId: row.id,
@@ -82,7 +90,7 @@ export class EventsService {
         params: params.data,
         collapseKey: event.collapseKey ?? null,
         once: type.once,
-        channels: { inApp, push },
+        channels: { inApp, push, digest: inApp && email === 'digest' },
       };
       await this.boss.send(FAN_OUT, job, { db: executor, deleteAfterSeconds: DONE_JOB_SECONDS });
       return { eventId: row.id, duplicate: false };

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isAppPath } from '../common/app-path.js';
 import { PARAM_NAME, paramsSchemaSchema } from './params-schema.js';
 import { LOCALE, localeTemplatesSchema } from './templates.js';
 
@@ -26,11 +27,46 @@ const typeSchema = z
   })
   .strict();
 
+const line = (max: number) => z.string().trim().min(1).max(max);
+
+// The fixed words of an app's digest, and of the page its unsubscribe link
+// opens. Plain text, no params.
+const digestTextsSchema = z
+  .object({
+    subject: line(200),
+    intro: line(500),
+    // The button to the app's own list.
+    open: line(60),
+    // Why the person gets it.
+    reason: line(500),
+    unsubscribe: line(100),
+    unsubscribed: line(500),
+  })
+  .strict();
+
+// What an app's emails need: its name, its address and its words.
+const appEmailSchema = z
+  .object({
+    name: line(60).refine((name) => !/[\p{Cc}<>"]/u.test(name), 'No quotes, brackets or control characters'),
+    // Links in emails are this plus a notification's href.
+    url: z
+      .url({ protocol: /^https$/ })
+      .refine((url) => URL.canParse(url) && new URL(url).origin === url, 'Only https:// and the host'),
+    inboxPath: z.string().max(200).refine(isAppPath, 'A path on the app, starting with one /'),
+    templates: z
+      .record(z.string().regex(LOCALE), digestTextsSchema)
+      .refine((templates) => Object.keys(templates).length <= 50, 'At most 50 languages'),
+  })
+  .strict();
+
+export type AppEmail = z.infer<typeof appEmailSchema>;
+
 // PUT /v1/types: the app's whole list of types, sent on every deploy.
 export const putTypesSchema = z
   .object({
     defaultLocale: z.string().regex(LOCALE),
     types: z.array(typeSchema).max(500),
+    email: appEmailSchema.optional(),
   })
   .strict()
   .refine((body) => new Set(body.types.map((t) => t.type)).size === body.types.length, {

@@ -67,6 +67,20 @@ await notify.putKeys([publicJwk]); // the keys your /api/auth/notify-token signs
 await startRelay(boss, { db, publish: (event) => notify.publish(event) });
 ```
 
+### The daily email
+
+A type with `email: 'digest'` in its `channels` goes in one email a day at most, with what the
+person has not read for four hours. It needs two things:
+
+- `email` in `putTypes`: the app's name and address, and the email's fixed words per language
+  (`AppEmail`). The lines themselves are the types' in-app titles.
+- the person's **confirmed** address as the claim `email` in the token the app signs for
+  `X-Notify-Token`. notify remembers it, and the language, when the person reads their list; until
+  then nobody is emailed.
+
+Each email has an unsubscribe link that works without a login. In the app, people change the same
+switch with `GET` and `PUT /api/notify/v1/me/preferences`: `{ "email": false }`.
+
 When an account is deleted: `await notify.deleteRecipient(sub)` deletes that person's own list. What
 others were told about them by name, or about something that is gone, goes with
 `deleteNotifications`:

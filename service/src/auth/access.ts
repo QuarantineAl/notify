@@ -15,6 +15,8 @@ export interface Person {
   // '' when the app has no tenants.
   tenant: string;
   sub: string;
+  // Their confirmed address, when the app says it.
+  email: string | null;
 }
 
 export interface AuthedRequest extends Request {

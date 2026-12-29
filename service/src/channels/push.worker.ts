@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { errorText } from '../common/error-text.js';
 import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
@@ -60,7 +61,7 @@ export class PushWorker implements OnApplicationBootstrap {
     try {
       await work();
     } catch (error) {
-      this.logger.warn(`${what} failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`${what} failed: ${errorText(error)}`);
       throw error;
     }
   }

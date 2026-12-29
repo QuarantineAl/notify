@@ -8,7 +8,7 @@ export const MAX_RECIPIENTS = 10_000;
 
 const recipientSchema = z.union([
   z.object({ sub: z.string().min(1).max(255) }).strict(),
-  // People without an account get email or SMS only (N-5).
+  // People without an account: single emails or SMS only, not supported yet.
   z
     .object({
       contact: z.object({ email: z.email().max(320).optional(), locale: z.string().regex(LOCALE).optional() }).strict(),
