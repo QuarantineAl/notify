@@ -98,11 +98,12 @@ points there. All were taken by the owner on 2026-12-26.
 
 The [design](plans/2026-12-29-admin-page-design.md) was approved on
 2026-12-29. A-1 to A-3 are planned in
-[part 1](plans/2026-12-29-admin-page-part-1.md). Nothing here is built yet.
+[part 1](plans/2026-12-29-admin-page-part-1.md). A-1 is built, as version
+0.5.0. It isn't released and doesn't run anywhere yet.
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
-| [ ] A-1 | notify | Roles, login, Settings with tests and history, channel states, hourly counting | N-5 |
+| [x] A-1 | notify | Roles, login, Overview with the channel states, Settings with tests and history, hourly counting. QuarantineAl/notify#25, #26, #27 and the pull request with the page itself, for 0.5.0, 2026-12-30. To run, it needs the login proxy and `NOTIFY_SETTINGS_KEY` from A-2 | N-5 |
 | [ ] A-2 | platform | The page's container and login proxy, the role `notify:admin`, the settings key; release | A-1 |
 | [ ] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there | A-2 |
 | [ ] A-4 | notify | Failed events with retry, failures by code, Find a person | A-1 |

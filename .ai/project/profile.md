@@ -21,24 +21,26 @@ Versions installed are read from `package-lock.json`.
 | Database | PostgreSQL | 17 (the platform's shared core Postgres) | outside this repository |
 | ORM / data layer | Drizzle with `pg` | drizzle-orm 0.45.4, drizzle-kit 0.31.11, pg 8.23.1 | `service/src/db/`, migrations in `service/drizzle/` |
 | Jobs | pg-boss (schema `pgboss` in notify's database) | 12.43.0 | `service/src/jobs/` |
-| Tokens | `jose` (app tokens); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
+| Tokens | `jose` (app tokens, and the ID tokens of admins); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
 | Email | nodemailer (planned in N-5, accepted with the design) | 10.6.1 | `service/src/email/smtp.ts` |
 | Input checks | zod, through Nest's `StandardSchemaValidationPipe` (`@Body({ schema })`) | 4.6.7 | `service/src/**/*.contract.ts` |
-| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.1.0, one version with the service | `packages/client/`, `packages/react/` |
+| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.5.0, one version with the service | `packages/client/`, `packages/react/` |
+| Admin page | React, built by Vite into plain files; only those are in the image ([0005](decisions/0005-admin-page-as-a-third-role.md)) | React 19.3.1, Vite 8.4.6 | `admin/`, served by `service/src/admin/page.ts` |
+| Admin page tests | Playwright (Chromium) with axe-core, run by Vitest against the whole service | Playwright 1.66.1, axe-core 4.14.1 | `service/test/browser/` |
 | React package tests | Testing Library, jsdom | @testing-library/react 16.3.3, jsdom 31.3.0 | `packages/react/` |
 | Test tools | Vitest; PGlite for unit tests of queries; a real Postgres 17 for tests that start the service | Vitest 5.1.2, PGlite 0.6.4 | `service/src/**/*.spec.ts`, `service/test/` |
 | Lint and format | oxlint with type-aware rules (oxlint-tsgolint), Prettier | oxlint 1.99.0, oxlint-tsgolint 7.1.2000, Prettier 3.10.3 | repository root |
 | Package manager | npm workspaces, one lock file | npm 11 | repository root |
-| Image | `ghcr.io/quarantineal/notify`, one image for `ROLE=api` and `ROLE=worker` | Node 26.15.1 on Alpine 3.25 | `service/Dockerfile` |
+| Image | `ghcr.io/quarantineal/notify`, one image for `ROLE=api`, `ROLE=worker` and `ROLE=admin` | Node 26.15.1 on Alpine 3.25 | `service/Dockerfile` |
 | CI and release | GitHub Actions on GitHub's runners (`ubuntu-24.04`): `ci.yml` on pull requests, `release.yml` on a `vX.Y.Z` tag | | `.github/workflows/` |
 
 ## 3. Size and architecture
 
 - **Size:** medium. Real rules (idempotency, collapse keys, one-time types, preferences, retention), about eight feature areas by N-5 and four outside systems (Postgres, Zitadel, then Expo push and SMTP), one team, meant to last.
-- **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api` or `ROLE=worker`, with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
-- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `statistics` (the counts per day), `retention`, `health`. A module is created when its first code is written.
+- **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api`, `ROLE=worker` or `ROLE=admin` (the owner's page, [0005](decisions/0005-admin-page-as-a-third-role.md)), with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
+- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `admin` (the owner's page and its history), `settings` (the mail account and Expo token saved there), `channel-status` (whether the bell, push and email work), `channel-tests` (the page's test buttons), `statistics` (the counts per day), `retention`, `health`. A module is created when its first code is written.
 - **Data access approach:** Drizzle used directly in services; no repositories ([0002](decisions/0002-postgres-for-data-jobs-and-signals.md)).
-- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP.
+- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP. The owner's page goes login proxy → notify-admin → the same guard, which checks the login's ID token on every request; its tests run as jobs in the worker.
 - **Decisions (ADRs):** kept in `.ai/project/decisions/`
   - `0001-one-service-modular-monolith.md` — Accepted
   - `0002-postgres-for-data-jobs-and-signals.md` — Accepted
@@ -53,12 +55,12 @@ Versions installed are read from `package-lock.json`.
 service/                 the notify service (npm workspace `notify-service`)
 ├── src/
 │   ├── main.ts          start-up: settings, migrations, listen
-│   ├── app.module.ts    root module: which modules run for ROLE api, worker or all
+│   ├── app.module.ts    root module: which modules run for ROLE api, worker, admin or all
 │   ├── app.setup.ts     builds the app, for main.ts and the tests
 │   ├── config.ts        every setting, checked at start-up
 │   ├── db/              schema.ts (all tables), database.ts (pool, transactions, migrations)
 │   ├── jobs/            pg-boss and its queues
-│   ├── auth/            @Allow on every route; machine users (Zitadel) and app tokens (X-Notify-Token)
+│   ├── auth/            @Allow on every route; machine users (Zitadel), app tokens (X-Notify-Token) and admins (ID token)
 │   ├── apps/            PUT /v1/types, PUT /v1/keys; params schemas and templates
 │   ├── events/          POST /v1/events; the fan-out worker
 │   ├── inbox/           /v1/me list, count, read; DELETE /v1/recipients/<sub>
@@ -67,14 +69,19 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), the sweep, its texts, people's addresses
 │   ├── preferences/     GET and PUT /v1/me/preferences; /v1/unsubscribe, the one public page
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
+│   ├── admin/           ROLE=admin: serves the built page; /admin/api/me and history; admin.contract.ts, whose types the page shares
+│   ├── settings/        /admin/api/settings: the mail account and Expo token, their secrets encrypted (secret-box.ts)
+│   ├── channel-status/  /admin/api/channels: what the worker last saw of the bell, push and email
+│   ├── channel-tests/   /admin/api/tests: asked on the page, run by the worker
 │   ├── statistics/      counts the last eight days every hour, into daily_counts
 │   ├── retention/       nightly pruning
 │   ├── health/          GET /v1/health for the container's health check
 │   ├── common/          errors, validation, signals (used by three or more modules)
 │   └── testing/         PGlite for unit tests; not built into the image
 ├── drizzle/             migrations; made by `db:generate`, never edited after release
-├── test/                tests that start the whole service on Postgres (*.test.ts); support/ has the fake Zitadel, Expo and keys
+├── test/                tests that start the whole service on Postgres (*.test.ts); browser/ opens the built page in Chromium; support/ has the fake Zitadel, Expo and keys
 └── Dockerfile           the one image; built from the repository root
+admin/                   the owner's page (npm workspace `notify-admin`): src/overview/, settings/, components/; api.ts is the only file that calls the service
 packages/
 ├── client/              @quarantineal/notify-client: src/outbox.ts, relay.ts, client.ts, contract.ts; test/ races on Postgres
 └── react/               @quarantineal/notify-react: src/sse.ts (stream over fetch), store.ts, hooks.tsx; src/testing/ a fake notify
@@ -92,13 +99,14 @@ Run from the repository root.
 | --- | --- |
 | Install dependencies | `npm ci` |
 | Run tests | `npm test` (unit, every workspace), `npm run test:db` (service and client; needs `TEST_DATABASE_URL`, a Postgres 17 where the user may create databases, e.g. `postgres://postgres@localhost:5432/postgres`) |
+| Run the browser tests | `npm run build -w notify-admin`, then `npm run test:browser` (needs `TEST_DATABASE_URL`, and `npx playwright install chromium` once) |
 | Run one test file | `npx vitest run src/apps/templates.spec.ts` or `TEST_DATABASE_URL=… npx vitest run test/events.test.ts` in `service/` |
 | Lint | `npm run lint` |
 | Format check | `npm run format:check` (`npm run format` writes) |
 | Type check | `npm run typecheck` |
 | Build | `npm run build` |
 | Build the image | `docker build -f service/Dockerfile .` |
-| Release | bump `version` in `service/`, `packages/client/` and `packages/react/` to the same X.Y.Z, merge, then tag `vX.Y.Z` on main: `release.yml` pushes the image and publishes both packages |
+| Release | bump `version` in `service/`, `admin/`, `packages/client/` and `packages/react/` to the same X.Y.Z, merge, then tag `vX.Y.Z` on main: `release.yml` pushes the image and publishes both packages |
 | Architecture checks | none |
 | Run locally | copy `service/.env.example` to `service/.env`, then `npm run dev -w notify-service` (port 3000) |
 | Create / run a migration | `npm run db:generate -w notify-service -- --name <what>`; migrations run at start-up under an advisory lock |
@@ -122,9 +130,9 @@ None.
 | Folder | Governs |
 | --- | --- |
 | `backend/nodejs/` (general, typescript, nestjs; express only where Express is used directly) | `service/`, `packages/client/` |
-| `frontend/javascript-and-typescript/`, `frontend/react/` | `packages/react/` |
+| `frontend/javascript-and-typescript/`, `frontend/react/` | `packages/react/`, `admin/` |
 
-Technologies in the project with no rule file: Drizzle, PostgreSQL, pg-boss, PGlite, Vitest, Docker. The universal rules and their official documentation apply. `packages/react/` also runs inside Expo apps but is not one, so `frontend/expo/` is not installed.
+Technologies in the project with no rule file: Drizzle, PostgreSQL, pg-boss, PGlite, Vitest, Vite, Playwright, Docker. The universal rules and their official documentation apply. `packages/react/` also runs inside Expo apps but is not one, so `frontend/expo/` is not installed.
 
 ## 10. Things an agent must never do here
 

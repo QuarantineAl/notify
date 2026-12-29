@@ -23,7 +23,8 @@ Node 26 (`.nvmrc`) and npm workspaces:
 
 | Folder | What |
 |---|---|
-| `service/` | The notify service: one image, `ROLE=api` or `ROLE=worker` |
+| `service/` | The notify service: one image, run as `ROLE=api`, `worker` or `admin` |
+| `admin/` | The owner's page: React, built into plain files that `ROLE=admin` serves |
 | `packages/client/` | [`@quarantineal/notify-client`](packages/client/README.md): outbox, relay and typed events for an app's back end |
 | `packages/react/` | [`@quarantineal/notify-react`](packages/react/README.md): headless hooks for the bell on web and Expo |
 
@@ -35,10 +36,116 @@ npm run lint && npm run typecheck && npm run build
 cp service/.env.example service/.env && npm run dev -w notify-service   # http://localhost:3000/v1/health
 ```
 
+The owner's page is tested in a real browser. That needs the built page, and
+Chromium once:
+
+```sh
+npx playwright install chromium
+npm run build -w notify-admin
+TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm run test:browser
+```
+
+## Running it
+
+One image, started once per role:
+
+| `ROLE` | What it does |
+|---|---|
+| `api` | Takes events from apps, and serves people's bell and the public page `/v1/unsubscribe` |
+| `worker` | Writes the bell's lines, sends pushes and emails, counts and cleans up. Serves only its health check |
+| `admin` | Serves [the owner's page](#the-owners-page), and nothing of `/v1` but the health check |
+| `all` | All three in one process, for development and tests |
+
+Every role answers `GET /v1/health`, and brings the database up to date when
+it starts.
+
+The variables, with an example of each in
+[`service/.env.example`](service/.env.example). `all` needs what the three
+roles need, so also `NOTIFY_SETTINGS_KEY` and `NOTIFY_PUBLIC_URL`.
+
+| Variable | Needed by | What |
+|---|---|---|
+| `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | every role | The Postgres database. Optional: `DATABASE_PORT` (5432), `DATABASE_POOL_MAX` (10) |
+| `PORT` | optional, every role | Where it listens (3000) |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_PROJECT_ID` | `api`, `admin` | notify's own client and project in Zitadel, to check who is asking |
+| `NOTIFY_PUBLISHERS` | `api` | Which machine user publishes as which app |
+| `NOTIFY_PUBLIC_URL` | `admin`; `worker` for emails | The address people open notify at |
+| `NOTIFY_UNSUBSCRIBE_SECRET` | `api` and `worker`, for emails | Signs the unsubscribe links. The same for both, at least 32 characters |
+| `NOTIFY_SETTINGS_KEY` | `admin`; `worker` once something is saved on the page | Encrypts what is saved there. The same for both, at least 32 characters |
+| `NOTIFY_SETTINGS_KEY_PREVIOUS` | `admin` and `worker`, only while [changing the key](#changing-the-key) | The old key |
+| `NOTIFY_SMTP_*` | optional, `worker` | A mail account, if it isn't entered on the page |
+| `NOTIFY_EXPO_ACCESS_TOKEN` | optional, `worker` | The token for phone pushes, if it isn't entered on the page |
+
+**Don't start 0.5.0 for the first time during the nightly database backup.** It
+changes a table the backup is reading. It waits for the backup to finish,
+without a limit, and new events wait behind it.
+
+## The owner's page
+
+*Overview* says whether the bell, push and email work, and if not, why. In
+*Settings* the owner enters the mail account and the Expo token, tests them,
+and sees who changed what. A change counts from the next email or push on,
+without a restart.
+
+- What is saved on the page wins over the variables. *Remove* goes back to
+  them.
+- The mail password and the token are encrypted in the database, and the page
+  never shows them again.
+- After you change a *variable*, an old "failing" stays until the next send
+  or test. *Send me a test* or *Check it* clears it at once if it works.
+
+### The login proxy it needs
+
+The page has no login form. Put a login proxy, such as oauth2-proxy, in front
+of `ROLE=admin`, and give no other way in from outside. The proxy must:
+
+1. Sign people in at Zitadel with notify's own client, the one in
+   `OIDC_CLIENT_ID`.
+2. Send their ID token with every request, as `Authorization: Bearer <token>`,
+   and strip any `Authorization` header the browser sent itself.
+3. Pass on `Origin` and `Content-Type` as they are. Changes are only taken
+   from the address in `NOTIFY_PUBLIC_URL`, so that must be the page's address.
+
+`/v1/unsubscribe` on the same address must go to `ROLE=api` instead, without a
+login: people open it from an email.
+
+In Zitadel, the people who may use the page need the role `notify:admin` in
+notify's project. The ID token must hold their roles, and their confirmed
+email address for *Send me a test*, which goes only there.
+
+notify checks the token itself on every request, with Zitadel's public keys,
+so `ROLE=admin` must be able to reach `OIDC_ISSUER`. It ignores headers that
+only name a person, such as `X-Forwarded-Email`: anyone on the same network
+could send one.
+
+### Changing the key
+
+1. Make a new key, for example with `openssl rand -hex 32`. For both `admin`
+   and `worker`, put it in `NOTIFY_SETTINGS_KEY` and the old one in
+   `NOTIFY_SETTINGS_KEY_PREVIOUS`.
+2. Restart both. The worker encrypts what is saved again, with the new key.
+3. If something was saved on the page in between, restart the worker once
+   more. Not sure? Do it, it does no harm.
+4. Only now remove `NOTIFY_SETTINGS_KEY_PREVIOUS`, and restart both.
+
+If the old key goes too early, the page says "The saved secret can't be
+opened" and that channel stops sending. Put the old key back as `PREVIOUS`
+and start again at step 2, or enter the password or token again. If the key
+is lost, only entering them again helps.
+
+### Naming a type
+
+**A type's name alone must never tell a secret.** notify doesn't treat it as
+one: it keeps the name in its counts per day, and the owner's page is going to
+show which types a person was sent, though never the text. `gift.reserved` is
+fine if it only goes to people who chose to know. `surprise-party.planned`,
+sent to the person it is for, is not.
+
 ## Releasing
 
 The image and both packages share one version. Bump `version` in `service/package.json`,
-`packages/client/package.json` and `packages/react/package.json`, merge, then push a tag
+`admin/package.json`, `packages/client/package.json` and `packages/react/package.json`, and in
+the lock file, merge, then push a tag
 `vX.Y.Z` on `main`. `.github/workflows/release.yml` pushes `ghcr.io/quarantineal/notify:X.Y.Z`
 (and `:X.Y`) and publishes both packages to GitHub Packages with the workflow's own token
 (ADR 0004). Nothing to set up.
