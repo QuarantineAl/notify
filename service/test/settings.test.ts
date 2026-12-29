@@ -155,6 +155,7 @@ describe('the settings on the admin page', () => {
       ['a blank user', { user: '  ' }],
       ['a long user', { user: 'u'.repeat(321) }],
       ['a user with a control character', { user: 'mail\u0000er' }],
+      ['a user with half a character', { user: 'mailer\ud800' }],
       ['a long password', { password: 'p'.repeat(1025) }],
       ['a sender with a name', { from: 'Mail <mail@example.test>' }],
       ['two senders', { from: 'mail@example.test,other@example.test' }],
@@ -419,6 +420,25 @@ describe('the settings on the admin page', () => {
       const worker = settings({ ...variables, settingsKeys, mailLinks: null });
       expect(await worker.mail()).toStrictEqual({ settingsAt: (await mailRow())!.changedAt, state: 'unreadable' });
       expect(await worker.push()).toStrictEqual({ settingsAt: (await pushRow())!.changedAt, state: 'unreadable' });
+    });
+
+    // Whoever can write to the table must not get the password sent to a
+    // server of their own.
+    it.each([
+      ['host', { host: other.host }],
+      ['user', { loginUser: other.user }],
+    ])('no password when the %s was changed in the table', async (_what, change) => {
+      await put(account);
+      await database.db.update(mailSettings).set(change);
+      expect(await settings(variables).mail()).toStrictEqual({
+        settingsAt: (await mailRow())!.changedAt,
+        state: 'unreadable',
+      });
+      // Nor is it sealed for that server with a new key.
+      const settingsKeys = { current: OTHER_KEY, previous: config.settingsKeys!.current };
+      const before = await mailRow();
+      await settings({ settingsKeys }).resealAll();
+      expect(await mailRow()).toEqual(before);
     });
 
     it('what its own transaction sees', async () => {

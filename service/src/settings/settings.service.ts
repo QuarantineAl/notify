@@ -8,7 +8,7 @@ import { type Config, type EmailConfig, type PushConfig, savedMailSecurity, work
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { mailSettings, pushSettings } from '../db/schema.js';
-import { SecretBox } from './secret-box.js';
+import { type Secret, SecretBox } from './secret-box.js';
 
 // What a channel sends with now. `settingsAt` is when the page last changed
 // it, or 1970 when it never did.
@@ -25,6 +25,12 @@ export type Effective<T> = { settingsAt: Date } & (
 export type By = Pick<AdminLogEntry, 'admin' | 'requestId'>;
 
 const NEVER = new Date(0);
+const EXPO_TOKEN: Secret = { name: 'expo-token' };
+const mailPassword = ({ host, user }: { host: string; user: string }): Secret => ({
+  name: 'mail-password',
+  host,
+  user,
+});
 
 // The mail account and the Expo token saved on the admin page. They win over
 // the variables; removing them goes back to those.
@@ -58,7 +64,7 @@ export class SettingsService implements OnModuleInit {
     const settingsAt = row?.changedAt ?? NEVER;
     const saved = savedMail(row);
     if (saved) {
-      const password = this.box.open('mail-password', saved.sealed, saved.keyMark);
+      const password = this.box.open(mailPassword(saved), saved.sealed, saved.keyMark);
       if (password === null) return { settingsAt, state: 'unreadable' };
       if (!this.config.mailLinks) return { settingsAt, state: 'off', missing: this.missingForMail() };
       const { host, port, user, from } = saved;
@@ -75,7 +81,7 @@ export class SettingsService implements OnModuleInit {
     const settingsAt = row?.changedAt ?? NEVER;
     const saved = savedPush(row);
     if (saved) {
-      const accessToken = this.box.open('expo-token', saved.sealed, saved.keyMark);
+      const accessToken = this.box.open(EXPO_TOKEN, saved.sealed, saved.keyMark);
       if (accessToken === null) return { settingsAt, state: 'unreadable' };
       return { settingsAt, state: 'on', source: 'page', value: { accessToken, ...this.config.expo } };
     }
@@ -114,7 +120,7 @@ export class SettingsService implements OnModuleInit {
       await db.insert(mailSettings).values({ changedAt: NEVER }).onConflictDoNothing();
       const [row] = await db.select().from(mailSettings).for('update');
       const saved = savedMail(row);
-      const savedPassword = saved && this.box.open('mail-password', saved.sealed, saved.keyMark);
+      const savedPassword = saved && this.box.open(mailPassword(saved), saved.sealed, saved.keyMark);
       const sameLogin = saved?.host === host && saved.port === port && saved.user === user;
       // Kept only for the same server and user: nobody can send a saved
       // password to a server of their own.
@@ -124,7 +130,7 @@ export class SettingsService implements OnModuleInit {
           { path: 'password', message: 'Needed the first time, and when the server, port or user changes' },
         ]);
       }
-      const { sealed, keyMark } = this.box.seal('mail-password', password);
+      const { sealed, keyMark } = this.box.seal(mailPassword({ host, user }), password);
       await db.update(mailSettings).set({
         host,
         port,
@@ -150,8 +156,8 @@ export class SettingsService implements OnModuleInit {
       await db.insert(pushSettings).values({ changedAt: NEVER }).onConflictDoNothing();
       const [row] = await db.select().from(pushSettings).for('update');
       const saved = savedPush(row);
-      const savedToken = saved && this.box.open('expo-token', saved.sealed, saved.keyMark);
-      const { sealed, keyMark } = this.box.seal('expo-token', accessToken);
+      const savedToken = saved && this.box.open(EXPO_TOKEN, saved.sealed, saved.keyMark);
+      const { sealed, keyMark } = this.box.seal(EXPO_TOKEN, accessToken);
       await db.update(pushSettings).set({ tokenSealed: sealed, keyMark, changedAt: later(pushSettings) });
       const changed = { accessToken: savedToken !== accessToken };
       await this.log.add(db, { ...by, action: 'saved', object: 'push', fields: namesOf(changed) });
@@ -193,13 +199,15 @@ export class SettingsService implements OnModuleInit {
     const resealed = await this.database.transaction(async ({ db }) => {
       let count = 0;
       const [mailRow] = await db.select().from(mailSettings).for('update');
-      const password = this.reseal('mail-password', savedMail(mailRow));
+      const mail = savedMail(mailRow);
+      const password = mail && this.reseal(mailPassword(mail), mail);
       if (password) {
         await db.update(mailSettings).set({ passwordSealed: password.sealed, keyMark: password.keyMark });
         count++;
       }
       const [pushRow] = await db.select().from(pushSettings).for('update');
-      const token = this.reseal('expo-token', savedPush(pushRow));
+      const push = savedPush(pushRow);
+      const token = push && this.reseal(EXPO_TOKEN, push);
       if (token) {
         await db.update(pushSettings).set({ tokenSealed: token.sealed, keyMark: token.keyMark });
         count++;
@@ -210,10 +218,10 @@ export class SettingsService implements OnModuleInit {
   }
 
   // Null when there is nothing to do, or no key opens it.
-  private reseal(name: Parameters<SecretBox['seal']>[0], saved: Sealed | null): Sealed | null {
-    if (!saved || this.box.isCurrent(saved.keyMark)) return null;
-    const plain = this.box.open(name, saved.sealed, saved.keyMark);
-    return plain === null ? null : this.box.seal(name, plain);
+  private reseal(secret: Secret, saved: Sealed): Sealed | null {
+    if (this.box.isCurrent(saved.keyMark)) return null;
+    const plain = this.box.open(secret, saved.sealed, saved.keyMark);
+    return plain === null ? null : this.box.seal(secret, plain);
   }
 
   // Every email has an unsubscribe link, made of these two.

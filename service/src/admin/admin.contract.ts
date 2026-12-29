@@ -48,11 +48,12 @@ export const putEmailSchema = z
   .object({
     host: z.union([z.hostname().max(253), z.ipv6()], 'A host name or an IP address is needed'),
     port: z.literal([465, 587, 2525]),
-    // Not blank, and no control characters.
+    // Not blank, no control characters, and no half ones (Cs): the database
+    // would change those, and the password is bound to the user.
     user: z
       .string()
       .max(320)
-      .regex(/^(?=.*\S)\P{Cc}+$/u, 'A user name is needed'),
+      .regex(/^(?=.*\S)[^\p{Cc}\p{Cs}]+$/u, 'A user name is needed'),
     from: z.email().max(320),
     password: z.string().max(1024).optional(),
   })

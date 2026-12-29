@@ -1,7 +1,11 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import type { Config } from '../config.js';
 
-export type SecretName = 'mail-password' | 'expo-token';
+// What is encrypted, and what it is only good for. A mail password opens for
+// the server and user it was entered for: whoever can only write to the
+// database can't have it sent to a server of their own. The port isn't part
+// of it: it leads to the same server, and tests point it at a fake one.
+export type Secret = { name: 'mail-password'; host: string; user: string } | { name: 'expo-token' };
 
 const ALGORITHM = 'aes-256-gcm';
 const NONCE_BYTES = 12;
@@ -24,13 +28,11 @@ export class SecretBox {
     this.keys = [this.current, keys?.previous ? toKey(keys.previous) : null].filter((key) => key !== null);
   }
 
-  seal(name: SecretName, plain: string): { sealed: string; keyMark: string } {
+  seal(secret: Secret, plain: string): { sealed: string; keyMark: string } {
     if (!this.current) throw new Error('Nothing can be encrypted without NOTIFY_SETTINGS_KEY');
     const nonce = randomBytes(NONCE_BYTES);
     const cipher = createCipheriv(ALGORITHM, this.current.bytes, nonce, { authTagLength: TAG_BYTES });
-    // The name is checked when opening: one secret can't be put in the
-    // other's place.
-    cipher.setAAD(Buffer.from(name));
+    cipher.setAAD(boundTo(secret));
     const text = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
     return {
       sealed: Buffer.concat([nonce, cipher.getAuthTag(), text]).toString('base64url'),
@@ -39,20 +41,21 @@ export class SecretBox {
   }
 
   // Null when no key fits, or when it isn't what was sealed.
-  open(name: SecretName, sealed: string, keyMark: string): string | null {
+  open(secret: Secret, sealed: string, keyMark: string): string | null {
     const key = this.keys.find(({ mark }) => mark === keyMark);
     const bytes = Buffer.from(sealed, 'base64url');
     if (!key || bytes.length < NONCE_BYTES + TAG_BYTES) return null;
     const decipher = createDecipheriv(ALGORITHM, key.bytes, bytes.subarray(0, NONCE_BYTES), {
       authTagLength: TAG_BYTES,
     });
-    decipher.setAAD(Buffer.from(name));
+    decipher.setAAD(boundTo(secret));
     decipher.setAuthTag(bytes.subarray(NONCE_BYTES, NONCE_BYTES + TAG_BYTES));
     const text = decipher.update(bytes.subarray(NONCE_BYTES + TAG_BYTES));
     try {
       return Buffer.concat([text, decipher.final()]).toString('utf8');
     } catch {
-      // The tag doesn't fit: another key, another name or changed bytes.
+      // The tag doesn't fit: another key, another secret, server or
+      // user, or changed bytes.
       return null;
     }
   }
@@ -60,6 +63,13 @@ export class SecretBox {
   isCurrent(keyMark: string): boolean {
     return this.current?.mark === keyMark;
   }
+}
+
+// Checked when opening. As a JSON list, so that no two accounts look alike.
+function boundTo(secret: Secret): Buffer {
+  return Buffer.from(
+    secret.name === 'mail-password' ? JSON.stringify([secret.name, secret.host, secret.user]) : secret.name,
+  );
 }
 
 function toKey(variable: string): Key {

@@ -213,8 +213,9 @@ browser ─▶ Traefik ─▶ oauth2-proxy ─▶ notify-admin (ROLE=admin) ─�
 ### Saving a secret
 
 - Encrypted with AES-256-GCM, with the setting's name bound in so that one
-  can't be swapped for another. This is what Wishora does for its mail
-  password.
+  can't be swapped for another. The mail password is also bound to its server
+  and user: changed in the database, they make it `unreadable`. Wishora encrypts
+  its mail password the same way, bound to the name.
 - The key comes from a new variable `NOTIFY_SETTINGS_KEY`, made by the
   platform. It is not in the database, so a database backup alone can't open
   a password. `notify-admin` and `notify-worker` have it, `notify-api` not.
