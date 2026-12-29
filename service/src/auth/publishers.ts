@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Config } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
+import { hasRole } from './roles.js';
 
 export const PUBLISH_ROLE = 'notify:publish';
 const CACHE_MS = 60_000;
@@ -74,14 +75,7 @@ export class Publishers {
 }
 
 // The token is meant for notify's project and has the publish role there.
-// Zitadel names the project in the role claim when the token was asked with
-// urn:zitadel:iam:org:projects:roles; the claim without an id holds the
-// roles of the project the token is meant for.
 function forProject(claims: Introspection, projectId: string): boolean {
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audience.includes(projectId)) return false;
-  return [`urn:zitadel:iam:org:project:${projectId}:roles`, 'urn:zitadel:iam:org:project:roles'].some((claim) => {
-    const roles = claims[claim];
-    return typeof roles === 'object' && roles !== null && PUBLISH_ROLE in roles;
-  });
+  return audience.includes(projectId) && hasRole(claims, projectId, PUBLISH_ROLE);
 }
