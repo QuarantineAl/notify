@@ -212,10 +212,9 @@ export const idempotencyKeys = pgTable(
     seq: bigint('seq', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
     app: ofApp(),
     key: text('key').notNull(),
-    // The event's type, and how many people it is for. Null on keys saved
-    // before the admin page.
-    type: text('type'),
-    recipients: integer('recipients'),
+    // The event's type, and how many people it is for.
+    type: text('type').notNull(),
+    recipients: integer('recipients').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

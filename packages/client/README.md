@@ -67,6 +67,10 @@ await notify.putKeys([publicJwk]); // the keys your /api/auth/notify-token signs
 await startRelay(boss, { db, publish: (event) => notify.publish(event) });
 ```
 
+The app must also be added on notify's page
+([how](https://github.com/QuarantineAl/notify#setting-it-up)), best before its first start. Until then
+`putTypes` and `putKeys` fail with 401, so start the back end again afterwards.
+
 A type's name alone must never tell a secret: notify keeps the names in its counts, and its owner's
 page is going to show which types a person was sent, though never the text.
 
@@ -94,9 +98,27 @@ await notify.deleteNotifications({ hrefPrefix: '/groups/42/' }); // the group it
 ```
 
 Both only reach what notify has already stored. An event sent a moment before may still be on its
-way, so do it a minute later, or twice.
+way, so do it a minute later, or twice. One that [waits](#what-notify-answers) in your outbox can
+take longer: delete its unsent row there too.
 
-Rows notify refuses for good (an unknown type, params that don't match) get `failed_at` and
-`last_error` and are not sent again. Watch for them, and for the oldest unsent row.
+### What notify answers
+
+What the relay does with an event, or what your own code should do without it:
+
+| Answer | Means | The event |
+|---|---|---|
+| 202 | Taken, or taken before (`duplicate`) | is sent |
+| 401 | The app isn't added on notify's page, or its login is wrong | waits |
+| 403 `app-mismatch` | The app was added on notify's page under another name than the `app` in its events | is given up |
+| 503 `no-types-yet` | The app has sent no types yet | waits |
+| No answer, 408, 425, 429, other 5xx | notify is away or busy | waits |
+| Other 4xx, such as 422 `unknown-type` or `invalid-params` | It would be refused each time | is given up |
+
+One that waits is tried again at the relay's next run, then less and less often, at least every ten
+minutes.
+
+One that is given up gets `failed_at` and `last_error` and is not sent again. Watch for those rows, and
+for the oldest unsent one. `unknown-type` means that the app has sent types, but not this one: when a
+release adds a type, let `putTypes` finish before anything sends it.
 
 Apache-2.0.

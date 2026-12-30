@@ -157,7 +157,7 @@ describe('phone push', () => {
       params: { event: 'E' },
       collapseKey: null,
       once: false,
-      channels: { inApp, push: true },
+      channels: { inApp, push: true, digest: false },
     };
     const fanOut = service.app.get(FanOutWorker);
     await Promise.all([fanOut.fanOut(job), fanOut.fanOut(job)]);
@@ -482,7 +482,7 @@ describe('while pushes are off', () => {
       params: { event: 'E' },
       collapseKey: null,
       once: false,
-      channels: { inApp: true, push: true },
+      channels: { inApp: true, push: true, digest: false },
     });
   // A push whose turn comes when the test says so.
   const waiting = async (): Promise<PushJob> => {

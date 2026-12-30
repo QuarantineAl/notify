@@ -5,18 +5,21 @@ bell and its unread count, live updates in the browser and the phone app,
 phone push, and email, with read state shared across web and phone.
 
 Apps decide *who* is told *what*; notify stores, delivers, retries and
-tracks. Each organization runs its own copy next to its apps, as a catalog
-app of [the platform](https://github.com/QuarantineAl/platform).
+tracks. It runs next to the apps, as a catalog app of
+[the platform](https://github.com/QuarantineAl/platform). One copy can serve
+several organizations, its *customers*: each has its own apps, and its own
+accounts to send with.
 
-The bell, phone push, the daily email and the first part of
-[the owner's page](#the-owners-page) are released (0.5.0) and run on dev.
-Production doesn't run notify yet. Start here:
+Version 0.5.0 runs on dev, and production doesn't run notify yet. New here?
+Start with [setting it up](#setting-it-up). Also:
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): every step across all repositories,
   in order, with what is done.
 - [docs/plans/2026-12-26-notify-service.md](docs/plans/2026-12-26-notify-service.md):
   how this repository is built.
-- The design: QuarantineAl/platform
+- [docs/plans/2026-12-30-customers-design.md](docs/plans/2026-12-30-customers-design.md):
+  customers, their accounts, and what comes later.
+- The design of the service: QuarantineAl/platform
   `docs/superpowers/specs/2026-12-26-notify-design.md`.
 
 ## Development
@@ -63,41 +66,103 @@ it starts.
 
 The variables, with an example of each in
 [`service/.env.example`](service/.env.example). `all` needs what the three
-roles need, so also `NOTIFY_SETTINGS_KEY` and `NOTIFY_PUBLIC_URL`.
+roles need.
 
 | Variable | Needed by | What |
 |---|---|---|
 | `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | every role | The Postgres database. Optional: `DATABASE_PORT` (5432), `DATABASE_POOL_MAX` (10) |
 | `PORT` | optional, every role | Where it listens (3000) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_PROJECT_ID` | `api`, `admin` | notify's own client and project in Zitadel, to check who is asking |
-| `NOTIFY_PUBLISHERS` | `api` | Which machine user publishes as which app |
-| `NOTIFY_PUBLIC_URL` | `admin`; `worker` for emails | The address people open notify at |
-| `NOTIFY_UNSUBSCRIBE_SECRET` | `api` and `worker`, for emails | Signs the unsubscribe links. The same for both, at least 32 characters |
-| `NOTIFY_SETTINGS_KEY` | `admin`; `worker` once something is saved on the page | Encrypts what is saved there. The same for both, at least 32 characters |
+| `NOTIFY_PUBLIC_URL` | `admin`, `worker` | The address people open notify at |
+| `NOTIFY_UNSUBSCRIBE_SECRET` | `worker`; `api`, or the links in emails don't work | Signs the unsubscribe links. The same for both, at least 32 characters |
+| `NOTIFY_SETTINGS_KEY` | `admin`, `worker` | Encrypts the passwords and tokens entered on the page. The same for both, at least 32 characters |
 | `NOTIFY_SETTINGS_KEY_PREVIOUS` | `admin` and `worker`, only while [changing the key](#changing-the-key) | The old key |
-| `NOTIFY_SMTP_*` | optional, `worker` | A mail account, if it isn't entered on the page |
-| `NOTIFY_EXPO_ACCESS_TOKEN` | optional, `worker` | The token for phone pushes, if it isn't entered on the page |
+| `NOTIFY_EXPO_PER_SECOND` | optional, `worker` | How many pushes a second one app may send (600, Expo's limit). With several workers, divide it by them |
+| `NOTIFY_SMTP_SECURITY` | only for tests, `worker` | `none`: a mail server on the same machine is reached without encryption. It takes no other value |
 
-**Don't start 0.5.0 for the first time during the nightly database backup.** It
-changes a table the backup is reading, so it waits until the backup is done.
-Until then every new event waits too, and fails after 10 seconds with a 500.
-When as many wait as there are connections (`DATABASE_POOL_MAX`), the bell
-fails as well. Events in the outbox of `@quarantineal/notify-client` are sent
-later. An app that calls the API directly must send them again itself.
+What notify sends with is not a variable: mail servers and Expo tokens are
+entered on [the owner's page](#the-owners-page).
+
+## Setting it up
+
+Everything here is done on the owner's page, by someone with the role
+`notify:admin`. The page needs [a login proxy](#the-login-proxy-it-needs) first.
+
+1. **Add a customer**: the organization the apps belong to.
+2. Open it and choose **Add an app**. Best before the app starts for the first
+   time.
+   - *App* is the name the app itself uses. It can't be changed later. Under
+     another name its types and keys still arrive, but its events are refused
+     (403 `app-mismatch`) and given up. If that happened, give the wrong app
+     another machine user's id, since each belongs to one app only. Then add the
+     right name, and restart the back end.
+   - *Machine user* is the id of the login the app sends with. On the platform,
+     `quarantine machine list --json` shows it. That login needs the role
+     `notify:publish` in notify's project in Zitadel.
+3. Start the app's back end, or restart it if it runs already. It then sends
+   its types and keys, and *Not connected yet* goes away. Events it sent earlier
+   have [waited](packages/client/README.md#what-notify-answers).
+4. **Add an account**: a *Mail server* for emails, or *Expo* for pushes to
+   apps built with Expo. Each customer has its own.
+5. Test it with **Send me a test** or **Check it**. The test email goes only to
+   the confirmed address in your own login.
+6. **Edit** the app and choose the account under *Push* and *Email*. *Off*
+   means that nothing is sent there.
+
+Any order works. But events that have waited go out as soon as an account is
+chosen. If phones shouldn't ring for old news, choose the push account about ten
+minutes after the app's start. News nobody has read can still be in the daily
+email.
+
+Without accounts an app still has its bell. notify never sends with another
+customer's account instead.
+
+## Coming from 0.5.0
+
+0.6.0 can't take over a database that 0.5.0 has used. Every app now needs a
+customer, and the job queues have new settings that an existing one doesn't get.
+So notify doesn't start on it: it says why and changes nothing, and 0.5.0 still
+runs on that database. For 0.6.0 it has to be emptied:
+
+1. Stop all of notify's containers.
+2. Empty its database. Run this in it as an administrator, with notify's own
+   database user (`DATABASE_USER`) in the last line. Without `authorization`
+   notify may not create its tables:
+
+   ```sql
+   drop schema if exists public, pgboss, drizzle cascade;
+   create schema public authorization "<notify's user>";
+   ```
+
+3. Start 0.6.0, with [the variables](#running-it) the worker needs now. Remove
+   `NOTIFY_PUBLISHERS`, `NOTIFY_EXPO_ACCESS_TOKEN` and the `NOTIFY_SMTP_*` ones:
+   nobody reads them, and another value than `none` in `NOTIFY_SMTP_SECURITY`
+   stops notify.
+4. [Set it up](#setting-it-up) again, with every app that was there before.
+
+**What is lost:** all notifications in the bell, what was waiting to be sent,
+who turned push or email off, the mail account and the Expo token, the numbers
+per day and the history. Phones and email addresses are lost too, but come back
+by themselves when people open the app. Going back to 0.5.0 needs an empty
+database again.
+
+What apps send meanwhile waits in the outbox of `@quarantineal/notify-client`,
+until notify is back, the app is added and it has sent its types. Then it goes
+out by itself, within about ten minutes. An app that calls the API directly must
+[send it again](packages/client/README.md#what-notify-answers) itself.
 
 ## The owner's page
 
-*Overview* says whether the bell, push and email work, and if not, why. In
-*Settings* the owner enters the mail account and the Expo token, tests them,
-and sees who changed what. A change counts from the next email or push on,
-without a restart.
+*Customers* lists the organizations that use notify. What is broken is on top,
+with a button that leads to the repair. A customer's page has its accounts, its
+apps and its history. There you can also *pause sending*: pushes and emails
+stop, and the bell goes on. *History* says who changed what.
 
-- What is saved on the page wins over the variables. *Remove* goes back to
-  them.
-- The mail password and the token are encrypted in the database, and the page
-  never shows them again.
-- After you change a *variable*, an old "failing" stays until the next send
-  or test. *Send me a test* or *Check it* clears it at once if it works.
+- A change counts from the next email or push on, without a restart.
+- Mail passwords and tokens are encrypted in the database, and the page never
+  shows them again.
+- The states come from the worker. An account is *Untested* until something was
+  sent or tested with it since it was saved.
 
 ### The login proxy it needs
 
@@ -132,25 +197,31 @@ could send one.
 
 1. Make a new key, for example with `openssl rand -hex 32`. For both `admin`
    and `worker`, put it in `NOTIFY_SETTINGS_KEY` and the old one in
-   `NOTIFY_SETTINGS_KEY_PREVIOUS`.
-2. Start both again with the new values. Only restarting a container keeps its
-   old variables: it has to be made anew. The worker then encrypts what is
-   saved again, with the new key.
-3. If something was saved on the page in between, restart the worker once
-   more. Not sure? Do it, it does no harm.
-4. Look at what the worker logged at its last start. It is safe to go on when
-   there is a line like `Email: on (page), push: on (page)`, neither of the two
-   says `unreadable`, and no line says `Saved secrets could not be encrypted
-   with the new key`. With `unreadable`, `PREVIOUS` is wrong or missing: keep
-   the old key, correct `PREVIOUS` and go back to step 2. With the other line,
-   solve what it says and start the worker again.
-5. Only now remove `NOTIFY_SETTINGS_KEY_PREVIOUS`, and start both again with
-   the new values.
+   `NOTIFY_SETTINGS_KEY_PREVIOUS`. Keep a copy of the old key until you are done.
+2. Stop `admin` and every worker first, then start them all with the new
+   values. A worker that still has the old key can't read what another one has
+   encrypted with the new key: it treats those accounts as off, and their pushes
+   are lost. Only restarting a container keeps its old variables: it has to be
+   made anew. The worker then encrypts every password and token again, with the
+   new key.
+3. Look at what the worker logged at its starts since step 2. If an account has
+   a password or token, one start must say `Encrypted 3 secret(s) of accounts
+   again, with the current key`. If none does, the worker doesn't have the new
+   key: go back to step 2. A later start without a line is fine: nothing was
+   left to do. Two others mean that the old key must stay:
+   - `Account <id> can not be read`: no key opens it, and the page shows it as
+     *Unreadable*. If it worked before, `PREVIOUS` is wrong or missing: correct
+     it and go back to step 2. Otherwise enter its password or token again.
+   - `could not be encrypted with the new key`: solve what the line says and
+     start the worker again.
+4. Only when the last start logged neither of the two, and no account is
+   *Unreadable*, remove `NOTIFY_SETTINGS_KEY_PREVIOUS`. Start both again with
+   the new values. If no account is *Unreadable* a minute later, delete the copy.
 
-If the old key goes too early, the page says "The saved secret can't be
-opened" and that channel stops sending. Put the old key back as `PREVIOUS`
-and start again at step 2, or enter the password or token again. If the key
-is lost, only entering them again helps.
+If the old key goes too early, the accounts that still need it become
+*Unreadable* and stop sending. Put it back as `PREVIOUS` and start again at
+step 2, or enter their passwords and tokens again. If the key is lost, only
+entering them again helps.
 
 ### Naming a type
 
@@ -159,6 +230,64 @@ one: it keeps the name in its counts per day, and the owner's page is going to
 show which types a person was sent, though never the text. `gift.reserved` is
 fine if it only goes to people who chose to know. `surprise-party.planned`,
 sent to the person it is for, is not.
+
+## When something fails
+
+**One customer's trouble stays with that customer.** For each kind of work
+(filling the bell, pushes, emails, tests) a worker takes one job per customer
+at a time, and serves four customers side by side.
+
+**An account rests after a failure** when its mail server can't be reached or
+refuses the login, or when Expo doesn't answer or is too busy. The longer it has
+been failing, the longer it rests: at least 30 seconds, and at most 60 seconds
+for Expo and 15 minutes for a mail server
+([why](docs/plans/2026-12-30-customers-design.md#one-customer-cant-slow-down-another)).
+Messages wait meanwhile. A push is given up after three to five minutes, an
+email after about five hours, and its news goes into a later one. A test on the
+page always asks, and ends the rest if it works.
+
+**"Did not confirm it in time"** (`mail-unconfirmed`): the mail server had the
+whole email, but didn't say that it took it. It may have arrived. notify tries
+once more and then stops: one copy too many is better than a lost email, ten
+are not. Two gaps are known:
+
+- If the worker stops after handing over the first try and before notify noted
+  that nobody confirmed it, the email can go out three times.
+- A server that lets notify send (`354`) and then takes nothing loses that day's
+  email after two tries. The news stays in the bell.
+
+**A worker that is killed** leaves its jobs unfinished. Its customer goes on
+after about a minute, and the email it was sending is tried again after a few.
+A worker that is stopped normally has 20 seconds to finish its jobs.
+
+**When the database is away** for more than about 20 seconds during a push, the
+push can arrive twice: a job that can't report counts as dead, and is started
+again. Right after a push or an email was sent, a short failure is enough:
+notify can't note that it went out, and sends it once more.
+
+**An event that can't be put in the bell** is tried eight more times, for 20 to
+30 minutes, and then given up. The page says *The bell is failing* only until
+the app's next event works.
+
+### Known limits
+
+- Four customers with long queues hold up a fifth. A second worker adds four
+  places.
+- The rest counts from the first failure since the last success. So an account
+  that failed long ago, and sent nothing since, rests at full length at its next
+  failure.
+- One short failure at Expo delays that customer's pushes by at least 30
+  seconds.
+- When two admins save the same account at once, the last one wins, and nobody
+  is told.
+- After you correct the machine user of an app, restart the back ends of both
+  apps. The keys and types that came in under the wrong app stay there until the
+  right back end sends its own.
+- When an account is removed, notify no longer asks what became of the pushes
+  it sent.
+- Apps can't be removed or renamed yet, and customers can't be removed.
+
+What comes later is in the [roadmap](docs/ROADMAP.md#customers).
 
 ## Releasing
 

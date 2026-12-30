@@ -24,7 +24,7 @@ async function freePort(): Promise<number> {
 
 export const openBrowser = (): Promise<Browser> => chromium.launch();
 
-export const PHONE = { width: 375, height: 812 };
+export const PHONE = { width: 390, height: 844 };
 export const DESKTOP = { width: 1280, height: 900 };
 // Far from any machine that runs this: a time in the wrong zone shows.
 export const TIME_ZONE = 'Pacific/Auckland';
@@ -87,12 +87,16 @@ export async function visit(
         await page.emulateMedia({ colorScheme });
         await page.evaluate(axe.source);
         const found = (await page.evaluate(AXE)) as string[];
-        const crooked = (await page.evaluate(CROOKED)) as string[];
+        const crooked = [
+          ...((await page.evaluate(CROOKED)) as string[]),
+          ...((await page.evaluate(COVERED)) as string[]),
+        ];
         expect([...found, ...crooked], `${viewport.width} px, ${colorScheme}`).toEqual([]);
       }
       // Narrower than any phone sold today, but it is what zooming in gives.
       await page.setViewportSize({ width: 320, height: 640 });
       expect(await page.evaluate(CROOKED), '320 px').toEqual([]);
+      expect(await page.evaluate(COVERED), '320 px').toEqual([]);
       await page.setViewportSize(size);
     },
     tabTo: async (control) => {
@@ -121,3 +125,33 @@ const CROOKED = `[
     .filter((control) => control.checkVisibility() && control.getBoundingClientRect().height < 43.9)
     .map((control) => 'too low: ' + control.outerHTML),
 ]`;
+// Text that lies on other text or on a control, or leaves the box it is in.
+// Not in the bar and the menu: the page scrolls under those.
+const COVERED = `(() => {
+  const root = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.querySelector('main');
+  const parts = [];
+  const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const { data, parentElement: parent } = texts.currentNode;
+    if (!data.trim() || !parent.checkVisibility() || parent.closest('.unseen, thead, select')) continue;
+    const range = document.createRange();
+    range.selectNodeContents(texts.currentNode);
+    for (const box of range.getClientRects()) parts.push({ what: data, element: parent, box, isText: true });
+  }
+  for (const control of root.querySelectorAll('a.button, button, input:not([type=radio]), select')) {
+    if (control.checkVisibility()) parts.push({ what: control.outerHTML, element: control, box: control.getBoundingClientRect() });
+  }
+  const cover = (a, b) =>
+    Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const found = [];
+  parts.forEach((one, index) => {
+    if (!one.isText) return;
+    const frame = one.element.closest('.panel, .alert, .button, dialog, main').getBoundingClientRect();
+    if (one.box.left < frame.left - 1 || one.box.right > frame.right + 1) found.push('leaves its box: ' + one.what);
+    parts.forEach((other, position) => {
+      if (other.isText ? position <= index || other.what === one.what : other.element.contains(one.element)) return;
+      if (cover(one.box, other.box)) found.push('covered: ' + one.what + ' and ' + other.what);
+    });
+  });
+  return found;
+})()`;

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppsService } from '../apps/apps.service.js';
 import type { Database } from '../db/database.js';
 import { idempotencyKeys } from '../db/schema.js';
@@ -10,12 +10,13 @@ import { EventsService } from './events.service.js';
 
 describe('EventsService', () => {
   let database: Database & { close(): Promise<void> };
+  let apps: AppsService;
   let events: EventsService;
 
   beforeAll(async () => {
     database = await pgliteDatabase();
     await seedCustomer(database, { name: 'Test', apps: [{ app: 'wishora', publisherId: '1' }] });
-    const apps = new AppsService(database);
+    apps = new AppsService(database);
     // Jobs need a real Postgres; only what is saved next to the key matters here.
     const boss = { send: async () => null } as unknown as Boss;
     events = new EventsService(database, boss, apps);
@@ -63,5 +64,18 @@ describe('EventsService', () => {
       { key: 'sent', type: 'group.chat', recipients: 2 },
       { key: 'silent', type: 'group.chat', recipients: 1 },
     ]);
+  });
+
+  it('asks to try again when the types arrive just while it looks', async () => {
+    vi.spyOn(apps, 'eventType').mockResolvedValueOnce(undefined);
+    const event = postEventSchema.parse({
+      app: 'wishora',
+      type: 'group.chat',
+      recipients: [{ sub: 'ana' }],
+      idempotencyKey: 'just now',
+      href: '/chat',
+    });
+    await expect(events.publish('wishora', event)).rejects.toMatchObject({ kind: 'not-yet', code: 'no-types-yet' });
+    expect(await events.publish('wishora', event)).toMatchObject({ duplicate: false });
   });
 });

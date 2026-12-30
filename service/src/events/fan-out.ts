@@ -13,8 +13,7 @@ export interface FanOutJob {
   params: Record<string, unknown>;
   collapseKey: string | null;
   once: boolean;
-  // Missing in a job queued by version 0.2.0 or older: the bell only.
-  channels?: { inApp: boolean; push: boolean; digest?: boolean };
+  channels: { inApp: boolean; push: boolean; digest: boolean };
 }
 
 export const BATCH = 1_000;

@@ -705,6 +705,25 @@ describe('while emails are off', () => {
       expect(smtp.mails).toHaveLength(2);
     });
 
+    it('leaves the news that comes after it to the next one', async () => {
+      const id = await queued();
+      await firstTry(id);
+      await send(id);
+      smtp.confirms = true;
+      await rows(
+        `insert into notifications (event_id, event_seq, app, recipient, type, href, params, digest, unread_since)
+         values (gen_random_uuid(), 2, 'wishora', 'ana', 'gift.reserved', '/', '{"event":"Later"}', true, now() - interval '5 hours')`,
+      );
+      await nextSweep();
+      const next = (await digests())[1];
+      expect(next).toMatchObject({ status: 'pending' });
+      await send(next.id);
+      expect((await digests()).map(({ status }) => status)).toEqual(['failed', 'sent']);
+      expect(smtp.mails).toHaveLength(3);
+      expect(smtp.mails[2]!.source).toContain('A gift was reserved for Later');
+      expect(smtp.mails[2]!.source).not.toContain('A gift was reserved for E');
+    });
+
     it('is sent when the second try is confirmed', async () => {
       const id = await queued();
       await firstTry(id);

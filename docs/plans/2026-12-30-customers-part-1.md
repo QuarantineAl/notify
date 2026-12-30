@@ -27,7 +27,7 @@
 
 1. **`channel_status` becomes `bell_status` (one row per app) and `worker_status` (one row).** The design kept one table for both, but the two share no column.
 2. **The worker needs `NOTIFY_PUBLIC_URL`, `NOTIFY_UNSUBSCRIBE_SECRET` and `NOTIFY_SETTINGS_KEY` to start.** The platform always sets them. So "can't be switched on, a variable is missing" goes away.
-3. **A resting account.** After a failure of the whole request the account isn't asked again for as long as it has been failing, at least 30 seconds and at most 15 minutes. Jobs that come up meanwhile fail at once and are retried by pg-boss. *Send me a test* always asks.
+3. **A resting account.** After a failure of the whole request the account isn't asked again for as long as it has been failing, at least 30 seconds and at most 15 minutes for mail and 60 seconds for push ([why](2026-12-30-customers-design.md#one-customer-cant-slow-down-another)). Jobs that come up meanwhile fail at once and are retried by pg-boss. *Send me a test* always asks.
 4. **`/` shows Customers** until the dashboard exists (part 3). What is broken is on top of it.
 5. **The check for private mail servers comes with part 2**, with the first people it applies to. In part 1 only the owner can add an account.
 6. **An app can't be removed or renamed** in part 1. The page says so before it is added.
@@ -118,12 +118,12 @@ Refusals (`NotifyError('invalid', …)`): `name-taken`, `app-taken`, `publisher-
 - Produces for tests: `seedCustomer(database, { name, apps: { app, publisherId }[] }): Promise<string>`; `startService` seeds customer `Test` with the apps of `PUBLISHERS`, once per database.
 - `Config.publishers` and `NOTIFY_PUBLISHERS` go.
 
-- [ ] **Step 1: Write the failing tests.** In `customers.service.spec.ts` (PGlite): `'refuses a second customer with the same name, whatever the case'`, `'refuses an app name or a machine user that is taken, also by another customer'`, `'writes each change to the history, with the names of the fields only'`. In `test/customers.test.ts`: `'an app nobody added is refused, and works soon after it is added'` (401 with code `unauthorized`, then add, then 200 without a restart), `'a machine user publishes only as its own app'`, `'an app that is registered again keeps its customer'`, `'the database refuses a notification for an app that does not exist'`.
-- [ ] **Step 2: Run them, see them fail** for missing tables.
-- [ ] **Step 3: Schema and migration.** `npm run db:generate -w notify-service -- --name customers`.
-- [ ] **Step 4: Implement.** `Publishers.appFor` asks `appOfPublisher` and caches only a found app, for 60 seconds; its warning for an unknown one says `Machine user <id> has notify:publish, but no app here is its. Add the app on the admin page`. `putTypes` and `putKeys` update the row instead of inserting it.
-- [ ] **Step 5: Run all of `npm test` and `npm run test:db`.** Expected: all pass; the tests of `/v1` changed only in their setup.
-- [ ] **Step 6: Commit** `Every app belongs to a customer`.
+- [x] **Step 1: Write the failing tests.** In `customers.service.spec.ts` (PGlite): `'refuses a second customer with the same name, whatever the case'`, `'refuses an app name or a machine user that is taken, also by another customer'`, `'writes each change to the history, with the names of the fields only'`. In `test/customers.test.ts`: `'an app nobody added is refused, and works soon after it is added'` (401 with code `unauthorized`, then add, then 200 without a restart), `'a machine user publishes only as its own app'`, `'an app that is registered again keeps its customer'`, `'the database refuses a notification for an app that does not exist'`.
+- [x] **Step 2: Run them, see them fail** for missing tables.
+- [x] **Step 3: Schema and migration.** `npm run db:generate -w notify-service -- --name customers`.
+- [x] **Step 4: Implement.** `Publishers.appFor` asks `appOfPublisher` and caches only a found app, for 60 seconds; its warning for an unknown one says `Machine user <id> has notify:publish, but no app here is its. Add the app on the admin page`. `putTypes` and `putKeys` update the row instead of inserting it.
+- [x] **Step 5: Run all of `npm test` and `npm run test:db`.** Expected: all pass; the tests of `/v1` changed only in their setup.
+- [x] **Step 6: Commit** `Every app belongs to a customer`.
 
 ### Task 2: Accounts
 
@@ -163,10 +163,10 @@ class AccountsService {
 - `Secret` becomes `{ name: 'mail-password'; account: string; host: string; user: string } | { name: 'expo-token'; account: string }`.
 - `changed_at` is whole milliseconds and always later than the one before, so a `Date` compares exactly.
 
-- [ ] **Step 1: Write the failing tests.** Unit: `'a secret copied to another account does not open'`, `'keeps the password only for the same server, port and user'` (carry over every case of today's settings tests), `'a new Expo token needs no old one'`, `'the previous key still opens, and resealAll uses the new one'`, `'no account: off'`, `'a paused customer: paused, but a test still works'`. Database: `'refuses an app with another customer’s account, also with plain SQL'`, `'refuses a mail account for push, also with plain SQL'`, `'an account in use can not be removed'`, `'every route answers 404 for an account or app of another customer'` (loop over a table of routes; Task 3 adds those for tests), `'no answer holds a secret'` (search the bodies of all GET routes for the password and the token), `'refuses every route without notify:admin and every change from another origin'`.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement** service, routes and history filter. State of an account: `unreadable` when `unreadable_of = changed_at`; results older than `changed_at` don't count (keep `resultsCount`'s rule).
-- [ ] **Step 4: Run all checks. Commit** `Accounts that belong to a customer`.
+- [x] **Step 1: Write the failing tests.** Unit: `'a secret copied to another account does not open'`, `'keeps the password only for the same server, port and user'` (carry over every case of today's settings tests), `'a new Expo token needs no old one'`, `'the previous key still opens, and resealAll uses the new one'`, `'no account: off'`, `'a paused customer: paused, but a test still works'`. Database: `'refuses an app with another customer’s account, also with plain SQL'`, `'refuses a mail account for push, also with plain SQL'`, `'an account in use can not be removed'`, `'every route answers 404 for an account or app of another customer'` (loop over a table of routes; Task 3 adds those for tests), `'no answer holds a secret'` (search the bodies of all GET routes for the password and the token), `'refuses every route without notify:admin and every change from another origin'`.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement** service, routes and history filter. State of an account: `unreadable` when `unreadable_of = changed_at`; results older than `changed_at` don't count (keep `resultsCount`'s rule).
+- [x] **Step 4: Run all checks. Commit** `Accounts that belong to a customer`.
 
 ### Task 3: Send with the app's account
 
@@ -182,11 +182,11 @@ class AccountsService {
 - `TestJob` becomes `{ logId: string; customerId: string; accountId: string }`. The worker looks the account up again and answers `channel-off` when it is gone or not that customer's.
 - `startService(role, shared, expo, smtp, …)` keeps its parameters: with a fake Expo or mail server it adds an account to customer `Test` and both apps use it.
 
-- [ ] **Step 1: Write the failing tests:** `'two customers: each one’s push goes out with its own token, and each email through its own server'`; `'no account: nothing goes out through the other customer’s'`; `'a push sent before the app changed its account has its receipt asked for with the old token'`; `'one account with a refused token does not stop the other accounts’ receipts'`; `'the sweep marks nobody in an app without a working mail account, and they get their news once there is one'`; `'a paused customer: the bell fills, nothing is sent, and after resuming a digest still says it'`; `'counts each app by itself: one that fails does not stop the others'`; `'an old job’s result does not speak for a changed account'` (from today's tests); `'every test route answers 404 for another customer’s test'`; in `config.spec.ts` `'the worker does not start without its key, its address or the unsubscribe secret'`, naming all that are missing at once.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement.** The account id is saved with each push when it is sent, and receipts are read per account. An account whose secret can't be opened is left out, and its receipts are asked again next time. `sweep()` goes app by app over those with email on. `countDays(db, today, app)` runs per app in its own transaction. Each of the three loops catches, logs and goes on, and fails its job at the end if any part failed.
-- [ ] **Step 4: Remove the old way.** Move the tests that say what a channel sends with to accounts, and keep what they check. Then search the repository for every removed name: only plans, ADRs, old migrations and texts that Task 6 changes may still have them.
-- [ ] **Step 5: Run all checks. Commit** `Each app sends with its customer's account`.
+- [x] **Step 1: Write the failing tests:** `'two customers: each one’s push goes out with its own token, and each email through its own server'`; `'no account: nothing goes out through the other customer’s'`; `'a push sent before the app changed its account has its receipt asked for with the old token'`; `'one account with a refused token does not stop the other accounts’ receipts'`; `'the sweep marks nobody in an app without a working mail account, and they get their news once there is one'`; `'a paused customer: the bell fills, nothing is sent, and after resuming a digest still says it'`; `'counts each app by itself: one that fails does not stop the others'`; `'an old job’s result does not speak for a changed account'` (from today's tests); `'every test route answers 404 for another customer’s test'`; in `config.spec.ts` `'the worker does not start without its key, its address or the unsubscribe secret'`, naming all that are missing at once.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement.** The account id is saved with each push when it is sent, and receipts are read per account. An account whose secret can't be opened is left out, and its receipts are asked again next time. `sweep()` goes app by app over those with email on. `countDays(db, today, app)` runs per app in its own transaction. Each of the three loops catches, logs and goes on, and fails its job at the end if any part failed.
+- [x] **Step 4: Remove the old way.** Move the tests that say what a channel sends with to accounts, and keep what they check. Then search the repository for every removed name: only plans, ADRs, old migrations and texts that Task 6 changes may still have them.
+- [x] **Step 5: Run all checks. Commit** `Each app sends with its customer's account`.
 
 ### Task 4: One customer can't slow down another
 
@@ -196,15 +196,15 @@ class AccountsService {
 
 **Interfaces:**
 - `ONE_BY_ONE` becomes `ONE_PER_CUSTOMER`: `batchSize: 1, localConcurrency: 4, groupConcurrency: 1`, the rest as today. Every job of these queues is sent with `group: { id: customerId }`.
-- `Smtp` takes `{ answerMs, totalMs }`: 45 and 60 seconds for a digest, 20 and 25 for a test (the page waits 30). `within()` moves into it. Over the time: `mail-unreachable`, and the connection is closed.
-- `AccountStatus.failed(accountId, settingsAt, code, { rest: boolean })` sets `rest_until = now() + least(15 min, greatest(30 s, now() - failing_since))`. `worked()` and a changed account clear it. `AccountStatus.isResting(accountId, settingsAt): Promise<boolean>`.
-- `rest: true` only for an `SmtpError` with `mail-unreachable` or `mail-login-refused`, and an `ExpoError` with `retry`. Never for what Expo says of single messages.
+- `Smtp` takes `{ answerMs, totalMs }`: 45 and 60 seconds for a digest, 20 and 25 for a test (the page waits 60). `within()` moves into it. Over the time: `mail-unreachable`, and the connection is closed.
+- `AccountStatus.failed(accountId, settingsAt, code, { restAtMostSeconds?: number })` sets `rest_until = now() + least(restAtMostSeconds, greatest(30 s, now() - failing_since))`: 15 minutes for mail, 60 seconds for push. `worked()` and a changed account clear it. `AccountStatus.restReason(accountId, settingsAt): Promise<string | null>`, the failure's code while it rests.
+- A rest only for an `SmtpError` with `mail-unreachable` or `mail-login-refused`, and an `ExpoError` with `retry`. Never for what Expo says of single messages.
 
-- [ ] **Step 1: Write the failing tests:** `'two customers with hanging mail servers and full queues: a third’s email and push arrive within 5 seconds'`; `'one customer never has two jobs of a queue at once, also with two workers'`; `'a resting account is not asked, and is asked again after the rest'` (move `rest_until` back in the database, don't wait); `'a test asks a resting account, and success ends the rest'`; `'a missing iPhone key does not rest the account: Android goes on'`; `'a mail server that never answers is given up after the total time'` (a short time in the test).
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement. A resting account's job throws** an error of its own that is logged as a warning without a stack.
-- [ ] **Step 4: Count the connections.** With four queues of four places plus the dead ones, a worker must stay within `DATABASE_POOL_MAX` 10 and pg-boss's 5: no code may wait for a second connection while it holds one. State in the report how this was checked.
-- [ ] **Step 5: Run all checks. Commit** `One customer's trouble stays with that customer`.
+- [x] **Step 1: Write the failing tests:** `'two customers with hanging mail servers and full queues: a third’s email and push arrive within 5 seconds'`; `'one customer never has two jobs of a queue at once, also with two workers'`; `'a resting account is not asked, and is asked again after the rest'` (move `rest_until` back in the database, don't wait); `'a test asks a resting account, and success ends the rest'`; `'a missing iPhone key does not rest the account: Android goes on'`; `'a mail server that never answers is given up after the total time'` (a short time in the test).
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement. A resting account's job throws** an error of its own that is logged as a warning without a stack.
+- [x] **Step 4: Count the connections.** With four queues of four places plus the dead ones, a worker must stay within `DATABASE_POOL_MAX` 10 and pg-boss's 5: no code may wait for a second connection while it holds one. State in the report how this was checked.
+- [x] **Step 5: Run all checks. Commit** `One customer's trouble stays with that customer`.
 
 ### Task 5: The Customers page
 
@@ -215,11 +215,11 @@ Look and layout: [mockup.html](customers/mockup.html), views `#customers`, `#cus
 - Modify: `admin/src/app.tsx`, `address.ts` (`/`, `/customers/<id>`, `/history`), `api.ts`, `words.ts`, `service/src/admin/page.ts` if it lists paths, `service/test/browser/admin-page.test.ts`
 - Task 3 removed `admin/src/overview/`, `admin/src/settings/` and their browser tests. Take what is reused from `git show docs/customers-design:<path>`.
 
-- [ ] **Step 1: Write the failing browser tests:** `'add a customer, an app and a mail account, send a test, and choose the account for the app'`; `'a failing account is on top of the list, with its customer and what to do'`; `'a wrong field is marked and gets the focus, and what was typed stays'`; `'the login ends while a form is open: it stays, and signing in is offered'`; `'an account in use can not be removed, and the page says which apps use it'`; `'pausing asks first and says what stops'`; `'the worker does not answer a test: said after 30 seconds'`; `'the back button and a bookmarked customer work'`; `'no customers yet: says what to do first'`; axe and no sideways scrolling on every view at 390 and 1280 px, light and dark; everything by keyboard.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement.** Before an app is added the page says that its name can't be changed later, and where the machine user's id comes from (`quarantine machine list --json`).
-- [ ] **Step 4: Compare each view with the mockup** at both widths with screenshots, and fix what differs without a reason.
-- [ ] **Step 5: Run all checks. Commit** `The Customers page`.
+- [x] **Step 1: Write the failing browser tests:** `'add a customer, an app and a mail account, send a test, and choose the account for the app'`; `'a failing account is on top of the list, with its customer and what to do'`; `'a wrong field is marked and gets the focus, and what was typed stays'`; `'the login ends while a form is open: it stays, and signing in is offered'`; `'an account in use can not be removed, and the page says which apps use it'`; `'pausing asks first and says what stops'`; `'the worker does not answer a test: said after 60 seconds'`; `'the back button and a bookmarked customer work'`; `'no customers yet: says what to do first'`; axe and no sideways scrolling on every view at 390 and 1280 px, light and dark; everything by keyboard.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement.** Before an app is added the page says that its name can't be changed later, and where the machine user's id comes from (`quarantine machine list --json`).
+- [x] **Step 4: Compare each view with the mockup** at both widths with screenshots, and fix what differs without a reason.
+- [x] **Step 5: Run all checks. Commit** `The Customers page`.
 
 ### Task 6: Documents and version 0.6.0
 
@@ -227,9 +227,9 @@ Look and layout: [mockup.html](customers/mockup.html), views `#customers`, `#cus
 - Modify: `README.md`, `docs/ROADMAP.md` (the parts of the design replace A-4 to A-6), `.ai/project/profile.md` (sections 2, 3, 4 and 8), `service/.env.example`, the version in the four `package.json` files and the lock file
 - Create: ADRs `0006-customers-inside-one-notify.md`, `0007-no-customer-column.md`, `0008-accounts-only-on-the-page.md` (replaces that part of 0005, which gets a line that says so)
 
-- [ ] **Step 1: Write them.** The README's set-up steps start with adding a customer.
-- [ ] **Step 2: The published client.** Build `packages/client` from tag `v0.5.0` in a folder outside the repository and run it against the new service: register types and keys, publish, publish again with the same key, delete a recipient. Write the commands and the answers in the report.
-- [ ] **Step 3: Run all checks and build the image. Commit** `Version 0.6.0`.
+- [x] **Step 1: Write them.** The README's set-up steps start with adding a customer.
+- [x] **Step 2: The published client.** Build `packages/client` from tag `v0.5.0` in a folder outside the repository and run it against the new service: register types and keys, publish, publish again with the same key, delete a recipient. Write the commands and the answers in the report.
+- [x] **Step 3: Run all checks and build the image. Commit** `Version 0.6.0`.
 
 ### Task 7: The platform
 

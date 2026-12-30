@@ -2,7 +2,8 @@
 // Services never throw HTTP errors (SVC-05); the error filter turns these
 // into answers. Codes are written with dashes, like Wishora's.
 
-export type NotifyErrorKind = 'invalid' | 'forbidden' | 'not-found';
+// not-yet: the same request will work a little later.
+export type NotifyErrorKind = 'invalid' | 'forbidden' | 'not-found' | 'not-yet';
 
 export interface ErrorDetail {
   path: string;

@@ -19,13 +19,13 @@ interface Introspection {
 }
 
 // Which app a machine user's bearer token may publish as, or null. The token
-// is checked with Zitadel (token introspection with notify's own client), so
-// a revoked token stops working within a minute. Only a found app is kept, so
-// one that was just added works at its next request.
+// is checked with Zitadel (token introspection with notify's own client).
+// Only that answer is kept, for a minute at most: whose app it is can change
+// at any time, and keys or types in another customer's app would be a leak.
 @Injectable()
 export class Publishers {
   private readonly logger = new Logger('Publishers');
-  private readonly cache = new Map<string, { app: string; until: number }>();
+  private readonly cache = new Map<string, { publisherId: string; until: number }>();
 
   constructor(
     @Inject(CONFIG) private readonly config: Config,
@@ -33,26 +33,33 @@ export class Publishers {
   ) {}
 
   async appFor(token: string): Promise<string | null> {
+    const publisherId = await this.publisherOf(token);
+    if (!publisherId) return null;
+    // Asked last, so that a slow answer from Zitadel can't make it old.
+    const app = await this.apps.appOfPublisher(publisherId);
+    if (!app) {
+      // An id, not personal data: the owner needs it to add the app.
+      this.logger.warn(
+        `Machine user ${publisherId} has ${PUBLISH_ROLE}, but no app here is its. Add the app on the admin page`,
+      );
+    }
+    return app;
+  }
+
+  // The machine user this token belongs to, if it may publish at all.
+  private async publisherOf(token: string): Promise<string | null> {
     const key = createHash('sha256').update(token).digest('base64url');
     const cached = this.cache.get(key);
-    if (cached && cached.until > Date.now()) return cached.app;
+    if (cached && cached.until > Date.now()) return cached.publisherId;
     this.cache.delete(key);
 
     const claims = await this.introspect(token);
     const projectId = this.config.oidc?.projectId ?? '';
     if (!claims?.active || typeof claims.sub !== 'string' || !forProject(claims, projectId)) return null;
-    const app = await this.apps.appOfPublisher(claims.sub);
-    if (!app) {
-      // An id, not personal data: the owner needs it to add the app.
-      this.logger.warn(
-        `Machine user ${claims.sub} has ${PUBLISH_ROLE}, but no app here is its. Add the app on the admin page`,
-      );
-      return null;
-    }
     const expires = typeof claims.exp === 'number' ? claims.exp * 1000 : Date.now() + CACHE_MS;
     if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string);
-    this.cache.set(key, { app, until: Math.min(expires, Date.now() + CACHE_MS) });
-    return app;
+    this.cache.set(key, { publisherId: claims.sub, until: Math.min(expires, Date.now() + CACHE_MS) });
+    return claims.sub;
   }
 
   // Null when Zitadel can't be asked: the request is refused, never let in.

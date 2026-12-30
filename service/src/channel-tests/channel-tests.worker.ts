@@ -11,7 +11,8 @@ import { type MailTimes, Smtp, SmtpError } from '../email/smtp.js';
 import { BOSS, type Boss, CHANNEL_TEST, ONE_PER_CUSTOMER } from '../jobs/jobs.module.js';
 import type { TestJob, TestResult } from './channel-tests.service.js';
 
-// Less than a digest gets: the admin's page waits 30 seconds.
+// Less than a digest gets: the admin's page waits 60 seconds, and another
+// test of the same customer may have to end first.
 const MAIL_TIMES: MailTimes = { answerMs: 20_000, totalMs: 25_000 };
 
 // One test with the account as it is now, and since when that is so.

@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { AccountsService } from '../src/accounts/accounts.service.js';
 import { CustomersService } from '../src/customers/customers.service.js';
 import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
-import { adminLog, apps, eventTypes, notifications } from '../src/db/schema.js';
+import { adminLog, apps, eventTypes, idempotencyKeys, notifications } from '../src/db/schema.js';
 import { seedCustomer } from './support/customers.js';
 import { AppKey, call, type Harness, PUBLISHERS, startService, WISHORA_TYPES } from './support/harness.js';
 
@@ -70,6 +71,52 @@ describe('customers and their apps', () => {
       });
     expect((await publish('wishora')).status).toBe(403);
     expect((await publish('termini')).status).toBe(202);
+  });
+
+  // Keys that land in the wrong app let the other customer sign in its people.
+  it('a machine user moved to another customer’s app works for that one at once, and no longer for the first', async () => {
+    const first = await seedCustomer(database, { name: 'From', apps: [{ app: 'from', publisherId: '700' }] });
+    const second = await seedCustomer(database, { name: 'To', apps: [{ app: 'to', publisherId: '701' }] });
+    const bearer = service.zitadel.machineToken('700');
+    const putKeys = (key: AppKey) => call(service.url, 'PUT', '/v1/keys', { bearer, body: { keys: [key.publicJwk] } });
+    const publish = (app: string, idempotencyKey: string) =>
+      call(service.url, 'POST', '/v1/events', {
+        bearer,
+        body: { app, type: `only.${app}`, recipients: [{ sub: 'ana' }], idempotencyKey, href: '/' },
+      });
+    const give = (customerId: string, app: string, publisherId: string) =>
+      service.app.get(AccountsService).changeApp(by, customerId, app, { publisherId });
+    const stored = async (app: string) => ({
+      app: await database.db.select().from(apps).where(eq(apps.app, app)),
+      types: await database.db.select().from(eventTypes).where(eq(eventTypes.app, app)),
+      events: await database.db.$count(idempotencyKeys, eq(idempotencyKeys.app, app)),
+    });
+    const [oldKey, newKey] = await Promise.all([AppKey.create(), AppKey.create()]);
+    const asked = service.zitadel.calls;
+    expect((await putTypes(bearer, oneType('only.from'))).status).toBe(200);
+    expect((await putKeys(oldKey)).status).toBe(200);
+    expect((await publish('from', 'before')).status).toBe(202);
+
+    await give(first, 'from', '702');
+    const left = await stored('from');
+    // Nobody's for a moment: the token is still good, but for no app.
+    const warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const refused = await putKeys(newKey);
+    warned.mockRestore();
+    expect(refused).toMatchObject({ status: 401, body: { code: 'unauthorized' } });
+
+    await give(second, 'to', '700');
+    expect((await putKeys(newKey)).status).toBe(200);
+    expect((await putTypes(bearer, oneType('only.to'))).status).toBe(200);
+    expect((await publish('to', 'after')).status).toBe(202);
+    expect(await publish('from', 'after')).toMatchObject({ status: 403, body: { code: 'app-mismatch' } });
+    expect(await stored('to')).toMatchObject({
+      app: [{ publicKeys: [{ kid: newKey.kid }] }],
+      types: [{ type: 'only.to' }],
+      events: 1,
+    });
+    expect(await stored('from')).toEqual(left);
+    expect(service.zitadel.calls - asked).toBe(1);
   });
 
   it('an app that is registered again keeps its customer', async () => {

@@ -1,6 +1,6 @@
 # 0005. The admin page is a third role, and secrets entered there are kept encrypted in Postgres
 
-- **Status:** Accepted
+- **Status:** Accepted. Its last consequence, that the variables keep working, is replaced by [0008](0008-accounts-only-on-the-page.md)
 - **Date:** 2026-12-29
 - **Deciders:** project owner
 

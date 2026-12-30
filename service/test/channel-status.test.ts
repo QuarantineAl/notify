@@ -125,6 +125,7 @@ describe('how the accounts, the bells and the worker are doing', () => {
     params: {},
     collapseKey: null,
     once: false,
+    channels: { inApp: true, push: false, digest: false },
     ...more,
   });
 

@@ -82,7 +82,6 @@ export class CustomersService {
     });
   }
 
-  // The old machine user is let in for up to a minute more (Publishers).
   // Takes the caller's `db`: the app's accounts may change with it.
   async changePublisher(db: Db, by: By, id: string, app: string, publisherId: string): Promise<void> {
     if (!(await refusing(REFUSALS, () => this.apps.changePublisher(db, id, app, publisherId)))) return;

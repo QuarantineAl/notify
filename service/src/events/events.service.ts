@@ -31,8 +31,7 @@ export class EventsService {
       throw new NotifyError('forbidden', 'app-mismatch', `This machine user publishes as ${callerApp}`);
     }
     const type = await this.apps.eventType(event.app, event.type);
-    if (!type)
-      throw new NotifyError('invalid', 'unknown-type', `No type ${event.type}; register it with PUT /v1/types`);
+    if (!type) throw await this.withoutType(event);
 
     const params = paramsValidator(type.paramsSchema).safeParse(event.params);
     if (!params.success) {
@@ -95,5 +94,15 @@ export class EventsService {
       await this.boss.send(FAN_OUT, job, { db: executor, group, deleteAfterSeconds: DONE_JOB_SECONDS });
       return { eventId: row.id, duplicate: false };
     });
+  }
+
+  // A new app's events can come before its types do. They must wait for them:
+  // a relay never sends again what was refused for good. The same when the
+  // types arrived just after they were looked for.
+  private async withoutType({ app, type }: PostEvent): Promise<NotifyError> {
+    const known = await this.apps.channels(app);
+    return !known.length || known.some((one) => one.type === type)
+      ? new NotifyError('not-yet', 'no-types-yet', 'This app has no types yet; send them with PUT /v1/types first')
+      : new NotifyError('invalid', 'unknown-type', `No type ${type}; register it with PUT /v1/types`);
   }
 }
