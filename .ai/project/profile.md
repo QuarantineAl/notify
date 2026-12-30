@@ -24,7 +24,7 @@ Versions installed are read from `package-lock.json`.
 | Tokens | `jose` (app tokens, and the ID tokens of admins); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
 | Email | nodemailer (accepted with the design) | 10.6.1 | `service/src/email/smtp.ts` |
 | Input checks | zod, through Nest's `StandardSchemaValidationPipe` (`@Body({ schema })`) | 4.6.7 | `service/src/**/*.contract.ts` |
-| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.7.0, one version with the service | `packages/client/`, `packages/react/` |
+| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.8.0, one version with the service | `packages/client/`, `packages/react/` |
 | Admin page | React, built by Vite into plain files; only those are in the image ([0005](decisions/0005-admin-page-as-a-third-role.md)) | React 19.3.1, Vite 8.4.6 | `admin/`, served by `service/src/admin/page.ts` |
 | Admin page tests | Playwright (Chromium) with axe-core, run by Vitest against the whole service | Playwright 1.66.1, axe-core 4.14.1 | `service/test/browser/` |
 | React package tests | Testing Library, jsdom | @testing-library/react 16.3.3, jsdom 31.3.0 | `packages/react/` |
