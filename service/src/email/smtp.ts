@@ -106,7 +106,7 @@ export class Smtp {
     }
   }
 
-  // Where to connect to. For a customer's own server that is the very address
+  // Where to connect to. Unless it may be private, that is the very address
   // that was checked: nodemailer looks nothing up when it gets a number.
   private async server(): Promise<Server> {
     const { host, privateAllowed } = this.config;

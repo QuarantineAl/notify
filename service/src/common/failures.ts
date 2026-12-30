@@ -24,7 +24,7 @@ export const FAILURES: Record<string, Failure> = {
   },
   'mail-address-private': {
     meaning:
-      'The mail server has a private address, so notify does not connect to it. Enter one that can be reached from the internet.',
+      "The mail server has a private address, so notify does not connect to it. Enter one that can be reached from the internet. If it should be private, notify's team has to save it again.",
     channelDown: true,
   },
   'mail-unconfirmed': {

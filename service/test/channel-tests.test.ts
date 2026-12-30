@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import tls from 'node:tls';
 import { eq, sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ import {
   startService,
 } from './support/harness.js';
 import { captureLogs } from './support/logs.js';
-import { fakeNetwork } from './support/network.js';
+import { certificateFor, type FakeNetwork, fakeNetwork } from './support/network.js';
 
 // As the platform runs it: admin asks, the worker tests.
 describe('the tests an admin can start', () => {
@@ -228,29 +229,70 @@ describe('the tests an admin can start', () => {
     expect(smtp.mails).toEqual([]);
   });
 
-  // Saved at a public address by a customer's manager, and then the name moves
-  // to where the fake mail server is: inside.
-  it('a name that turns private after saving is not connected to', async () => {
-    const network = fakeNetwork({ 'smtp.example.test': ['8.8.8.8'] });
+  describe('with a mail server whose name moves', () => {
+    const HOST = 'smtp.example.test';
+    const owner: By = { admin: { id: 'admin-1', email: OWNER, isOwner: true }, requestId: 'r' };
     const manager: By = { admin: { id: '77', email: 'ana@bistro.test', isOwner: false }, requestId: 'r' };
+    // Every CA that is trusted without this test's.
+    const trusted = tls.getCACertificates('default');
+    let network: FakeNetwork;
     // Not over HTTP, which takes only the usual ports.
-    const moved = {
-      provider: 'smtp',
-      name: 'Mail server',
-      host: 'smtp.example.test',
-      port: smtp.port,
-      from: 'mail@example.test',
-      ...MAIL_LOGIN,
-    } as PutAccount;
-    await admin.app.get(AccountsService).change(manager, accounts.customerId, ids.email, moved);
-    network.names['smtp.example.test'] = ['127.0.0.1'];
-    const opened = smtp.opened;
-    const logs = captureLogs();
-    expect(await run('email')).toMatchObject({ code: 'mail-address-private' });
-    expect(await account('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-address-private' } });
-    expect(smtp.opened).toBe(opened);
-    expect(network.connections).toEqual([]);
-    expect(logs()).not.toContain('127.0.0.1');
+    const save = (by: By) =>
+      admin.app.get(AccountsService).change(by, accounts.customerId, ids.email, {
+        provider: 'smtp',
+        name: 'Mail server',
+        host: HOST,
+        port: smtp.port,
+        from: 'mail@example.test',
+        ...MAIL_LOGIN,
+      } as PutAccount);
+
+    beforeEach(() => {
+      network = fakeNetwork({ [HOST]: ['8.8.8.8'] });
+      smtp.certificate = certificateFor(`DNS:${HOST}`);
+      tls.setDefaultCACertificates([smtp.certificate.cert]);
+    });
+
+    afterEach(() => {
+      smtp.certificate = null;
+      tls.setDefaultCACertificates(trusted);
+    });
+
+    // The fake mail server is inside: at 127.0.0.1.
+    it.each([
+      ['a manager', manager],
+      ['the owner', owner],
+    ])('a name that turns private after saving is not connected to (saved by %s)', async (_who, by) => {
+      await save(by);
+      expect(await run('email')).toMatchObject({ code: null });
+      expect(network.connections).toEqual(['8.8.8.8']);
+      network.names[HOST] = ['127.0.0.1'];
+      const opened = smtp.opened;
+      const logs = captureLogs();
+      expect(await run('email')).toMatchObject({ code: 'mail-address-private' });
+      expect(await account('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-address-private' } });
+      expect(smtp.opened).toBe(opened);
+      expect(network.connections).toEqual(['8.8.8.8']);
+      expect(logs()).not.toContain('127.0.0.1');
+    });
+
+    it('the owner adds a private one, and it works', async () => {
+      network.names[HOST] = ['127.0.0.1'];
+      await save(owner);
+      expect(await run('email')).toMatchObject({ code: null });
+      expect(smtp.mails).toHaveLength(1);
+    });
+
+    it('it works once the owner saves a manager’s server again after its name became private', async () => {
+      await save(manager);
+      network.names[HOST] = ['127.0.0.1'];
+      captureLogs();
+      expect(await run('email')).toMatchObject({ code: 'mail-address-private' });
+      await save(owner);
+      expect(await account('email')).toMatchObject({ state: 'untested' });
+      expect(await run('email')).toMatchObject({ code: null });
+      expect(smtp.mails).toHaveLength(1);
+    });
   });
 
   describe('of another customer', () => {

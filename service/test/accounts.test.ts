@@ -370,9 +370,9 @@ describe('customers and their accounts on the admin page', () => {
     const addAs = (bearer: string, host: string) =>
       send('POST', `${CUSTOMERS}/${one}/accounts`, { ...MAIL, host }, bearer);
     const refused = {
-      status: 400,
+      status: 422,
       body: {
-        statusCode: 400,
+        statusCode: 422,
         code: 'private-address',
         message: 'The mail server has a private address',
         errors: [
@@ -385,7 +385,14 @@ describe('customers and their accounts on the admin page', () => {
     };
 
     beforeEach(async () => {
-      network = fakeNetwork({ 'smtp.example.test': ['8.8.8.8'], 'inside.example.test': ['8.8.8.8', '10.0.0.7'] });
+      network = fakeNetwork({
+        'smtp.example.test': ['8.8.8.8'],
+        'inside.example.test': ['8.8.8.8', '10.0.0.7'],
+        // What the system makes of other ways to write 127.0.0.1.
+        '127.1': ['127.0.0.1'],
+        '2130706433': ['127.0.0.1'],
+        '127.0.0.1.': ['127.0.0.1'],
+      });
       await database.db.insert(members).values({ customerId: one, userId: MANAGER, role: 'manager' });
       manager = await service.zitadel.loginToken(MANAGER, { roles: ['notify:member'], email: 'ana@one.test' });
     });
@@ -394,25 +401,73 @@ describe('customers and their accounts on the admin page', () => {
       await database.db.delete(members);
     });
 
-    it.each(['10.0.0.7', '127.0.0.1', '::1', '::ffff:10.0.0.7', 'inside.example.test'])(
-      'a manager can not save a mail server with a private address, by number or by name (%s)',
-      async (host) => {
-        expect(await addAs(manager, host)).toStrictEqual(refused);
-        expect(await database.db.$count(accounts)).toBe(0);
-        const id = (await addAs(manager, saved.host)).body.id as string;
-        const before = [await row(id), await database.db.$count(adminLog)];
-        expect(await send('PUT', path(id), { ...MAIL, host }, manager)).toStrictEqual(refused);
-        // It is said also before the password is asked for again.
-        expect(await send('PUT', path(id), { ...saved, host }, manager)).toStrictEqual(refused);
-        expect([await row(id), await database.db.$count(adminLog)]).toEqual(before);
-      },
-    );
+    it.each([
+      '10.0.0.7',
+      '127.0.0.1',
+      '::1',
+      '::ffff:10.0.0.7',
+      '127.1',
+      '2130706433',
+      '127.0.0.1.',
+      'inside.example.test',
+    ])('a manager can not save a mail server with a private address, by number or by name (%s)', async (host) => {
+      expect(await addAs(manager, host)).toStrictEqual(refused);
+      expect(await database.db.$count(accounts)).toBe(0);
+      const id = (await addAs(manager, saved.host)).body.id as string;
+      const before = [await row(id), await database.db.$count(adminLog)];
+      expect(await send('PUT', path(id), { ...MAIL, host }, manager)).toStrictEqual(refused);
+      // It is said also before the password is asked for again.
+      expect(await send('PUT', path(id), { ...saved, host }, manager)).toStrictEqual(refused);
+      expect([await row(id), await database.db.$count(adminLog)]).toEqual(before);
+    });
 
     it.each(['10.0.0.7', 'inside.example.test'])('the owner can (%s)', async (host) => {
       const { status, body } = await addAs(login, host);
       expect(status).toBe(201);
       expect(await row(body.id)).toMatchObject({ privateAllowed: true, settings: { host } });
-      expect(network.lookups).toEqual([]);
+    });
+
+    // Or else its name could be pointed into our network later.
+    it.each(['smtp.example.test', '8.8.8.8', 'smtp.unknown.test'])(
+      'the owner’s own is allowed no private address when it has none now (%s)',
+      async (host) => {
+        const { body } = await addAs(login, host);
+        expect(await row(body.id)).toMatchObject({ privateAllowed: false });
+      },
+    );
+
+    it('the owner allows one by saving it again, and that is in the history', async () => {
+      const { id } = (await addAs(manager, saved.host)).body;
+      const before = await row(id);
+      await database.db.delete(adminLog);
+      network.names[saved.host] = ['10.0.0.7'];
+      // Not by the manager.
+      expect((await send('PUT', path(id), saved, manager)).status).toBe(204);
+      expect(await row(id)).toEqual(before);
+      expect((await send('PUT', path(id), saved)).status).toBe(204);
+      const after = await row(id);
+      expect(after).toMatchObject({ privateAllowed: true, settings: before.settings });
+      // So the worker asks it again at once.
+      expect(after.changedAt.getTime()).toBeGreaterThan(before.changedAt.getTime());
+      expect(await database.db.select().from(adminLog)).toMatchObject([{ action: 'changed', fields: ['host'] }]);
+    });
+
+    // As the rows of before 0.7.0 are.
+    it('the owner’s next save takes it back from a public server, and how it is doing still counts', async () => {
+      const { id } = (await addAs(login, saved.host)).body;
+      await database.db.update(accounts).set({ privateAllowed: true });
+      const before = await row(id);
+      expect((await send('PUT', path(id), saved)).status).toBe(204);
+      expect(await row(id)).toEqual({ ...before, privateAllowed: false });
+      expect(await database.db.$count(adminLog)).toBe(1);
+    });
+
+    it('an Expo account has no server to allow', async () => {
+      const id = await add(one, EXPO);
+      await database.db.update(accounts).set({ privateAllowed: true });
+      const before = await row(id);
+      expect((await send('PUT', path(id), { ...EXPO, accessToken: undefined })).status).toBe(204);
+      expect(await row(id)).toEqual(before);
     });
 
     it('a manager can save a name that can not be looked up: the worker checks it again', async () => {
@@ -442,7 +497,7 @@ describe('customers and their accounts on the admin page', () => {
       ['another host', { host: 'smtp.example.test' }],
       ['another port', { host: '8.8.8.8', port: 465 }],
     ])('a manager who changes its server makes it public only (%s)', async (_what, change) => {
-      const { id } = (await addAs(login, '8.8.8.8')).body;
+      const { id } = (await addAs(login, '10.0.0.7')).body;
       expect((await send('PUT', path(id), { ...MAIL, ...change }, manager)).status).toBe(204);
       expect(await row(id)).toMatchObject({ privateAllowed: false });
       // The owner's new password is no new server.

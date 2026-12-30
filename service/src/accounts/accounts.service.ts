@@ -182,11 +182,11 @@ export class AccountsService implements OnModuleInit {
   }
 
   async add(by: By, customerId: CustomerId, body: PostAccount): Promise<{ id: string }> {
-    const privateAllowed = by.admin.isOwner;
-    const isRefused = !privateAllowed && (await isPrivate(body));
+    // Asked before the transaction, which must not wait for a name's lookup.
+    const privateAllowed = await isPrivate(body);
     return this.save(async ({ db }) => {
       await this.customers.require(customerId, db);
-      if (isRefused) throw privateAddress();
+      if (privateAllowed && !by.admin.isOwner) throw privateAddress();
       const { name, provider } = body;
       const { channel, settings: schema, secretOf } = PROVIDERS[provider];
       const settings = schema.parse(body);
@@ -203,8 +203,7 @@ export class AccountsService implements OnModuleInit {
 
   // The secret stays when none is given and it still fits.
   async change(by: By, customerId: CustomerId, id: string, body: PutAccount): Promise<void> {
-    // Asked before the transaction, which must not wait for a name's lookup.
-    const isRefused = !by.admin.isOwner && (await isPrivate(body));
+    const isPrivateNow = await isPrivate(body);
     await this.save(async ({ db }) => {
       const account = await this.lock(db, customerId, id);
       if (account.provider !== body.provider) throw wrongChannel('provider');
@@ -219,9 +218,15 @@ export class AccountsService implements OnModuleInit {
       // Damaged ones are like none: all is new, and the secret is needed.
       const before = schema.safeParse(account.settings).data;
       const settings = schema.parse(body);
-      // The server the owner chose stays allowed while others change the rest.
       const sameServer = serverFields.every((field) => before?.[field] === settings[field]);
-      if (isRefused && !sameServer) throw privateAddress();
+      if (isPrivateNow && !sameServer && !by.admin.isOwner) throw privateAddress();
+      // The owner allows what is private at this moment, and no more: a public
+      // name can't be pointed into our network later. What they allowed stays
+      // while others change the rest.
+      const ownerDecides = by.admin.isOwner && body.provider === 'smtp';
+      const privateAllowed = ownerDecides ? isPrivateNow : sameServer && account.privateAllowed;
+      // Then the same server is tried again as if it were new.
+      const newlyAllowed = sameServer && privateAllowed && !account.privateAllowed;
       const savedSecret = this.open(account);
       const sameLogin = loginFields.every((field) => before?.[field] === settings[field]);
       const secret = secretIn(body) || (sameLogin ? savedSecret : null);
@@ -232,18 +237,19 @@ export class AccountsService implements OnModuleInit {
       }
       const changed = [
         ...Object.keys(settings).filter((field) => before?.[field] !== settings[field]),
+        ...(newlyAllowed ? ['host'] : []),
         ...(savedSecret === secret ? [] : [secretField]),
       ];
       const fields = [...(account.name === body.name ? [] : ['name']), ...changed];
-      if (!fields.length) return;
+      if (!fields.length && privateAllowed === account.privateAllowed) return;
       await db
         .update(accounts)
         .set({
           name: body.name,
+          privateAllowed,
           // Not for a new name alone: how the account is doing still counts.
           ...(changed.length && {
             settings,
-            ...(!sameServer && { privateAllowed: by.admin.isOwner }),
             ...this.seal(secretOf(id, settings), secret),
             // By the database's clock, and always after the last change, since
             // what is newer is told by it.
@@ -251,6 +257,7 @@ export class AccountsService implements OnModuleInit {
           }),
         })
         .where(eq(accounts.id, id));
+      if (!fields.length) return;
       await this.log.add(db, { ...by, customerId, subject: body.name, action: 'changed', object: 'account', fields });
     });
   }
@@ -392,8 +399,8 @@ function secretIn(body: PutAccount): string | undefined {
   return body.provider === 'smtp' ? body.password : body.accessToken;
 }
 
-// Whether the mail server is on our own network. A name that can't be looked
-// up now may be saved: the worker checks again before each connection.
+// Whether the mail server has a private address now. One that can't be looked
+// up counts as public: the worker checks again before each connection.
 async function isPrivate(body: PutAccount): Promise<boolean> {
   if (body.provider !== 'smtp') return false;
   try {
@@ -406,7 +413,7 @@ async function isPrivate(body: PutAccount): Promise<boolean> {
 
 function privateAddress(): NotifyError {
   const message = 'This server has a private address. Enter one that can be reached from the internet.';
-  return new NotifyError('wrong-value', 'private-address', 'The mail server has a private address', [
+  return new NotifyError('invalid', 'private-address', 'The mail server has a private address', [
     { path: 'host', message },
   ]);
 }

@@ -14,7 +14,6 @@ import { adminLog, members } from '../src/db/schema.js';
 import { MembersService } from '../src/members/members.service.js';
 import { seedCustomer } from './support/customers.js';
 import { adminRoutes, call, type Harness, PUBLIC_URL, routesAllowing, startService } from './support/harness.js';
-import { fakeNetwork } from './support/network.js';
 
 const API = '/admin/api';
 
@@ -162,8 +161,6 @@ describe('who may see what on the page', () => {
   }
 
   beforeAll(async () => {
-    // A manager's mail server is looked up when it is saved.
-    fakeNetwork();
     service = await startService('admin');
     database = service.app.get<Database>(DATABASE);
     alpha = await fillCustomer('alpha', '100');
@@ -171,7 +168,6 @@ describe('who may see what on the page', () => {
   });
 
   beforeEach(() => {
-    fakeNetwork();
     // The guard warns about each refusal.
     warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
   });

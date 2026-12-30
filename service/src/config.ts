@@ -51,8 +51,8 @@ export interface EmailConfig {
   login: { user: string; password: string };
   // The address emails come from; each app adds its own name.
   from: string;
-  // Whether it may be on our own network: the owner chose it. A customer's
-  // own server must be on the internet.
+  // Whether it may have a private address: it had one when the owner saved
+  // it. Any other server must be on the internet.
   privateAllowed: boolean;
 }
 

@@ -128,7 +128,7 @@ describe('AccountsService', () => {
             security: 'starttls',
             login: { user: 'mailer', password: PASSWORD },
             from: saved.from,
-            privateAllowed: true,
+            privateAllowed: false,
           },
         },
       };

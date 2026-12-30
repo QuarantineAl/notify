@@ -86,7 +86,10 @@ function systemLookup(host: string): Promise<LookupAddress[]> {
   return dns.lookup(host, { all: true });
 }
 
-// The system's lookup has no limit of its own.
+// The system's lookup has no limit of its own. Giving up doesn't stop it: it
+// keeps one of Node's four threads for such work until the system answers.
+// That is accepted: there are few accounts, and one that failed rests before
+// it is asked again.
 async function inTime<T>(answer: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const limit = new Promise<never>((_resolve, reject) => {

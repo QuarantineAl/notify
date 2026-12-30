@@ -28,15 +28,27 @@ export function fakeNetwork(names: FakeNetwork['names'] = {}): FakeNetwork {
     return found.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
   };
   vi.spyOn(dns.promises, 'lookup').mockImplementation((async (host: string) => find(host)) as never);
-  // nodemailer looks names up with these. It finds nothing, but is noticed.
-  for (const other of ['resolve4', 'resolve6', 'lookup'] as const) {
-    const real = dns[other] as (...all: unknown[]) => unknown;
-    vi.spyOn(dns, other).mockImplementation(((host: string, ...rest: unknown[]) => {
-      if (isThisMachine(host)) return real(host, ...rest);
-      network.lookups.push(host);
-      (rest.at(-1) as (error: Error) => void)(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }));
-    }) as never);
-  }
+  // nodemailer looks names up by itself with these, when it gets a name.
+  const answer = (family: number) =>
+    function (this: unknown, host: string, ...rest: unknown[]) {
+      const done = rest.at(-1) as (error: unknown, found?: string[]) => void;
+      try {
+        done(
+          null,
+          find(host).flatMap((one) => (one.family === family ? [one.address] : [])),
+        );
+      } catch (error) {
+        done(error);
+      }
+    } as never;
+  vi.spyOn(dns.Resolver.prototype, 'resolve4').mockImplementation(answer(4));
+  vi.spyOn(dns.Resolver.prototype, 'resolve6').mockImplementation(answer(6));
+  const { lookup } = dns as unknown as { lookup: (...all: unknown[]) => void };
+  vi.spyOn(dns, 'lookup').mockImplementation(((host: string, ...rest: unknown[]) => {
+    if (isThisMachine(host)) return lookup(host, ...rest);
+    network.lookups.push(host);
+    (rest.at(-1) as (error: Error) => void)(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }));
+  }) as never);
   const { connect } = Socket.prototype as unknown as { connect: (this: Socket, ...all: unknown[]) => Socket };
   vi.spyOn(Socket.prototype, 'connect').mockImplementation(function (this: Socket, ...all: unknown[]) {
     // Node calls it with a list of its own, and TLS with the options alone.
