@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs
 import { AccountsService, type SenderState } from '../accounts/accounts.service.js';
 import { AccountStatus } from '../channel-status/account-status.service.js';
 import { AccountResting } from '../channel-status/rest.js';
-import { failureOf } from '../common/failures.js';
+import { failureOf, GAVE_UP } from '../common/failures.js';
 import { and, eq, gt, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { Job } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
@@ -14,6 +14,7 @@ import { deliveries, devices, notifications } from '../db/schema.js';
 import { BOSS, type Boss, ONE_PER_CUSTOMER, PUSH, PUSH_DEAD, PUSH_RECEIPTS } from '../jobs/jobs.module.js';
 import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
+import { lostOnes } from '../statistics/waiting.js';
 import {
   ExpoError,
   ExpoPush,
@@ -89,12 +90,27 @@ export class PushWorker implements OnApplicationBootstrap {
 
   // The retries ran out. The code of a failed try stays: it says why.
   private async giveUp({ app, type, deliveryIds }: PushJob): Promise<void> {
-    const given = await this.database.db
+    const given = await this.endAsFailed(deliveryIds);
+    if (given) this.logger.error(`Gave up on ${given} push(es) of ${type} for ${app}`);
+  }
+
+  // Those that have no job any more. For the nightly clean-up.
+  async giveUpLost(): Promise<void> {
+    for (;;) {
+      const ids = await lostOnes(this.database.db, 'push');
+      if (!ids.length) return;
+      await this.endAsFailed(ids);
+      this.logger.error(`Gave up on ${ids.length} push(es) without a job`);
+    }
+  }
+
+  private async endAsFailed(ids: string[]): Promise<number> {
+    const ended = await this.database.db
       .update(deliveries)
-      .set({ status: 'failed', error: sql`coalesce(${deliveries.error}, 'gave-up')`, updatedAt: sql`now()` })
-      .where(and(inArray(deliveries.id, deliveryIds), eq(deliveries.status, 'pending')))
+      .set({ status: 'failed', error: sql`coalesce(${deliveries.error}, ${GAVE_UP})`, updatedAt: sql`now()` })
+      .where(and(inArray(deliveries.id, ids), eq(deliveries.status, 'pending')))
       .returning({ id: deliveries.id });
-    if (given.length) this.logger.error(`Gave up on ${given.length} push(es) of ${type} for ${app}`);
+    return ended.length;
   }
 
   // Safe to run again: only deliveries that still wait are sent (IDEM-05).

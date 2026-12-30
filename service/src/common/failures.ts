@@ -29,6 +29,10 @@ const APP_KEYS: Failure = {
 };
 const NO_ANSWER: Failure = { meaning: "Expo doesn't answer. notify tries again by itself.", channelDown: true };
 
+// All tries failed, and never because of the account: that would have left its
+// own code. So the fault is notify's.
+export const GAVE_UP = 'gave-up';
+
 export const FAILURES: Record<string, Failure> = {
   'mail-login-refused': {
     meaning: 'The mail server refused the user or the password.',
@@ -73,7 +77,7 @@ export const FAILURES: Record<string, Failure> = {
   unreachable: NO_ANSWER,
   // Stands for http-500, http-503 and so on.
   'http-5xx': NO_ANSWER,
-  'gave-up': { meaning: 'It was tried until the attempts ran out.', channelDown: false },
+  [GAVE_UP]: { meaning: 'It was tried until the attempts ran out.', channelDown: false },
   'event-failed': {
     meaning: 'An event could not be put in the bell.',
     forTeam: "Look in the worker's log.",

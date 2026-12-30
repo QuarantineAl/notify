@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, between, eq, inArray, lte, ne, sum } from 'drizzle-orm';
+import { brokenSince } from '../accounts/account-view.js';
 import { AccountsService } from '../accounts/accounts.service.js';
 import type { AccountView, Channel, Counts, DashboardQuery, DashboardView, Problem } from '../admin/admin.contract.js';
 import { AppsService } from '../apps/apps.service.js';
@@ -313,7 +314,7 @@ function daysFrom(from: string, days: number): string[] {
 }
 
 function problemOf(account: BrokenAccount, names: Map<string, string>): Problem & { kind: 'account' } {
-  const { id, name, customerId, channel, state, failure, lastSuccessAt, changedAt, usedBy } = account;
+  const { id, name, customerId, channel, state, failure, usedBy } = account;
   return {
     kind: 'account',
     customerId,
@@ -322,9 +323,7 @@ function problemOf(account: BrokenAccount, names: Map<string, string>): Problem 
     accountName: name,
     channel,
     code: state === 'unreadable' ? 'unreadable' : knownCode(failure?.code ?? ''),
-    // Nobody keeps since when a secret can't be opened. It could when the
-    // account last worked, or else when it was saved.
-    since: failure?.since ?? lastSuccessAt ?? changedAt,
+    since: brokenSince(account),
     apps: usedBy,
   };
 }

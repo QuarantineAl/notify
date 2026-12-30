@@ -5,11 +5,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AccountsService } from '../src/accounts/accounts.service.js';
 import { WorkerStatus } from '../src/channel-status/worker-status.service.js';
 import { CustomersService } from '../src/customers/customers.service.js';
-import type { PostgresDatabase } from '../src/db/database.js';
+import { PostgresDatabase } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { DigestWorker } from '../src/email/digest.worker.js';
 import { ChannelsHealth } from '../src/health/channels-health.service.js';
 import { BOSS, DIGEST, DIGEST_DEAD, FAN_OUT, FAN_OUT_DEAD, PUSH, PUSH_DEAD } from '../src/jobs/jobs.module.js';
+import { RetentionWorker } from '../src/retention/retention.worker.js';
 import { seedCustomer } from './support/customers.js';
 import { accountsOf, call, eventually, FakeSmtp, type Harness, MAIL_LOGIN, startService } from './support/harness.js';
 import { captureLogs } from './support/logs.js';
@@ -92,6 +93,14 @@ describe('GET /health/channels', () => {
   const get = () => call(service.url, 'GET', '/health/channels');
   const seenWorker = (at: Date) =>
     rows('insert into worker_status (seen_at) values ($1) on conflict (id) do update set seen_at = $1', [at]);
+  const counted = (at: Date | null) => rows('update worker_status set counted_at = $1', [at]);
+  const worked = (accountId: string, at: Date) =>
+    rows(
+      `insert into account_status (account_id, settings_at, last_success_at)
+       select id, changed_at, $2 from accounts where id = $1
+       on conflict (account_id) do update set last_success_at = $2, failing_since = null`,
+      [accountId, at],
+    );
   // As the worker writes it.
   const fail = (accountId: string, at: Date, since = at) =>
     rows(
@@ -123,6 +132,7 @@ describe('GET /health/channels', () => {
     await rows('delete from pgboss.job');
     await rows('update customers set removing_since = null, paused_at = null');
     await seenWorker(ago(0));
+    await counted(null);
   });
 
   afterEach(() => {
@@ -164,6 +174,53 @@ describe('GET /health/channels', () => {
     });
   });
 
+  describe('the hourly count', () => {
+    it('may be 3 hours old', async () => {
+      await counted(ago(3 * HOUR));
+      expect(await isFine()).toBe(true);
+      await counted(ago(3 * HOUR + 1));
+      expect(await isFine()).toBe(false);
+    });
+
+    it('is no problem of its own while no worker is there', async () => {
+      const logs = captureLogs();
+      await counted(ago(5 * HOUR));
+      await seenWorker(ago(5 * HOUR));
+      expect(await isFine()).toBe(false);
+      expect(logs()).toContain('No worker is there');
+      expect(logs()).not.toContain('counted');
+    });
+  });
+
+  describe('an account whose secret can not be opened', () => {
+    const unreadable = () =>
+      rows(
+        `insert into account_status (account_id, settings_at, unreadable_of)
+         select id, 'epoch', changed_at from accounts where id = $1`,
+        [mail],
+      );
+
+    it('counts at once, until it is saved again', async () => {
+      await unreadable();
+      expect(await isFine()).toBe(false);
+      await rows(`update account_status set unreadable_of = unreadable_of - interval '1 second'`);
+      expect(await isFine()).toBe(true);
+    });
+
+    it('does not count when no app uses it, or its customer is paused or being removed', async () => {
+      await unreadable();
+      await first.switchOff('email');
+      expect(await isFine()).toBe(true);
+      await first.saveMail({ port: 587 });
+      expect(await isFine()).toBe(false);
+      for (const column of ['paused_at', 'removing_since']) {
+        await rows(`update customers set ${column} = now() where id = $1`, [first.customerId]);
+        expect(await isFine()).toBe(true);
+        await rows(`update customers set ${column} = null`);
+      }
+    });
+  });
+
   describe('an event', () => {
     it.each(['created', 'retry', 'active'])('may be 10 minutes late for the bell: %s', async (state) => {
       const id = await addEvent(first.customerId, 'wishora', ago(10 * MINUTE), state);
@@ -191,9 +248,9 @@ describe('GET /health/channels', () => {
   });
 
   describe.each([
-    ['push', PUSH, PUSH_DEAD, addPush, (id: string) => ({ deliveryIds: [id] })],
-    ['daily email', DIGEST, DIGEST_DEAD, addDigest, (id: string) => ({ digestId: id })],
-  ] as const)('a %s', (what, queue, deadQueue, add, dataOf) => {
+    ['push', PUSH, PUSH_DEAD, 'deliveries', addPush, (id: string) => ({ deliveryIds: [id] })],
+    ['daily email', DIGEST, DIGEST_DEAD, 'digests', addDigest, (id: string) => ({ digestId: id })],
+  ] as const)('a %s', (what, queue, deadQueue, table, add, dataOf) => {
     const accountId = () => (what === 'push' ? push : mail);
     const otherAccountId = () => (what === 'push' ? mail : push);
     // One that waits, with its job.
@@ -243,6 +300,44 @@ describe('GET /health/channels', () => {
       // It still counts as failing, but nobody has asked it since.
       await fail(accountId(), ago(30 * MINUTE + 1), ago(5 * HOUR));
       expect(await isFine()).toBe(false);
+    });
+
+    it('is not late while its account works: it goes out one at a time', async () => {
+      await addWaiting(ago(HOUR));
+      await worked(accountId(), ago(30 * MINUTE));
+      expect(await isFine()).toBe(true);
+      await worked(accountId(), ago(30 * MINUTE + 1));
+      expect(await isFine()).toBe(false);
+    });
+
+    describe('that notify gave up', () => {
+      const addFailed = async (error: string, at: Date, app = 'wishora') => {
+        const id = await add(app, ago(5 * HOUR), 'failed');
+        await rows(`update ${table} set error = $2, updated_at = $3 where id = $1`, [id, error, at]);
+      };
+
+      it('counts for an hour, also when its account works', async () => {
+        await worked(accountId(), ago(0));
+        await addFailed('gave-up', ago(HOUR + 1));
+        expect(await isFine()).toBe(true);
+        await addFailed('gave-up', ago(HOUR));
+        expect(await isFine()).toBe(false);
+      });
+
+      it('does not count when its account was the reason', async () => {
+        await addFailed(what === 'push' ? 'unreachable' : 'mail-unreachable', ago(0));
+        expect(await isFine()).toBe(true);
+      });
+
+      it('does not count for a customer that is paused or being removed', async () => {
+        await addFailed('gave-up', ago(0), 'menuqr');
+        for (const column of ['paused_at', 'removing_since']) {
+          await rows(`update customers set ${column} = now() where id = $1`, [second.customerId]);
+          expect(await isFine()).toBe(true);
+          await rows(`update customers set ${column} = null`);
+        }
+        expect(await isFine()).toBe(false);
+      });
     });
 
     it('is not the matter of the other channel’s account', async () => {
@@ -347,10 +442,24 @@ describe('GET /health/channels', () => {
       await addEvent(second.customerId, 'menuqr', ago(HOUR));
       await addPush('menuqr', ago(HOUR));
       await addDigest('menuqr', ago(HOUR));
+      await addPush('menuqr', ago(HOUR), 'failed');
+      await addDigest('menuqr', ago(HOUR), 'failed');
+      for (const table of ['deliveries', 'digests'])
+        await rows(`update ${table} set error = 'gave-up', updated_at = $1 where status = 'failed'`, [ago(MINUTE)]);
+      const account = (await second.find('email'))!;
+      await rows(
+        `insert into account_status (account_id, settings_at, unreadable_of)
+         select id, 'epoch', changed_at from accounts where id = $1`,
+        [account.id],
+      );
       expect(await isFine()).toBe(false);
+      expect(logs()).toContain(`Pushes were given up, since ${ago(MINUTE).toISOString()}`);
+      expect(logs()).toContain(`Daily emails were given up, since ${ago(MINUTE).toISOString()}`);
+      expect(logs()).toContain(`The secret of an account can not be opened, since ${account.changedAt}`);
       expect(logs()).toContain(`No worker is there, since ${ago(HOUR).toISOString()}`);
       expect(logs()).toContain(`Events failed for good, since ${ago(MINUTE).toISOString()}`);
-      for (const secret of ['SECRET', 'menuqr', second.customerId, '@']) expect(logs()).not.toContain(secret);
+      for (const secret of ['SECRET', 'menuqr', second.customerId, account.id, '@'])
+        expect(logs()).not.toContain(secret);
     });
 
     it('a worker that never was has no time', async () => {
@@ -412,9 +521,11 @@ describe('GET /health/channels', () => {
       const health = fresh();
       await addPush('wishora', ago(HOUR));
       expect(await health.isFine()).toBe(false);
+      // Nobody listens there.
+      const nowhere = new PostgresDatabase({ ...service.database.config, port: 1 });
       const look = vi
         .spyOn(service.app.get<PostgresDatabase>(DATABASE), 'look')
-        .mockRejectedValue(new Error('connect ECONNREFUSED'));
+        .mockImplementation((ms, work) => nowhere.look(ms, work));
       vi.setSystemTime(NOW + 10_000);
       expect(await health.isFine()).toBe(false);
       look.mockRestore();
@@ -422,7 +533,47 @@ describe('GET /health/channels', () => {
       expect(await health.isFine()).toBe(false);
       expect(said.mock.calls.flat().filter((text) => String(text).startsWith('Pushes'))).toHaveLength(1);
       expect(over.mock.calls).toEqual([['Over: The database does not answer']]);
+      expect(said.mock.calls.flat().join()).toContain('ECONNREFUSED');
     });
+
+    it('is also one that ends the connection', async () => {
+      const logs = captureLogs();
+      vi.useRealTimers();
+      const release = await block();
+      try {
+        const answer = isFine();
+        await eventually(async () => (await connections()) === 1);
+        await eventually(
+          async () =>
+            (
+              await rows(
+                `select pg_terminate_backend(pid) from pg_stat_activity
+                 where datname = current_database() and application_name = 'notify-health' and wait_event_type = 'Lock'`,
+              )
+            ).length,
+        );
+        expect(await answer).toBe(false);
+      } finally {
+        await release();
+      }
+      expect(logs()).toContain('The database does not answer');
+    });
+  });
+
+  it('a check that fails for another reason does not blame the database', async () => {
+    const logs = captureLogs();
+    const health = fresh();
+    await rows('alter table digests rename to gone');
+    try {
+      expect(await health.isFine()).toBe(false);
+    } finally {
+      await rows('alter table gone rename to digests');
+    }
+    expect(logs()).toMatch(/The check could not be made, since .*"digests" does not exist/);
+    expect(logs()).not.toContain('The database does not answer');
+    vi.setSystemTime(NOW + 10_000);
+    expect(await health.isFine()).toBe(true);
+    expect(logs()).toContain('Over: The check could not be made');
   });
 });
 
@@ -432,7 +583,7 @@ describe('one customer’s mail server, seen by the health check', () => {
   let database: pg.Pool;
   let smtp: FakeSmtp;
   let first: Accounts;
-  const { rows, isFine, addJob, addDigest } = helpersOf(
+  const { rows, isFine, addJob, addPush, addDigest } = helpersOf(
     () => service,
     () => database,
   );
@@ -485,8 +636,8 @@ describe('one customer’s mail server, seen by the health check', () => {
     vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     smtp.silent = false;
     smtp.login = null;
-    await rows('truncate digests, notifications, email_addresses, account_status');
-    await rows(`delete from pgboss.job where name = 'digest'`);
+    await rows('truncate deliveries, digests, notifications, email_addresses, account_status');
+    await rows(`delete from pgboss.job where name in ('digest', 'push')`);
   });
 
   afterEach(() => {
@@ -525,5 +676,73 @@ describe('one customer’s mail server, seen by the health check', () => {
     // Its own queue is stuck: the server is the same, but nobody asks it.
     await rows(`update account_status set last_failure_at = last_failure_at - interval '31 minutes'`);
     expect(await isFine()).toBe(false);
+  });
+
+  it('an email that was given up: red when it was notify, green when it was the server', async () => {
+    const worker = service.app.get(DigestWorker);
+    const theirs = await addLate('wishora', first.customerId);
+    smtp.silent = true;
+    await expect(send(theirs)).rejects.toThrow('did not take or confirm');
+    await worker.giveUp(theirs);
+    expect(await rows('select status, error from digests')).toEqual([{ status: 'failed', error: 'mail-unreachable' }]);
+    expect(await isFine()).toBe(true);
+    await worker.giveUp(await addLate('wishora', first.customerId));
+    expect(await isFine()).toBe(false);
+  });
+
+  describe('the nightly clean-up', () => {
+    const DAY = 24 * HOUR;
+    const cleanUp = () => service.app.get(RetentionWorker).cleanUp();
+    const states = async (table: string) =>
+      Object.fromEntries(
+        (await rows(`select id, status, error from ${table}`)).map(({ id, status, error }) => [id, [status, error]]),
+      );
+    // The queue of pushes too stands still.
+    beforeAll(async () => {
+      await service.app.get<PgBoss>(BOSS).offWork(PUSH);
+    });
+
+    it.each([
+      ['deliveries', PUSH, addPush, (id: string) => ({ deliveryIds: [id] })],
+      ['digests', DIGEST, addDigest, (id: string) => ({ digestId: id })],
+    ] as const)('gives up what waits in %s for more than a day without a job', async (table, queue, add, dataOf) => {
+      const old = ago(DAY + MINUTE);
+      const lost = await add('wishora', old);
+      const lostWithReason = await add('wishora', old);
+      await rows(`update ${table} set error = 'DOWN' where id = $1`, [lostWithReason]);
+      const young = await add('wishora', ago(DAY - MINUTE));
+      const waits = await add('wishora', old);
+      await addJob(queue, first.customerId, dataOf(waits), { due: old });
+      const triedAgain = await add('wishora', old);
+      await addJob(queue, first.customerId, dataOf(triedAgain), { due: ago(-HOUR), created: old, state: 'retry' });
+      const runs = await add('wishora', old);
+      await addJob(queue, first.customerId, dataOf(runs), { due: old, state: 'active' });
+      const done = await add('wishora', old);
+      await addJob(queue, first.customerId, dataOf(done), { due: old, state: 'failed' });
+
+      await cleanUp();
+      expect(await states(table)).toEqual({
+        [lost]: ['failed', 'gave-up'],
+        [lostWithReason]: ['failed', 'DOWN'],
+        [young]: ['pending', null],
+        [waits]: ['pending', null],
+        [triedAgain]: ['pending', null],
+        [runs]: ['pending', null],
+        [done]: ['failed', 'gave-up'],
+      });
+    });
+
+    it('a lost email gives its news back, and the check says it once', async () => {
+      const id = await addDigest('wishora', ago(DAY + MINUTE));
+      await rows(
+        `insert into email_addresses (app, recipient, email, digest_seq) values ('wishora', 'SECRET-ana', 'a@example.test', 1)`,
+      );
+      await cleanUp();
+      expect(await states('digests')).toEqual({ [id]: ['failed', 'gave-up'] });
+      expect(await rows('select digest_seq from email_addresses')).toEqual([{ digest_seq: '0' }]);
+      expect(await isFine()).toBe(false);
+      await rows(`update digests set updated_at = now() - interval '61 minutes'`);
+      expect(await isFine()).toBe(true);
+    });
   });
 });

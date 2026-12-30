@@ -7,6 +7,7 @@ import { AppsModule } from './apps/apps.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ChannelStatusModule } from './channel-status/channel-status.module.js';
 import { ChannelTestsModule } from './channel-tests/channel-tests.module.js';
+import { ChannelsModule } from './channels/channels.module.js';
 import { ErrorFilter } from './common/error.filter.js';
 import { validationPipe } from './common/validation.js';
 import { type Config, servesAdmin, servesApi, works } from './config.js';
@@ -43,7 +44,7 @@ export class AppModule {
         ...(servesAdmin(config.role) || works(config.role)
           ? [AccountsModule, ChannelStatusModule.forRole(config.role), ChannelTestsModule.forRole(config.role)]
           : []),
-        ...(works(config.role) ? [RemovalModule] : []),
+        ...(works(config.role) ? [ChannelsModule, RemovalModule] : []),
       ],
       controllers: [HealthController, ...(servesApi(config.role) ? [AppsController] : [])],
       providers: [

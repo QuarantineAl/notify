@@ -1,6 +1,6 @@
 import { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { sql } from 'drizzle-orm';
+import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
@@ -60,6 +60,9 @@ export interface Database {
   transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
+// The database could not be reached, took too long or ended the connection.
+export class NoAnswer extends Error {}
+
 export class PostgresDatabase implements Database {
   readonly pool: pg.Pool;
   readonly db: Db;
@@ -117,10 +120,12 @@ export class PostgresDatabase implements Database {
     client.on('error', () => {});
     let timer: NodeJS.Timeout | undefined;
     const tooLate = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`No answer within ${ms} ms`)), ms);
+      timer = setTimeout(() => reject(new NoAnswer(`No answer within ${ms} ms`)), ms);
     });
     const read = async () => {
-      await client.connect();
+      await client.connect().catch((error: Error) => {
+        throw new NoAnswer(error.message, { cause: error });
+      });
       const db = drizzle(client, { schema });
       await client.query('begin');
       await db.execute(SAME_MOMENT);
@@ -131,6 +136,12 @@ export class PostgresDatabase implements Database {
     };
     try {
       return await Promise.race([read(), tooLate]);
+    } catch (error) {
+      const cause = error instanceof DrizzleQueryError ? error.cause : error;
+      // FATAL: the server says that it ends the connection.
+      const isEnded = socket.destroyed || (cause instanceof pg.DatabaseError && cause.severity === 'FATAL');
+      if (error instanceof NoAnswer || !isEnded) throw error;
+      throw new NoAnswer(cause instanceof Error ? cause.message : 'The connection ended', { cause: error });
     } finally {
       clearTimeout(timer);
       socket.destroy();

@@ -1,12 +1,14 @@
-import { and, count, eq, inArray, lt, min, sql } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, isNull, lt, min, sql } from 'drizzle-orm';
 import type { Channel } from '../admin/admin.contract.js';
+import { GAVE_UP } from '../common/failures.js';
 import type { Db } from '../db/database.js';
 import { deliveries, digests, idempotencyKeys } from '../db/schema.js';
 import { nextTries } from '../jobs/jobs.module.js';
 import { WAITING } from './outcomes.js';
 
-// The pushes and daily emails that nobody has sent yet, for the dashboard and
-// the health check. Events that wait are only in the queue (waitingEvents).
+// The pushes and daily emails that nobody has sent yet or that notify gave up,
+// for the dashboard, the health check and the nightly clean-up. Events that
+// wait are only in the queue (waitingEvents).
 
 const TABLES = { push: deliveries, email: digests } as const;
 
@@ -45,4 +47,32 @@ export async function overdueSince(db: Db, channel: Channel, apps: string[], lim
     .leftJoin(tries, eq(tries.id, table.id))
     .where(and(waitsIn(channel, apps), lt(table.createdAt, limit), sql`${due} < ${limit.toISOString()}`));
   return late?.since ?? null;
+}
+
+// Since when notify has given up any, from `from` on, or null.
+export async function givenUpSince(db: Db, channel: Channel, apps: string[], from: Date): Promise<Date | null> {
+  const table = TABLES[channel];
+  const [found] = await db
+    .select({ since: min(table.updatedAt) })
+    .from(table)
+    .where(
+      and(inArray(table.app, apps), eq(table.status, 'failed'), eq(table.error, GAVE_UP), gte(table.updatedAt, from)),
+    );
+  return found?.since ?? null;
+}
+
+const LOST_AT_ONCE = 1_000;
+
+// Some of those that have waited for more than a day and have no job: nobody
+// would ever send or end them.
+export async function lostOnes(db: Db, channel: Channel): Promise<string[]> {
+  const table = TABLES[channel];
+  const tries = nextTries(channel).as('tries');
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .leftJoin(tries, eq(tries.id, table.id))
+    .where(and(eq(table.status, WAITING), lt(table.createdAt, sql`now() - interval '1 day'`), isNull(tries.id)))
+    .limit(LOST_AT_ONCE);
+  return rows.map(({ id }) => id);
 }

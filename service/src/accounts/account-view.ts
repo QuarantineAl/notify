@@ -30,6 +30,12 @@ export function toView(account: AccountRow, status: StatusRow | null, usedBy: st
   };
 }
 
+// Since when an account is failing or unreadable. Nobody keeps since when a
+// secret can't be opened. It could when the account last worked, or else when
+// it was saved.
+export const brokenSince = ({ failure, lastSuccessAt, changedAt }: AccountView): string =>
+  failure?.since ?? lastSuccessAt ?? changedAt;
+
 function stateOf(changedAt: Date, status: StatusRow | null, results: StatusRow | null): AccountState {
   if (status?.unreadableOf?.getTime() === changedAt.getTime()) return 'unreadable';
   if (results?.failingSince) return 'failing';

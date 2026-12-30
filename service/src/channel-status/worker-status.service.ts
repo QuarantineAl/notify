@@ -45,8 +45,8 @@ export class WorkerStatus {
   }
 
   // Null before the first count.
-  async countedAt(): Promise<Date | null> {
-    const [row] = await this.database.db.select().from(workerStatus);
+  async countedAt(db: Db = this.database.db): Promise<Date | null> {
+    const [row] = await db.select().from(workerStatus);
     return row?.countedAt ?? null;
   }
 }
