@@ -10,7 +10,7 @@ tracks. It runs next to the apps, as a catalog app of
 several organizations, its *customers*: each has its own apps, its own
 accounts to send with, and its own people who look after them.
 
-Version 0.6.0 runs on dev, and production doesn't run notify yet. New here?
+Version 0.7.0 runs on dev, and production doesn't run notify yet. New here?
 Start with [setting it up](#setting-it-up). Also:
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): every step across all repositories,
@@ -58,7 +58,7 @@ One image, started once per role:
 |---|---|
 | `api` | Takes events from apps, and serves people's bell and the public page `/v1/unsubscribe` |
 | `worker` | Writes the bell's lines, sends pushes and emails, counts, cleans up and removes customers. Serves only its health check |
-| `admin` | Serves [the owner's page](#the-owners-page), and nothing of `/v1` but the health check |
+| `admin` | Serves [the owner's page](#the-owners-page) and [the check for Uptime Kuma](#the-check-for-uptime-kuma), and nothing of `/v1` but the health check |
 | `all` | All three in one process, for development and tests |
 
 Every role answers `GET /v1/health`, and brings the database up to date when
@@ -88,7 +88,7 @@ entered on [the owner's page](#the-owners-page).
 Everything here is done on the owner's page, by someone with the role
 `notify:admin`. The page needs [a login proxy](#the-login-proxy-it-needs) first.
 
-1. **Add a customer**: the organization the apps belong to.
+1. Under *Customers*, **add a customer**: the organization the apps belong to.
 2. Open it and choose **Add an app**. Best before the app starts for the first
    time.
    - *App* is the name the app itself uses. It can't be changed later. Under
@@ -127,7 +127,8 @@ own organization. There are three kinds of people:
 
 | May | notify's team (`notify:admin`) | *Can change settings* | *Can only look* |
 |---|---|---|---|
-| See apps, accounts, their states, people and history | Every customer | Their own | Their own |
+| See the dashboard, failed events, apps, accounts, their states, people and history | Every customer | Their own | Their own |
+| Retry and discard failed events, and find a person | Yes | Yes | No |
 | See how a mail account logs in: server, port, user, sender | Yes | Yes | No |
 | Add, test, change and remove accounts, and choose which one each app sends with | Yes | Yes | No |
 | Change what a person can do, and remove them | Yes | Yes, but one who can change settings has to stay | No |
@@ -149,7 +150,7 @@ or address.
    Their address has to be confirmed. The role alone shows nothing.
 2. **They sign in once.** The page says *You are not on any customer's list*
    and shows their id, with a *Copy* button. They send us the id.
-3. **We add them.** Open the customer, press *Add* next to *People*, enter the
+3. **We add them.** Open the customer under *Customers*, press *Add* next to *People*, enter the
    id as *Their Zitadel user id*, choose *Can change settings* or *Can only
    look*, and press *Add*.
 
@@ -205,6 +206,21 @@ One exception, for a mail server of our own: a server with a private address at
 the moment notify's team saves it is allowed to have one. Accounts saved before
 0.7.0 are allowed too, until notify's team saves them again.
 
+## Coming from 0.7.0
+
+Start 0.8.0. It updates the database by itself with three new columns, and
+nothing is lost.
+
+- An event that failed under 0.7.0 is still kept 14 days, not 7. While one is
+  there, [the check](#the-check-for-uptime-kuma) is red, until someone presses
+  *Retry* or *Discard* under [*Activity*](#activity).
+- A push from before 0.8.0 that isn't in the bell shows without a tenant in
+  *Find a person*, for at most 30 days.
+
+Going back to 0.7.0 works on the same database. But 0.7.0 has no check, and
+when an app deletes a person or withdraws a notification, it doesn't take them
+out of events that failed. A *Retry* later, on 0.8.0, could still send those.
+
 ## Coming from 0.6.0
 
 Start 0.7.0. It updates the database by itself, and nothing is lost. For a
@@ -255,19 +271,65 @@ out by itself, within about ten minutes. An app that calls the API directly must
 
 ## The owner's page
 
-*Customers* lists the organizations that use notify. What is broken is on top,
-with a button that leads to the repair. A customer's page has its accounts, its
-apps, its people and its history. There you can also *pause sending*: pushes and
-emails stop, and the bell goes on. *History* says who changed what.
+The page has four parts:
+
+- [*Dashboard*](#the-dashboard), where you start: what is broken and how sending
+  goes.
+- [*Activity*](#activity): events that failed, and *Find a person*.
+- *Customers*: the organizations that use notify. A customer's page has its
+  accounts, its apps, its people and its history. There you can also *pause
+  sending*: pushes and emails stop, and the bell goes on.
+- *History*: who changed what.
 
 [A customer's people](#a-customers-people) open the same page and see only their
-own organization.
+own organization. For them *Customers* is called *Settings*.
 
 - A change counts from the next email or push on, without a restart.
 - Mail passwords and tokens are encrypted in the database, and the page never
   shows them again.
 - The states come from the worker. An account is *Untested* until something was
   sent or tested with it since it was saved.
+
+### The dashboard
+
+What is broken is on top: a worker that doesn't answer, an account that fails,
+events that failed. Where you may repair it, a button leads there.
+
+Below are the filters: 7, 30 or 90 days, then customer, app, channel and type. A
+filter shows up when there is something to choose, *Type* once an app is chosen.
+They are in the address, so a view can be bookmarked. Then come the numbers
+(sent, failed, read in the bell, waiting now), a chart for push and one for
+email, and a table that goes from customers to apps to types. Click a row to
+narrow down.
+
+- The numbers are counted every hour, and days are days in UTC. *Waiting now*
+  is as of this moment. The comparison with the days before leaves today out.
+- *Accepted* means that Google or Apple took a push, *sent* that the mail server
+  took an email. Neither proves that it arrived.
+- A daily email holds several types, so with a type chosen emails aren't
+  counted.
+
+### Activity
+
+**Failed events** are events that could not be put in the bell after all tries,
+so people are missing news. They are kept 7 days, and you can narrow them to a
+customer, app or type.
+
+- *Retry* sends the event again, and nobody gets it twice. If it is more than an
+  hour old, phones stay quiet and only the bell gets it. One that was only meant
+  for phones can then only be discarded.
+- *Discard* deletes it, and asks first. The people who don't have it yet never
+  get it.
+- *Retry all* and *Discard all* do the same for everything the filters show.
+
+**Find a person** answers "why didn't I get it?". Choose the *App*, enter the
+*Email address or person id*, and press *Find*. You see their phones, whether
+notify has an address, what they turned off, and what they were sent in the last
+30 days and what became of it. It never shows a text, a link or a phone's token.
+The history keeps that you looked someone up in that app, not whom.
+
+Someone who [can only look](#a-customers-people) sees the failed events without
+buttons, and has no *Find a person*.
 
 ### The login proxy it needs
 
@@ -333,10 +395,31 @@ entering them again helps.
 ### Naming a type
 
 **A type's name alone must never tell a secret.** notify doesn't treat it as
-one: it keeps the name in its counts per day, and the owner's page is going to
-show which types a person was sent, though never the text. `gift.reserved` is
-fine if it only goes to people who chose to know. `surprise-party.planned`,
-sent to the person it is for, is not.
+one: it keeps the name in its counts per day, and shows it on the dashboard,
+with failed events and in *Find a person*, which lists the types one person was
+sent, though never the text. `gift.reserved` is fine if it only goes to people
+who chose to know. `surprise-party.planned`, sent to the person it is for, is
+not.
+
+## The check for Uptime Kuma
+
+`GET /health/channels` on `ROLE=admin` (and `all`) says whether notify itself
+does its work. It needs no login: it answers `200` with `{"status":"ok"}`, or
+`503` with `{"status":"failing"}`, and nothing else. Ask the admin container
+directly, from the same server, not through the login proxy.
+
+```sh
+curl -i http://localhost:3000/health/channels   # as in Development
+```
+
+It is red when notify has a problem, and also while an event that failed for
+good is left. A customer's own trouble, such as a wrong password or a mail
+server that hangs, keeps it green: the dashboard shows that. What is wrong is in
+the log of `notify-admin`. How to add the check, and what each line of the log
+means, is in
+[the platform's guide](https://github.com/QuarantineAl/platform/blob/main/docs/site/guides/apps/notifications.md#get-told-when-notify-has-a-problem).
+
+`GET /v1/health` stays the container's own health check.
 
 ## When something fails
 
@@ -373,8 +456,9 @@ again. Right after a push or an email was sent, a short failure is enough:
 notify can't note that it went out, and sends it once more.
 
 **An event that can't be put in the bell** is tried eight more times, for 20 to
-30 minutes, and then given up. The page says *The bell is failing* only until
-the app's next event works.
+30 minutes, and then given up. It waits under [*Activity*](#activity) for 7
+days. The app under *Customers* says *The bell is failing* until the app's next
+event works, or no failed event is left.
 
 ### Known limits
 
@@ -395,6 +479,20 @@ the app's next event works.
 - An app can't be renamed, and is only removed with its customer.
 
 What comes later is in the [roadmap](docs/ROADMAP.md#customers).
+
+## What is kept, and how long
+
+A night's clean-up deletes what is older.
+
+| What | Kept |
+|---|---|
+| A line in the bell | 90 days after its newest news once read, 180 days unread |
+| An event's type and number of people, and what became of each push and daily email | 30 days |
+| The email address of a person who no longer comes | 180 days |
+| An event's job, which holds names and texts | An hour after it is done |
+| An event that failed for good | 7 days, or until *Retry* or *Discard* |
+| The numbers per day, without people | 13 months |
+| The history | A year |
 
 ## Releasing
 

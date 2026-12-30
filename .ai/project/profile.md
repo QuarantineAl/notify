@@ -38,9 +38,9 @@ Versions installed are read from `package-lock.json`.
 
 - **Size:** medium. Real rules (idempotency, collapse keys, one-time types, preferences, retention), about eight feature areas by N-5 and four outside systems (Postgres, Zitadel, then Expo push and SMTP), one team, meant to last.
 - **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api`, `ROLE=worker` or `ROLE=admin` (the owner's page, [0005](decisions/0005-admin-page-as-a-third-role.md)), with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
-- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `customers`, `members` (the people of each customer), `removal` (deletes a customer with all it has), `accounts` (the mail servers and Expo tokens of each customer, and which app sends with which), `admin` (the owner's page and its routes), `admin-log` (its history), `channel-status` (whether each account and each app's bell work, and when the worker was last seen), `channel-tests` (the page's test buttons), `statistics` (the counts per day), `retention`, `health`. A module is created when its first code is written.
-- **Direction of modules:** `admin` > `accounts` > `customers` > `apps`: each may ask those to its right, never the other way round. `members` asks only `admin-log`, since `auth` asks it who may see what. `removal` asks `customers`. `admin-log` asks none of them. From outside `admin/` only `admin.contract.ts` is imported, which imports nothing of ours; `app.module.ts` alone also imports the module.
-- **Who touches which table:** `customers`, `members`, `accounts` with `app_accounts`, `admin_log`, `bell_status` and `worker_status` belong to their module alone. So do `apps` and `event_types`, but the digest's sweep (`email`) also reads `apps`. `account_status` is written by `channel-status` and read by `accounts`. The tables of what is sent (`idempotency_keys`, `notifications`, `devices`, `deliveries`, `digests`, `email_addresses`, `preferences`) are shared: `events`, `channels` and `email` join them in one query, `inbox` deletes a person from them, `statistics` counts them. `retention` prunes all that grow, and `removal` deletes a customer's rows from all of them.
+- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `customers`, `members` (the people of each customer), `removal` (deletes a customer with all it has), `accounts` (the mail servers and Expo tokens of each customer, and which app sends with which), `admin` (the owner's page and its routes), `admin-log` (its history), `channel-status` (whether each account and each app's bell work, and when the worker was last seen), `channel-tests` (the page's test buttons), `lookups` (*Find a person*), `statistics` (the counts per day and the dashboard), `retention`, `health` (the container's health check, and the check for Uptime Kuma). A module is created when its first code is written.
+- **Direction of modules:** `admin` > `accounts` > `customers` > `apps`: each may ask those to its right, never the other way round. `members` asks only `admin-log`, since `auth` asks it who may see what. `removal` asks `customers`. `admin-log` asks none of them. What only reads for the page asks them and is asked by `admin`: `statistics` asks `customers`, `apps`, `accounts`, `channel-status` and, in `events`, the failed events; `lookups` asks `admin-log`, `customers` and `apps`; the failed events (`events/failed-events.module.ts`) ask `admin-log` and `customers`. `health` asks `accounts`, `customers`, `channel-status` and `statistics`. The push and digest workers ask `statistics/waiting.ts` too, for what nobody will send. From outside `admin/` only `admin.contract.ts` is imported, which imports nothing of ours; `app.module.ts` alone also imports the module.
+- **Who touches which table:** `customers`, `members`, `accounts` with `app_accounts`, `admin_log`, `bell_status` and `worker_status` belong to their module alone. So do `apps` and `event_types`, but the digest's sweep (`email`) also reads `apps`. `account_status` is written by `channel-status` and read by `accounts`. The tables of what is sent (`idempotency_keys`, `notifications`, `devices`, `deliveries`, `digests`, `email_addresses`, `preferences`) are shared: `events`, `channels` and `email` join them in one query, `inbox` deletes a person from them, `statistics` counts them and reads what waits. `lookups` reads them through a function in the folder of each table's module (`person*.ts`, `preferences/turned-off.ts`). `daily_counts` belongs to `statistics`. `retention` prunes all that grow, and `removal` deletes a customer's rows from all of them. Only `jobs/jobs.module.ts` reads pg-boss's own table, where pg-boss has no function for it: jobs of a customer, events that wait or failed ([0010](decisions/0010-failed-events-stay-in-the-queue.md)), and when a push or email is tried next.
 - **Customers:** an app and an account belong to one customer ([0006](decisions/0006-customers-inside-one-notify.md), [0007](decisions/0007-no-customer-column.md)). An id of another customer answers 404. On the page the guard keeps them apart: every route says what it needs with `@Needs` ([0009](decisions/0009-the-guard-keeps-customers-apart.md)).
 - **Data access approach:** Drizzle used directly in services; no repositories ([0002](decisions/0002-postgres-for-data-jobs-and-signals.md)).
 - **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP. Both ask `AccountsService` what the app sends with, and get the account of its own customer or none. Each of these jobs names its customer, and a worker takes one per customer at a time. The owner's page goes login proxy → notify-admin → the same guard, which checks the login's ID token on every request; its tests run as jobs in the worker.
@@ -54,6 +54,7 @@ Versions installed are read from `package-lock.json`.
   - `0007-no-customer-column.md` — Accepted
   - `0008-accounts-only-on-the-page.md` — Accepted
   - `0009-the-guard-keeps-customers-apart.md` — Accepted
+  - `0010-failed-events-stay-in-the-queue.md` — Accepted
 - **Technical-debt register:** `.ai/project/technical-debt.md` (created when the first item is recorded)
 
 ## 4. Folder layout in use
@@ -69,14 +70,14 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── jobs/            pg-boss and its queues
 │   ├── auth/            @Allow on every route, @Needs on the page's; machine users (Zitadel), app tokens (X-Notify-Token), the page's logins (ID token) and their Scope
 │   ├── apps/            PUT /v1/types, PUT /v1/keys; params schemas and templates
-│   ├── events/          POST /v1/events; the fan-out worker
+│   ├── events/          POST /v1/events; the fan-out worker; the events that failed, sent again or discarded
 │   ├── inbox/           /v1/me list, count, read; DELETE /v1/recipients/<sub>
 │   ├── devices/         PUT and DELETE /v1/me/devices/<id>: a person's phones
 │   ├── channels/        phone push: expo.ts (the only file that knows Expo), its queue and worker
 │   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), public-address.ts (whether a customer's server is on the internet), the sweep, its texts, people's addresses
 │   ├── preferences/     GET and PUT /v1/me/preferences; /v1/unsubscribe, the one public page
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
-│   ├── admin/           ROLE=admin: serves the built page; /admin/api/me, customers, their people and history; admin.contract.ts, whose types the page shares
+│   ├── admin/           ROLE=admin: serves the built page; /admin/api/me, customers, their people and history, the dashboard, failed events and look-ups; admin.contract.ts, whose types the page shares
 │   ├── admin-log/       who did what on the page
 │   ├── customers/       the customers, and the apps added to them
 │   ├── members/         who of a customer may open the page, and as what
@@ -84,15 +85,16 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── accounts/        what customers send with: providers.ts (one entry per provider), secrets encrypted (secret-box.ts)
 │   ├── channel-status/  what the worker last saw of each account and each app's bell; how long a failing account rests (rest.ts)
 │   ├── channel-tests/   the tests of an account: asked on the page, run by the worker
-│   ├── statistics/      counts the last eight days every hour, into daily_counts
+│   ├── statistics/      counts the last eight days every hour, into daily_counts; the dashboard's numbers; what waits (waiting.ts)
+│   ├── lookups/         Find a person: what someone was sent in one app; the signed position for older lines
 │   ├── retention/       nightly pruning
-│   ├── health/          GET /v1/health for the container's health check
+│   ├── health/          GET /v1/health for the container's health check; GET /health/channels, for Uptime Kuma (ROLE admin)
 │   ├── common/          errors, validation, signals (used by three or more modules)
 │   └── testing/         PGlite for unit tests; not built into the image
 ├── drizzle/             migrations; made by `db:generate`, never edited after release
 ├── test/                tests that start the whole service on Postgres (*.test.ts); browser/ opens the built page in Chromium; support/ has the fake Zitadel, Expo and keys
 └── Dockerfile           the one image; built from the repository root
-admin/                   the page, for the owner and customers' people (npm workspace `notify-admin`): src/dashboard/, activity/, customers/, history/, components/; api.ts is the only file that calls the service
+admin/                   the page, for the owner and customers' people (npm workspace `notify-admin`): src/dashboard/, activity/ (failed events and Find a person), customers/, history/, components/; api.ts is the only file that calls the service
 packages/
 ├── client/              @quarantineal/notify-client: src/outbox.ts, relay.ts, client.ts, contract.ts; test/ races on Postgres
 └── react/               @quarantineal/notify-react: src/sse.ts (stream over fetch), store.ts, hooks.tsx; src/testing/ a fake notify
