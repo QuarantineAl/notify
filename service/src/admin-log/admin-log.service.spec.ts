@@ -8,7 +8,6 @@ import { pgliteDatabase } from '../testing/pglite.js';
 import { AdminLog } from './admin-log.service.js';
 
 const owner: Admin = { id: 'admin-1', email: 'owner@example.test' };
-// Today's settings belong to no customer.
 const noCustomer = { customerId: null, subject: null };
 
 describe('AdminLog', () => {
@@ -30,7 +29,7 @@ describe('AdminLog', () => {
   });
 
   const add = (requestId: string, admin = owner) =>
-    log.add(database.db, { ...noCustomer, admin, action: 'saved', object: 'email', requestId });
+    log.add(database.db, { ...noCustomer, admin, action: 'changed', object: 'account', requestId });
 
   // The fields say which entry is which.
   const addNumbered = async (from: number, to: number) => {
@@ -38,8 +37,8 @@ describe('AdminLog', () => {
       await log.add(database.db, {
         ...noCustomer,
         admin: owner,
-        action: 'saved',
-        object: 'email',
+        action: 'changed',
+        object: 'account',
         fields: [`${n}`],
         requestId: 'r',
       });
@@ -51,8 +50,8 @@ describe('AdminLog', () => {
     await log.add(database.db, {
       ...noCustomer,
       admin: owner,
-      action: 'saved',
-      object: 'email',
+      action: 'changed',
+      object: 'account',
       fields: ['host', 'password'],
       requestId: 'request-1',
     });
@@ -60,19 +59,19 @@ describe('AdminLog', () => {
       ...noCustomer,
       admin: { id: 'admin-2', email: null },
       action: 'removed',
-      object: 'push',
+      object: 'account',
       requestId: 'request-2',
     });
 
     const at = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(await log.list({ before: null, customer: null })).toStrictEqual({
       entries: [
-        { at, email: null, action: 'removed', object: 'push', fields: [], ...noCustomer },
+        { at, email: null, action: 'removed', object: 'account', fields: [], ...noCustomer },
         {
           at,
           email: 'owner@example.test',
-          action: 'saved',
-          object: 'email',
+          action: 'changed',
+          object: 'account',
           fields: ['host', 'password'],
           ...noCustomer,
         },
@@ -124,7 +123,7 @@ describe('AdminLog', () => {
 
   it('adds with the caller’s transaction, so a failed change leaves no history', async () => {
     const failed = database.transaction(async ({ db }) => {
-      await log.add(db, { ...noCustomer, admin: owner, action: 'saved', object: 'email', requestId: 'r' });
+      await log.add(db, { ...noCustomer, admin: owner, action: 'changed', object: 'account', requestId: 'r' });
       throw new Error('the change failed');
     });
     await expect(failed).rejects.toThrow('the change failed');
@@ -132,7 +131,7 @@ describe('AdminLog', () => {
   });
 
   it('counts the tests one admin asked for in the last minutes', async () => {
-    const tested = { ...noCustomer, admin: owner, action: 'tested', object: 'push', requestId: 'r' } as const;
+    const tested = { ...noCustomer, admin: owner, action: 'tested', object: 'account', requestId: 'r' } as const;
     await log.add(database.db, tested);
     await log.add(database.db, tested);
     await log.add(database.db, { ...tested, admin: { id: 'admin-2', email: null } });
@@ -140,7 +139,7 @@ describe('AdminLog', () => {
     await database.db.insert(adminLog).values({
       adminId: owner.id,
       action: 'tested',
-      object: 'push',
+      object: 'account',
       result: 'ok',
       requestId: 'r',
       at: sql`now() - make_interval(mins => 11)`,

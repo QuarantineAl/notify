@@ -25,8 +25,8 @@ describe('GET /admin/api/history', () => {
         customerId: null,
         subject: null,
         admin,
-        action: 'saved',
-        object: 'email',
+        action: 'changed',
+        object: 'account',
         fields: ['host'],
         requestId: 'r',
       });
@@ -44,15 +44,15 @@ describe('GET /admin/api/history', () => {
     expect(first.body.entries[0]).toStrictEqual({
       at: expect.any(String),
       email: 'owner@example.test',
-      action: 'saved',
-      object: 'email',
+      action: 'changed',
+      object: 'account',
       customer: null,
       subject: null,
       fields: ['host'],
     });
     const rest = await call(service.url, 'GET', `${HISTORY}?before=${first.body.next}`, { bearer: login });
     expect(rest.status).toBe(200);
-    expect(rest.body).toMatchObject({ entries: [{ action: 'saved' }], next: null });
+    expect(rest.body).toMatchObject({ entries: [{ action: 'changed' }], next: null });
   });
 
   it('says which customer it was about, and shows one customer’s alone', async () => {

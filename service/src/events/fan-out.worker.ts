@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { JobWithMetadata, PgBoss } from 'pg-boss';
-import { ChannelStatus } from '../channel-status/channel-status.service.js';
+import { BellStatus } from '../channel-status/bell-status.service.js';
 import { PushQueue } from '../channels/push-queue.js';
 import { errorText } from '../common/error-text.js';
 import { signal } from '../common/signals.js';
@@ -9,7 +9,6 @@ import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { notifications } from '../db/schema.js';
 import { BOSS, FAN_OUT, ONE_BY_ONE } from '../jobs/jobs.module.js';
-import { NEVER } from '../settings/settings.service.js';
 import { BATCH, type FanOutJob } from './fan-out.js';
 
 // Works fan-out jobs (ROLE worker or all).
@@ -21,7 +20,7 @@ export class FanOutWorker implements OnApplicationBootstrap {
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly pushes: PushQueue,
-    private readonly status: ChannelStatus,
+    private readonly bell: BellStatus,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -31,7 +30,6 @@ export class FanOutWorker implements OnApplicationBootstrap {
     });
   }
 
-  // The bell has no settings, so its results are of ones that never changed.
   private async work({ data, retryCount, retryLimit }: JobWithMetadata<FanOutJob>): Promise<void> {
     try {
       await this.fanOut(data);
@@ -39,11 +37,11 @@ export class FanOutWorker implements OnApplicationBootstrap {
       // Before the last try, the next one may still work.
       if (retryCount >= retryLimit) {
         this.logger.error(`Event ${data.eventId} failed for good: ${errorText(error)}`);
-        await this.status.failed('bell', NEVER, 'event-failed');
+        await this.bell.failed(data.app, 'event-failed');
       }
       throw error;
     }
-    await this.status.worked('bell', NEVER);
+    await this.bell.worked(data.app);
   }
 
   // Each batch writes its rows, their signal and their pushes in one

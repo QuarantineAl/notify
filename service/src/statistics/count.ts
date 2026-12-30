@@ -7,16 +7,16 @@ const DAYS = 8;
 // Any key, as long as no other code in this database uses it.
 const COUNT_LOCK = 7_316_202_613;
 
-// Counts today and the days before it again, from the rows themselves, and
-// replaces what `daily_counts` had for them. So a missed run repairs itself
+// Counts an app's today and the days before it again, from the rows
+// themselves, and replaces what `daily_counts` had for them. So a missed run repairs itself
 // and a second one changes nothing. Days are in UTC, whatever the time zone
 // of the database.
-export async function countDays(db: Db, today: Date): Promise<void> {
+export async function countDays(db: Db, today: Date, app: string): Promise<void> {
   const midnight = (offset: number) =>
     new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + offset)).toISOString();
   const start = midnight(1 - DAYS);
   const end = midnight(1);
-  const counted = sql`created_at >= ${start}::timestamptz and created_at < ${end}::timestamptz`;
+  const counted = sql`app = ${app} and created_at >= ${start}::timestamptz and created_at < ${end}::timestamptz`;
   // An event's lines and pushes count on its day and under its type, which
   // only its key knows. Keys from before 0.5.0 have no type.
   const events = sql`(
@@ -29,7 +29,7 @@ export async function countDays(db: Db, today: Date): Promise<void> {
     // Two counts at once would write the same rows.
     await tx.execute(sql`select pg_advisory_xact_lock(${COUNT_LOCK})`);
     await tx.execute(
-      sql`delete from daily_counts where day >= ${start.slice(0, 10)}::date and day < ${end.slice(0, 10)}::date`,
+      sql`delete from daily_counts where app = ${app} and day >= ${start.slice(0, 10)}::date and day < ${end.slice(0, 10)}::date`,
     );
     await tx.execute(sql`
       insert into daily_counts (day, app, type, channel, outcome, number)

@@ -70,6 +70,8 @@ describe('AccountsService', () => {
       DATABASE_USER: 'unused',
       DATABASE_PASSWORD: 'unused',
       NOTIFY_SETTINGS_KEY: KEY,
+      NOTIFY_PUBLIC_URL: 'https://notify.example.test',
+      NOTIFY_UNSUBSCRIBE_SECRET: 'x'.repeat(32),
     });
     const appsService = new AppsService(database);
     return new AccountsService(

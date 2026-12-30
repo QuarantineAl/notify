@@ -131,7 +131,14 @@ export const appAccounts = pgTable(
   ],
 );
 
-// How each account is doing, as the worker last saw it.
+// How something is doing, as the worker last saw it.
+const results = {
+  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+  lastFailureAt: timestamp('last_failure_at', { withTimezone: true }),
+  failureCode: text('failure_code'),
+  failingSince: timestamp('failing_since', { withTimezone: true }),
+};
+
 export const accountStatus = pgTable('account_status', {
   accountId: uuid('account_id')
     .primaryKey()
@@ -140,13 +147,28 @@ export const accountStatus = pgTable('account_status', {
   settingsAt: inMilliseconds('settings_at').notNull(),
   // The changed_at whose secret the worker could not open.
   unreadableOf: inMilliseconds('unreadable_of'),
-  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
-  lastFailureAt: timestamp('last_failure_at', { withTimezone: true }),
-  failureCode: text('failure_code'),
-  failingSince: timestamp('failing_since', { withTimezone: true }),
+  ...results,
   // Not asked again before this.
   restUntil: timestamp('rest_until', { withTimezone: true }),
 });
+
+// Whether an app's events reach the bell.
+export const bellStatus = pgTable('bell_status', {
+  app: text('app')
+    .primaryKey()
+    .references(() => apps.app, { onDelete: 'restrict' }),
+  ...results,
+});
+
+// When a worker last said that it runs: one row.
+export const workerStatus = pgTable(
+  'worker_status',
+  {
+    id: integer('id').primaryKey().default(1),
+    seenAt: timestamp('seen_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [check('worker_status_one_row', sql`${t.id} = 1`)],
+);
 
 // The app a row belongs to. Such a row has no customer of its own: an app
 // belongs to one for good.
@@ -298,16 +320,18 @@ export const deliveries = pgTable(
       .notNull()
       .default('pending'),
     error: text('error'),
-    // Expo's ticket, to ask for the receipt.
+    // Expo's ticket, to ask for the receipt, and the account it was sent
+    // with: only that one can ask. Null until then, and once it is removed.
     providerId: text('provider_id'),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [
     // An event reaches a phone once.
     uniqueIndex('deliveries_event_token').on(t.eventId, t.channel, t.token),
-    // Those whose receipt is still to be read.
+    // Those whose receipt is still to be read, by account.
     index('deliveries_sent')
-      .on(t.id)
+      .on(t.accountId, t.id)
       .where(sql`${t.status} = 'sent'`),
     index('deliveries_created_at').on(t.createdAt),
     // Account deletion.
@@ -373,59 +397,6 @@ export const digests = pgTable(
   (t) => [index('digests_created_at').on(t.createdAt), index('digests_recipient').on(t.app, t.recipient)],
 );
 
-// The mail account set on the admin page: one row, with a whole account or
-// none. The password is kept encrypted.
-export const mailSettings = pgTable(
-  'mail_settings',
-  {
-    id: integer('id').primaryKey().default(1),
-    host: text('host'),
-    port: integer('port'),
-    loginUser: text('login_user'),
-    fromAddress: text('from_address'),
-    passwordSealed: text('password_sealed'),
-    // Says which key sealed the password.
-    keyMark: text('key_mark'),
-    changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
-  },
-  (t) => [
-    check('mail_settings_one_row', sql`${t.id} = 1`),
-    check(
-      'mail_settings_all_or_none',
-      sql`num_nulls(${t.host}, ${t.port}, ${t.loginUser}, ${t.fromAddress}, ${t.passwordSealed}, ${t.keyMark}) in (0, 6)`,
-    ),
-  ],
-);
-
-// The Expo access token set on the admin page: one row, kept encrypted.
-export const pushSettings = pgTable(
-  'push_settings',
-  {
-    id: integer('id').primaryKey().default(1),
-    tokenSealed: text('token_sealed'),
-    keyMark: text('key_mark'),
-    changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
-  },
-  (t) => [
-    check('push_settings_one_row', sql`${t.id} = 1`),
-    check('push_settings_token_and_mark', sql`(${t.tokenSealed} is null) = (${t.keyMark} is null)`),
-  ],
-);
-
-// How each channel is doing, as the worker last saw it.
-export const channelStatus = pgTable('channel_status', {
-  channel: text('channel', { enum: ['bell', 'push', 'email'] }).primaryKey(),
-  seenAt: timestamp('seen_at', { withTimezone: true }),
-  variables: boolean('variables'),
-  missing: text('missing'),
-  unreadable: boolean('unreadable'),
-  settingsAt: timestamp('settings_at', { withTimezone: true }).notNull(),
-  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
-  lastFailureAt: timestamp('last_failure_at', { withTimezone: true }),
-  failureCode: text('failure_code'),
-  failingSince: timestamp('failing_since', { withTimezone: true }),
-});
-
 // The history of what admins did. Rows are only added, and deleted after a
 // year.
 export const adminLog = pgTable(
@@ -477,6 +448,8 @@ export const schema = {
   accounts,
   appAccounts,
   accountStatus,
+  bellStatus,
+  workerStatus,
   eventTypes,
   idempotencyKeys,
   notificationSeq,
@@ -486,9 +459,6 @@ export const schema = {
   emailAddresses,
   preferences,
   digests,
-  mailSettings,
-  pushSettings,
-  channelStatus,
   adminLog,
   dailyCounts,
 };

@@ -1,9 +1,8 @@
-import type { ChannelState } from '../../../service/src/admin/admin.contract.js';
+import type { AccountState } from '../../../service/src/admin/admin.contract.js';
 import { STATE_NAMES, type Worker } from '../words.js';
 import { Icon, type IconName } from './icon.js';
 
-const LOOKS: Record<ChannelState, { icon: IconName; color: string }> = {
-  off: { icon: 'off', color: 'mute' },
+const LOOKS: Record<AccountState, { icon: IconName; color: string }> = {
   untested: { icon: 'waiting', color: 'mute' },
   working: { icon: 'good', color: 'good' },
   failing: { icon: 'bad', color: 'bad' },
@@ -11,9 +10,9 @@ const LOOKS: Record<ChannelState, { icon: IconName; color: string }> = {
 };
 
 // Always an icon and a word, never only a color. Until a worker has reported,
-// what the service says about a channel means nothing; once it is gone, it is
+// what the service says about an account means nothing; once it is gone, it is
 // only what was true then.
-export function State({ state, worker }: { state: ChannelState; worker: Worker }) {
+export function State({ state, worker }: { state: AccountState; worker: Worker }) {
   if (worker === 'never seen') {
     return (
       <span className="state mute">

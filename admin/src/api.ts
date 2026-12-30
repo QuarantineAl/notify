@@ -1,11 +1,7 @@
 import type {
-  ChannelsView,
+  CustomersView,
   HistoryPage,
   MeView,
-  PostTest,
-  PutEmail,
-  PutPush,
-  SettingsView,
   TestAsked,
   TestView,
 } from '../../service/src/admin/admin.contract.js';
@@ -40,7 +36,7 @@ export class ApiError extends Error {
 // whatever is open, so no page has to care.
 export const access = createValue<'ok' | 'login-ended' | 'role-needed'>('ok');
 
-export type Channels = ChannelsView & {
+export type Customers = CustomersView & {
   // By the server's clock: the device's can be wrong.
   answeredAt: Date;
 };
@@ -50,22 +46,23 @@ export type TestOutcome = { code: string | null } | 'no-answer';
 
 export const api = {
   me: (signal?: AbortSignal, timeoutMs?: number) => read<MeView>('me', signal, timeoutMs),
-  settings: (signal?: AbortSignal) => read<SettingsView>('settings', signal),
   history: (signal?: AbortSignal) => read<HistoryPage>('history', signal),
   olderHistory: (before: number) => read<HistoryPage>(`history?before=${before}`),
 
-  channels: async (signal?: AbortSignal): Promise<Channels> => {
-    const { body, date } = await request('GET', 'channels', { signal });
-    return { ...(body as ChannelsView), answeredAt: date };
+  customers: async (signal?: AbortSignal): Promise<Customers> => {
+    const { body, date } = await request('GET', 'customers', { signal });
+    return { ...(body as CustomersView), answeredAt: date };
   },
 
-  saveEmail: (account: PutEmail) => request('PUT', 'settings/email', { body: account }),
-  savePush: (token: PutPush) => request('PUT', 'settings/push', { body: token }),
-  remove: (channel: 'email' | 'push') => request('DELETE', `settings/${channel}`),
-
   // The worker does the test, so its answer is fetched until it is there.
-  async test(channel: PostTest['channel'], signal?: AbortSignal, limitMs = TEST_LIMIT_MS): Promise<TestOutcome> {
-    const { body } = await request('POST', 'tests', { body: { channel } satisfies PostTest, signal });
+  async test(
+    customerId: string,
+    accountId: string,
+    signal?: AbortSignal,
+    limitMs = TEST_LIMIT_MS,
+  ): Promise<TestOutcome> {
+    const customer = `customers/${customerId}`;
+    const { body } = await request('POST', `${customer}/accounts/${accountId}/tests`, { signal });
     const { id } = body as TestAsked;
     const until = Date.now() + limitMs;
     for (;;) {
@@ -73,7 +70,7 @@ export const api = {
       const left = until - Date.now();
       if (left <= 0) return 'no-answer';
       try {
-        const test = await read<TestView>(`tests/${id}`, signal, Math.min(left, TIMEOUT_MS));
+        const test = await read<TestView>(`${customer}/tests/${id}`, signal, Math.min(left, TIMEOUT_MS));
         if (test.state === 'done') return { code: test.code };
       } catch (error) {
         // Cut short by the limit, not slow by itself.

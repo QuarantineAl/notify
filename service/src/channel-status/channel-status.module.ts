@@ -1,20 +1,22 @@
 import { type DynamicModule, Global, Module } from '@nestjs/common';
-import { type Role, servesAdmin, works } from '../config.js';
-import { ChannelStatus } from './channel-status.service.js';
-import { ChannelsController } from './channels.controller.js';
+import { AccountsModule } from '../accounts/accounts.module.js';
+import { type Role, works } from '../config.js';
+import { AccountStatus } from './account-status.service.js';
+import { BellStatus } from './bell-status.service.js';
 import { Heartbeat } from './heartbeat.js';
+import { WorkerStatus } from './worker-status.service.js';
 
-// Whether each channel works: the worker writes it, admin shows it. Global,
-// since every module that sends reports to it.
+// How the accounts, the bells and the worker are doing: the worker writes
+// it, admin shows it. Global, since every module that sends reports to it.
 @Global()
 @Module({})
 export class ChannelStatusModule {
   static forRole(role: Role): DynamicModule {
     return {
       module: ChannelStatusModule,
-      controllers: servesAdmin(role) ? [ChannelsController] : [],
-      providers: [ChannelStatus, ...(works(role) ? [Heartbeat] : [])],
-      exports: [ChannelStatus],
+      imports: [AccountsModule],
+      providers: [AccountStatus, BellStatus, WorkerStatus, ...(works(role) ? [Heartbeat] : [])],
+      exports: [AccountStatus, BellStatus, WorkerStatus],
     };
   }
 }

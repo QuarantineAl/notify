@@ -4,14 +4,10 @@ import type { Config } from '../config.js';
 // What is encrypted, and what it is only good for. A mail password opens for
 // the server and user it was entered for: whoever can only write to the
 // database can't have it sent to a server of their own. The port isn't part
-// of it: it leads to the same server, and tests point it at a fake one. An
-// account's secret opens for that account only. Without an account: the
-// settings of the whole installation.
+// of it: it leads to the same server, and tests point it at a fake one. And
+// it opens for its account only.
 export type Secret =
-  | { name: 'mail-password'; account: string; host: string; user: string }
-  | { name: 'expo-token'; account: string }
-  | { name: 'mail-password'; account?: undefined; host: string; user: string }
-  | { name: 'expo-token'; account?: undefined };
+  { name: 'mail-password'; account: string; host: string; user: string } | { name: 'expo-token'; account: string };
 
 const ALGORITHM = 'aes-256-gcm';
 const NONCE_BYTES = 12;
@@ -74,9 +70,6 @@ export class SecretBox {
 // Checked when opening. As a JSON list, so that no two accounts look alike.
 function boundTo(secret: Secret): Buffer {
   const { name, account } = secret;
-  if (account === undefined) {
-    return Buffer.from(name === 'mail-password' ? JSON.stringify([name, secret.host, secret.user]) : name);
-  }
   return Buffer.from(
     JSON.stringify(name === 'mail-password' ? [name, account, secret.host, secret.user] : [name, account]),
   );

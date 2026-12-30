@@ -55,7 +55,7 @@ export class Smtp {
       // Never the password or a person's mail in the clear.
       requireTLS: config.security === 'starttls',
       ignoreTLS: config.security === 'none',
-      auth: config.login ? { user: config.login.user, pass: config.login.password } : undefined,
+      auth: { user: config.login.user, pass: config.login.password },
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
       socketTimeout: answerTimeoutMs,

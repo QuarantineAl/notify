@@ -47,13 +47,6 @@ export interface HistoryPage {
   next: number | null;
 }
 
-// GET /admin/api/settings: what is saved here. Never a secret, not even how
-// long it is.
-export interface SettingsView {
-  email: { saved: { host: string; port: number; user: string; from: string; changedAt: string } | null };
-  push: { saved: { changedAt: string } | null };
-}
-
 // A mail account, without its password.
 export const mailAccountSchema = z.object({
   host: z.union([z.hostname().max(253), z.ipv6()], 'A host name or an IP address is needed'),
@@ -75,23 +68,9 @@ const expoTokenSchema = z
   // It is sent in a header, which takes no others.
   .regex(/^[!-~]*$/, 'Only letters, digits and signs, without spaces');
 
-// PUT /admin/api/settings/email. Without a password (or an empty one) the
-// saved one stays.
-export const putEmailSchema = mailAccountSchema.extend({ password: mailPasswordSchema.optional() }).strict();
-
-export type PutEmail = z.infer<typeof putEmailSchema>;
-
-// PUT /admin/api/settings/push.
-export const putPushSchema = z.object({ accessToken: expoTokenSchema }).strict();
-
-export type PutPush = z.infer<typeof putPushSchema>;
-
-// POST /admin/api/tests: send me an email, or check the Expo token. The
-// worker does it; its answer is at GET /admin/api/tests/<id> for an hour.
-export const postTestSchema = z.object({ channel: z.enum(['email', 'push']) }).strict();
-
-export type PostTest = z.infer<typeof postTestSchema>;
-
+// POST /admin/api/customers/<id>/accounts/<account>/tests: send me an email,
+// or check the Expo token. The worker does it; its answer is at
+// GET /admin/api/customers/<id>/tests/<test> for an hour.
 export interface TestAsked {
   id: string;
 }
@@ -99,33 +78,11 @@ export interface TestAsked {
 // `code`: null when it worked, otherwise one of the failure codes.
 export type TestView = { state: 'waiting' } | { state: 'done'; code: string | null };
 
-// GET /admin/api/channels: whether each channel works.
-export type Channel = 'bell' | 'push' | 'email';
-export type ChannelState = 'off' | 'untested' | 'working' | 'failing' | 'unreadable';
-
-export interface ChannelView {
-  channel: Channel;
-  state: ChannelState;
-  // Where its settings come from. Null for the bell, which has none.
-  source: 'page' | 'variables' | null;
-  // Whether it goes on with the variables when what is saved is removed.
-  hasVariables: boolean;
-  // The variable without which it can't be switched on.
-  missing: string | null;
-  // Only while it fails: the newest code, and since when.
-  failure: { code: string; since: string } | null;
-  lastSuccessAt: string | null;
-}
-
-export interface ChannelsView {
-  // Null when no worker ever ran.
-  workerSeenAt: string | null;
-  channels: ChannelView[];
-}
-
 // GET /admin/api/customers: every customer with its apps and accounts, by
 // name. Never a secret, not even how long it is.
 export interface CustomersView {
+  // Null when no worker ever ran.
+  workerSeenAt: string | null;
   customers: CustomerView[];
 }
 
@@ -144,6 +101,9 @@ export interface AppView {
   publisherId: string;
   // Whether it has sent its types.
   registered: boolean;
+  // Whether its events reach the bell. `failure`: the newest code, and since
+  // when.
+  bell: { state: 'working' | 'failing'; failure: { code: string; since: string } | null };
   // The id of the account it sends with. Null: the channel is off.
   accounts: Record<AccountChannel, string | null>;
 }

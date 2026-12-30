@@ -120,6 +120,17 @@ export class AccountsService implements OnModuleInit {
     return account;
   }
 
+  // Whether each account's secret opens here. `settingsAt`: of which settings
+  // that is said.
+  async checkSecrets(): Promise<{ accountId: string; settingsAt: Date; readable: boolean }[]> {
+    const all = await this.database.db.select().from(accounts);
+    return all.map((account) => ({
+      accountId: account.id,
+      settingsAt: account.changedAt,
+      readable: this.open(account) !== null,
+    }));
+  }
+
   // ---- For the page ----
 
   // Every customer's accounts, by name.
@@ -135,6 +146,11 @@ export class AccountsService implements OnModuleInit {
       const usedBy = uses.filter(({ accountId }) => accountId === account.id).map(({ app }) => app);
       return { customerId: account.customerId, ...toView(account, status, usedBy) };
     });
+  }
+
+  // Undefined also for another customer's.
+  async find(customerId: string, id: string): Promise<AccountView | undefined> {
+    return (await this.list()).find((account) => account.id === id && account.customerId === customerId);
   }
 
   async add(by: By, customerId: string, body: PostAccount): Promise<{ id: string }> {
@@ -272,7 +288,7 @@ export class AccountsService implements OnModuleInit {
       .from(accounts)
       .where(and(eq(accounts.id, id), eq(accounts.customerId, customerId)))
       .for(strength);
-    if (!account) throw new NotifyError('not-found', 'not-found', 'There is no such account');
+    if (!account) throw noSuchAccount();
     return account;
   }
 
@@ -332,6 +348,10 @@ function secretIn(body: PostAccount): string;
 function secretIn(body: PutAccount): string | undefined;
 function secretIn(body: PutAccount): string | undefined {
   return body.provider === 'smtp' ? body.password : body.accessToken;
+}
+
+export function noSuchAccount(): NotifyError {
+  return new NotifyError('not-found', 'not-found', 'There is no such account');
 }
 
 function wrongChannel(path: string): NotifyError {

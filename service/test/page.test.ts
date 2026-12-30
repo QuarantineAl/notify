@@ -39,8 +39,8 @@ describe("the page's files", () => {
 
   const get = (path: string) => fetch(`${service.url}${path}`);
 
-  it.each(['/', '/settings'])('serves the page at %s, asked for again each time', async (path) => {
-    const response = await get(path);
+  it('serves the page at /, asked for again each time', async () => {
+    const response = await get('/');
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(response.headers.get('cache-control')).toBe('no-cache');
@@ -54,7 +54,7 @@ describe("the page's files", () => {
     expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
   });
 
-  it.each(['/unknown', '/index.html', '/notes.txt', '/assets', '/assets/', '/assets/gone.js', '/settings/more'])(
+  it.each(['/unknown', '/index.html', '/notes.txt', '/assets', '/assets/', '/assets/gone.js', '/settings'])(
     'answers 404 in the normal form for %s',
     async (path) => {
       const response = await get(path);
@@ -93,7 +93,7 @@ describe("the page's files", () => {
   });
 
   it('protects the answer to a broken body too', async () => {
-    const response = await fetch(`${service.url}/admin/api/tests`, {
+    const response = await fetch(`${service.url}/admin/api/customers`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{',

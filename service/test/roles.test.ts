@@ -28,10 +28,10 @@ describe('ROLE=api and ROLE=worker', () => {
     ).toBe(404);
     expect((await call(worker.url, 'GET', '/v1/me/count')).status).toBe(404);
     expect((await call(worker.url, 'GET', '/admin/api/history')).status).toBe(404);
-    expect((await call(worker.url, 'POST', '/admin/api/tests', { body: { channel: 'push' } })).status).toBe(404);
+    expect((await call(worker.url, 'GET', '/admin/api/customers')).status).toBe(404);
   });
 
-  it.each(['/', '/settings', '/assets/app-1234.js'])('neither serves the owner’s page: %s', async (path) => {
+  it.each(['/', '/assets/app-1234.js'])('neither serves the owner’s page: %s', async (path) => {
     expect((await call(api.url, 'GET', path)).status).toBe(404);
     expect((await call(worker.url, 'GET', path)).status).toBe(404);
   });

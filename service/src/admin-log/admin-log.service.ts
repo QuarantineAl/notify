@@ -5,12 +5,12 @@ import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { adminLog } from '../db/schema.js';
 
-export type AdminAction = 'saved' | 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed';
+export type AdminAction = 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed';
 
 export interface AdminLogEntry {
   admin: Admin;
   action: AdminAction;
-  object: 'email' | 'push' | 'customer' | 'app' | 'account';
+  object: 'customer' | 'app' | 'account';
   // Null for what belongs to no customer.
   customerId: string | null;
   // The name of the customer, app or account it was done to.

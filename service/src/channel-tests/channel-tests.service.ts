@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
-import type { PostTest, TestAsked, TestView } from '../admin/admin.contract.js';
+import { AccountsService, noSuchAccount } from '../accounts/accounts.service.js';
+import type { TestAsked, TestView } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { Admin } from '../auth/access.js';
-import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import { failureMeaning } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
@@ -17,7 +17,8 @@ const PER_MINUTES = 10;
 // Only whose test it is: the admin's address stays in the history.
 export interface TestJob {
   logId: string;
-  channel: PostTest['channel'];
+  customerId: string;
+  accountId: string;
 }
 
 // What the job leaves behind. Null: it worked.
@@ -33,18 +34,14 @@ export class ChannelTests {
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly log: AdminLog,
-    private readonly status: ChannelStatus,
+    private readonly accounts: AccountsService,
   ) {}
 
-  async ask({ admin, requestId }: By, channel: PostTest['channel']): Promise<TestAsked> {
-    // As the worker reported it: only the worker has the variables.
-    const { channels } = await this.status.view();
-    const state = channels.find((one) => one.channel === channel)?.state;
-    if (state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
-    if (state === 'off') {
-      throw new NotifyError('invalid', 'channel-off', `Set up ${channel} first`);
-    }
-    if (channel === 'email' && !admin.email) {
+  async ask({ admin, requestId }: By, customerId: string, accountId: string): Promise<TestAsked> {
+    const account = await this.accounts.find(customerId, accountId);
+    if (!account) throw noSuchAccount();
+    if (account.state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
+    if (account.channel === 'email' && !admin.email) {
       throw new NotifyError('invalid', 'no-confirmed-address', 'Your login has no confirmed email address');
     }
     return this.database.transaction(async ({ db, sql: executor }) => {
@@ -61,21 +58,23 @@ export class ChannelTests {
       const { id } = await this.log.add(db, {
         admin,
         requestId,
-        customerId: null,
-        subject: null,
+        customerId,
+        subject: account.name,
         action: 'tested',
-        object: channel,
+        object: 'account',
       });
-      const job: TestJob = { logId: id, channel };
+      const job: TestJob = { logId: id, customerId, accountId };
       await this.boss.send(CHANNEL_TEST, job, { id, db: executor });
       return { id };
     });
   }
 
-  // Of the admin's own test, as long as its job is kept.
-  async result(admin: Admin, id: string): Promise<TestView> {
+  // Of the admin's own test of this customer, as long as its job is kept.
+  async result(admin: Admin, customerId: string, id: string): Promise<TestView> {
     const [job] = (await this.log.isBy(id, admin.id)) ? await this.boss.findJobs(CHANNEL_TEST, { id }) : [];
-    if (!job) throw new NotifyError('not-found', 'not-found', 'There is no such test');
+    if (!job || (job.data as TestJob).customerId !== customerId) {
+      throw new NotifyError('not-found', 'not-found', 'There is no such test');
+    }
     if (job.state === 'completed') return { state: 'done', code: (job.output as TestResult).code };
     if (job.state === 'failed') return { state: 'done', code: 'test-failed' };
     return { state: 'waiting' };

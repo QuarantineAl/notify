@@ -28,28 +28,27 @@ describe('api', () => {
     vi.useRealTimers();
   });
 
-  it('sends every change as JSON, also one without a body', async () => {
-    fetched.mockImplementation(async () => new Response(null, { status: 204 }));
-    await api.savePush({ accessToken: 'fake' });
-    await api.remove('push');
-    const [put, remove] = fetched.mock.calls;
-    expect(put).toMatchObject(['/admin/api/settings/push', { method: 'PUT', body: '{"accessToken":"fake"}' }]);
-    expect(remove).toMatchObject(['/admin/api/settings/push', { method: 'DELETE', body: undefined }]);
-    for (const [, options] of [put!, remove!]) {
-      expect(options).toMatchObject({ headers: { 'Content-Type': 'application/json' } });
-    }
+  it('sends a change as JSON, also one without a body', async () => {
+    fetched.mockImplementation(async () => json(422, { code: 'too-many-tests', message: 'Later' }));
+    await problem(api.test('customer-1', 'account-1'));
+    expect(fetched.mock.calls).toMatchObject([
+      [
+        '/admin/api/customers/customer-1/accounts/account-1/tests',
+        { method: 'POST', body: undefined, headers: { 'Content-Type': 'application/json' } },
+      ],
+    ]);
   });
 
   it("gives the time of the server's answer, not the device's", async () => {
-    const view = { workerSeenAt: null, channels: [] };
+    const view = { workerSeenAt: null, customers: [] };
     fetched.mockResolvedValue(json(200, view, { date: 'Tue, 01 Jan 2030 10:00:00 GMT' }));
-    expect(await api.channels()).toEqual({ ...view, answeredAt: new Date('2030-01-01T10:00:00Z') });
+    expect(await api.customers()).toEqual({ ...view, answeredAt: new Date('2030-01-01T10:00:00Z') });
   });
 
   it('passes on what the service refused, with the fields', async () => {
     const errors = [{ path: 'password', message: 'Needed' }];
     fetched.mockResolvedValue(json(422, { code: 'password-needed', message: 'The password is needed', errors }));
-    expect(await problem(api.savePush({ accessToken: 'fake' }))).toMatchObject({
+    expect(await problem(api.test('customer-1', 'account-1'))).toMatchObject({
       kind: 'refused',
       message: 'The password is needed',
       fields: { password: 'Needed' },
@@ -72,7 +71,7 @@ describe('api', () => {
   it('says that nothing was changed only of a change', async () => {
     fetched.mockImplementation(async () => html(200));
     expect((await problem(api.me())).message).not.toContain('Nothing was changed');
-    expect((await problem(api.remove('push'))).message).toContain('Nothing was changed');
+    expect((await problem(api.test('customer-1', 'account-1'))).message).toContain('Nothing was changed');
   });
 
   it('knows when the login lacks the role', async () => {
@@ -123,7 +122,7 @@ describe('api', () => {
   it('waits no longer for the answer of a test than its limit', async () => {
     fetched.mockResolvedValueOnce(json(202, { id: 'test-1' })).mockImplementation(silence);
     const started = Date.now();
-    expect(await api.test('email', undefined, 1_100)).toBe('no-answer');
+    expect(await api.test('customer-1', 'account-1', undefined, 1_100)).toBe('no-answer');
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 
@@ -138,21 +137,21 @@ describe('api', () => {
 
     it.each([null, 'mail-refused'])('is asked for, then looked at every second (%s)', async (code) => {
       fetched.mockResolvedValueOnce(waiting()).mockResolvedValueOnce(done(code));
-      const outcome = api.test('email');
+      const outcome = api.test('customer-1', 'account-1');
       await vi.advanceTimersByTimeAsync(1_000);
       expect(fetched).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(await outcome).toEqual({ code });
       expect(fetched.mock.calls.map(([path]) => path)).toEqual([
-        '/admin/api/tests',
-        '/admin/api/tests/test-1',
-        '/admin/api/tests/test-1',
+        '/admin/api/customers/customer-1/accounts/account-1/tests',
+        '/admin/api/customers/customer-1/tests/test-1',
+        '/admin/api/customers/customer-1/tests/test-1',
       ]);
     });
 
     it('is given up at the limit', async () => {
       fetched.mockImplementation(async () => waiting());
-      const outcome = api.test('email', undefined, 3_000);
+      const outcome = api.test('customer-1', 'account-1', undefined, 3_000);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(await outcome).toBe('no-answer');
     });
@@ -160,7 +159,9 @@ describe('api', () => {
     it('is no longer looked at when the page is left', async () => {
       fetched.mockImplementation(async () => waiting());
       const left = new AbortController();
-      const outcome = expect(api.test('email', left.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      const outcome = expect(api.test('customer-1', 'account-1', left.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
       await vi.advanceTimersByTimeAsync(1_000);
       left.abort();
       await outcome;

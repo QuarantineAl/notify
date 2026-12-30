@@ -53,7 +53,7 @@ describe('the hourly count', () => {
   it('counts one after the other when several start at once', async () => {
     const { db } = worker.app.get<Database>(DATABASE);
     const today = new Date();
-    await Promise.all(Array.from({ length: 5 }, () => countDays(db, today)));
+    await Promise.all(Array.from({ length: 5 }, () => countDays(db, today, 'wishora')));
     const { rows } = await database.query('select number from daily_counts order by outcome');
     expect(rows).toEqual([{ number: 1 }, { number: 3 }]);
   });

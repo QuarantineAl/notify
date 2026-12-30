@@ -113,7 +113,8 @@ jobs:
           cache-to: type=gha,mode=max
       # The image starts as the worker and as the admin page, at the same
       # time: one of them migrates the database while the other waits. The
-      # page's settings are made up, since Zitadel is only asked at a login.
+      # settings are made up: nothing is sent, and Zitadel is only asked at a
+      # login.
       - name: Start the image
         run: |
           start() {
@@ -121,13 +122,14 @@ jobs:
             shift 2
             docker run -d --name "notify-$role" --network host \
               -e ROLE="$role" -e PORT="$port" -e DATABASE_HOST=127.0.0.1 -e DATABASE_NAME=postgres \
-              -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres "$@" notify:ci
+              -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres \
+              -e NOTIFY_PUBLIC_URL=https://notify.example.test \
+              -e NOTIFY_SETTINGS_KEY=made-up-made-up-made-up-made-up-made-up "$@" notify:ci
           }
-          start worker 3000
+          start worker 3000 -e NOTIFY_UNSUBSCRIBE_SECRET=made-up-made-up-made-up-made-up-made-up
           start admin 3001 \
             -e OIDC_ISSUER=https://auth.example.test -e OIDC_CLIENT_ID=made-up -e OIDC_CLIENT_SECRET=made-up \
-            -e OIDC_PROJECT_ID=000000000000000000 -e NOTIFY_PUBLIC_URL=https://notify.example.test \
-            -e NOTIFY_SETTINGS_KEY=made-up-made-up-made-up-made-up-made-up
+            -e OIDC_PROJECT_ID=000000000000000000
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:3000/v1/health &&
               curl -fsS http://127.0.0.1:3001/v1/health &&

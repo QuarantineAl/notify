@@ -33,7 +33,7 @@ describe('a job on a schedule that fails', () => {
     return warned.mock.calls.map((call) => call.join(' '));
   }
 
-  it('the count says so, without app data', async () => {
+  it('the count says so and of which app, without app data', async () => {
     await database.query(
       `insert into idempotency_keys (app, key, type, recipients) values ('wishora', 'k', 'group.chat', 3)`,
     );
@@ -42,8 +42,11 @@ describe('a job on a schedule that fails', () => {
 
     const warnings = await warningsOf(COUNT_DAYS);
 
-    expect(warnings).toEqual([expect.stringMatching(/^Counting the days failed: .*constraint "refused"$/s)]);
-    expect(warnings[0]).not.toMatch(/wishora|group\.chat/);
+    expect(warnings).toEqual([
+      expect.stringMatching(/^Counting the days of wishora failed: .*constraint "refused"$/s),
+      'Counting the days failed: 1 of 2 failed',
+    ]);
+    expect(warnings[0]).not.toMatch(/group\.chat/);
   });
 
   it('the clean-up says so, without app data', async () => {

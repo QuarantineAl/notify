@@ -1,5 +1,7 @@
 import { asc, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Logger } from '@nestjs/common';
+import type { PgBoss } from 'pg-boss';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppsService } from '../apps/apps.service.js';
 import type { Database } from '../db/database.js';
 import { dailyCounts, deliveries, digests, idempotencyKeys, notifications } from '../db/schema.js';
@@ -7,6 +9,7 @@ import { InboxService } from '../inbox/inbox.service.js';
 import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { countDays } from './count.js';
+import { CountWorker } from './count.worker.js';
 
 // Counted are 22 to 29 December.
 const TODAY = new Date('2026-12-29T10:07:00Z');
@@ -34,6 +37,10 @@ describe('countDays', () => {
       await database.db.delete(table);
     }
   });
+
+  const count = async (today: Date) => {
+    for (const app of ['wishora', 'termini']) await countDays(database.db, today, app);
+  };
 
   async function addEvent(at: string, recipients: number, type: string | null = 'chat', app = 'wishora') {
     const [event] = await database.db
@@ -92,7 +99,7 @@ describe('countDays', () => {
     await addPush(event, 'ana', 'delivered');
     await addPush(event, 'ben', 'failed');
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([
       '2026-12-29 wishora chat bell lines 3',
@@ -110,7 +117,7 @@ describe('countDays', () => {
     await addEvent('2026-12-29T09:00:00Z', 5, 'gift');
     await addEvent('2026-12-29T09:00:00Z', 6, 'chat', 'termini');
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([
       '2026-12-29 termini chat event events 1',
@@ -122,13 +129,42 @@ describe('countDays', () => {
     ]);
   });
 
+  it('replaces only the numbers of its own app', async () => {
+    await addEvent('2026-12-29T08:00:00Z', 3);
+    await addEvent('2026-12-29T09:00:00Z', 6, 'chat', 'termini');
+    await count(TODAY);
+    const both = await counted();
+    await countDays(database.db, TODAY, 'wishora');
+    expect(await counted()).toEqual(both);
+  });
+
+  it('counts each app by itself: one that fails does not stop the others', async () => {
+    const warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    await addEvent('2026-12-29T08:00:00Z', 3);
+    await addEvent('2026-12-29T09:00:00Z', 6, 'chat', 'termini');
+    // The first by name, so that another comes after it.
+    await database.db.execute(sql`alter table daily_counts add constraint refused check (app <> 'termini')`);
+    try {
+      const worker = new CountWorker(database, {} as PgBoss, new AppsService(database));
+      await expect(worker.count(TODAY)).rejects.toThrow('1 of 2');
+    } finally {
+      await database.db.execute(sql`alter table daily_counts drop constraint refused`);
+      vi.restoreAllMocks();
+    }
+    expect(await counted()).toEqual([
+      '2026-12-29 wishora chat event events 1',
+      '2026-12-29 wishora chat event people 3',
+    ]);
+    expect(warned.mock.calls).toEqual([[expect.stringMatching(/termini.*constraint "refused"/s)]]);
+  });
+
   it('counts emails by their own day, without a type', async () => {
     await addDigest('2026-12-28T07:00:00Z', 'sent');
     await addDigest('2026-12-28T07:00:00Z', 'sent');
     await addDigest('2026-12-28T07:00:00Z', 'failed');
     await addDigest('2026-12-29T07:00:00Z', 'skipped');
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([
       '2026-12-28 wishora - email failed 1',
@@ -143,7 +179,7 @@ describe('countDays', () => {
     await addPush(event, 'ana', 'skipped');
     await addDigest('2026-12-29T07:00:00Z', 'pending');
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([
       '2026-12-29 wishora chat event events 1',
@@ -157,7 +193,7 @@ describe('countDays', () => {
     await addLine(event, 'ana', true);
     await addPush(event, 'ana', 'delivered');
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([]);
   });
@@ -168,9 +204,9 @@ describe('countDays', () => {
     await addPush(event, 'ana', 'sent');
     await addDigest('2026-12-29T07:00:00Z', 'sent');
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
     const first = await counted();
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(first).toHaveLength(6);
     expect(await counted()).toEqual(first);
@@ -179,11 +215,11 @@ describe('countDays', () => {
   it('moves a push from sent to delivered on the day of its event', async () => {
     const event = await addEvent('2026-12-28T09:00:00Z', 1);
     await addPush(event, 'ana', 'sent');
-    await countDays(database.db, new Date('2026-12-28T10:07:00Z'));
+    await count(new Date('2026-12-28T10:07:00Z'));
     expect(await counted()).toContain('2026-12-28 wishora chat push sent 1');
 
     await database.db.update(deliveries).set({ status: 'delivered' });
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([
       '2026-12-28 wishora chat event events 1',
@@ -196,11 +232,11 @@ describe('countDays', () => {
     const first = await addEvent('2026-12-27T09:00:00Z', 1);
     const second = await addEvent('2026-12-29T09:00:00Z', 1);
     await addLine(first, 'ana');
-    await countDays(database.db, TODAY);
+    await count(TODAY);
     expect(await counted()).toContain('2026-12-27 wishora chat bell lines 1');
 
     await database.db.update(notifications).set({ eventId: second });
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect((await counted()).filter((row) => row.includes('bell'))).toEqual(['2026-12-29 wishora chat bell lines 1']);
   });
@@ -208,7 +244,7 @@ describe('countDays', () => {
   it('counts today and the seven days before, and keeps older days when their rows are gone', async () => {
     const closed = await addEvent('2026-12-20T09:00:00Z', 2);
     await addEvent('2026-12-21T23:59:59.999Z', 3);
-    await countDays(database.db, new Date('2026-12-21T23:59:59.999Z'));
+    await count(new Date('2026-12-21T23:59:59.999Z'));
     await database.db.delete(idempotencyKeys).where(eq(idempotencyKeys.id, closed));
     // Too late for its day.
     await addEvent('2026-12-21T12:00:00Z', 4);
@@ -216,7 +252,7 @@ describe('countDays', () => {
     // Not a day yet.
     await addEvent('2026-12-30T00:00:00Z', 6);
 
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     expect(await counted()).toEqual([
       '2026-12-20 wishora chat event events 1',
@@ -237,7 +273,7 @@ describe('countDays', () => {
       await addDigest('2026-12-29T00:01:00Z', 'failed');
       await database.db.execute(sql`select set_config('TimeZone', ${zone}, false)`);
       try {
-        await countDays(database.db, TODAY);
+        await count(TODAY);
       } finally {
         await database.db.execute(sql`reset timezone`);
       }
@@ -260,11 +296,11 @@ describe('countDays', () => {
       await addPush(event, recipient, 'delivered');
       await addDigest('2026-12-28T10:00:00Z', 'sent', recipient);
     }
-    await countDays(database.db, TODAY);
+    await count(TODAY);
     expect(await counted()).toContain('2026-12-28 wishora chat bell lines 2');
 
     await new InboxService(database, new AppsService(database)).forget('wishora', 'ben');
-    await countDays(database.db, TODAY);
+    await count(TODAY);
 
     // The event itself was for two people and holds no names.
     expect(await counted()).toEqual([

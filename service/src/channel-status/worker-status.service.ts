@@ -1,0 +1,29 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
+import { DATABASE } from '../db/db.module.js';
+import type { Database } from '../db/database.js';
+import { workerStatus } from '../db/schema.js';
+import { orLog } from './results.js';
+
+// Whether a worker runs: without one nothing is sent.
+@Injectable()
+export class WorkerStatus {
+  private readonly logger = new Logger('WorkerStatus');
+
+  constructor(@Inject(DATABASE) private readonly database: Database) {}
+
+  async beat(): Promise<void> {
+    await orLog(this.logger, 'That the worker runs', () =>
+      this.database.db
+        .insert(workerStatus)
+        .values({ seenAt: sql`now()` })
+        .onConflictDoUpdate({ target: workerStatus.id, set: { seenAt: sql`excluded.seen_at` } }),
+    );
+  }
+
+  // Null when no worker ever ran.
+  async seenAt(): Promise<Date | null> {
+    const [row] = await this.database.db.select().from(workerStatus);
+    return row?.seenAt ?? null;
+  }
+}

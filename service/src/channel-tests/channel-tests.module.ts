@@ -1,4 +1,5 @@
 import { type DynamicModule, Module } from '@nestjs/common';
+import { AccountsModule } from '../accounts/accounts.module.js';
 import { AdminLogModule } from '../admin-log/admin-log.module.js';
 import { type Role, servesAdmin, works } from '../config.js';
 import { ChannelTestsController } from './channel-tests.controller.js';
@@ -11,7 +12,7 @@ export class ChannelTestsModule {
   static forRole(role: Role): DynamicModule {
     return {
       module: ChannelTestsModule,
-      imports: [AdminLogModule],
+      imports: [AccountsModule, AdminLogModule],
       controllers: servesAdmin(role) ? [ChannelTestsController] : [],
       providers: [...(servesAdmin(role) ? [ChannelTests] : []), ...(works(role) ? [ChannelTestWorker] : [])],
     };
