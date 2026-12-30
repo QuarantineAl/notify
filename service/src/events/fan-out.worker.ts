@@ -51,7 +51,7 @@ export class FanOutWorker implements OnApplicationBootstrap {
     // Every transaction takes recipients' rows in the same order, so two
     // events on one collapse key can't deadlock.
     const recipients = [...job.recipients].sort();
-    const { inApp, push } = job.channels ?? { inApp: true, push: false };
+    const { inApp, push } = job.channels;
     for (let start = 0; start < recipients.length; start += BATCH) {
       const batch = recipients.slice(start, start + BATCH);
       await this.database.transaction(async (tx) => {
@@ -77,7 +77,7 @@ export class FanOutWorker implements OnApplicationBootstrap {
       href: job.href,
       params: job.params,
       collapseKey: job.collapseKey,
-      digest: job.channels?.digest ?? false,
+      digest: job.channels.digest,
     }));
     const insert = db.insert(notifications).values(rows);
     const changed = !job.collapseKey

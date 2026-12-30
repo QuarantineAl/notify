@@ -4,6 +4,8 @@ import { FanOutWorker } from '../src/events/fan-out.worker.js';
 import type { FanOutJob } from '../src/events/fan-out.js';
 import { AppKey, call, eventually, type Harness, startService, WISHORA_TYPES } from './support/harness.js';
 
+const BELL = { inApp: true, push: false, digest: false };
+
 // What happens when the same thing arrives twice at the same moment: two
 // relays sending one event, a job worked twice, two events on one key.
 describe('races', () => {
@@ -68,6 +70,7 @@ describe('races', () => {
       params: { actor: 'Ana', group: 'G' },
       collapseKey: null,
       once: false,
+      channels: BELL,
     };
     await Promise.all([worker.fanOut(job), worker.fanOut(job), worker.fanOut(job)]);
     expect(await rows('select 1 from notifications where event_id = $1', [job.eventId])).toHaveLength(50);
@@ -101,6 +104,7 @@ describe('races', () => {
     params: { actor: 'Ana', group: 'G' },
     collapseKey: `order:${recipients[0]}`,
     once: false,
+    channels: BELL,
   });
 
   it('never lets an older event overwrite a newer line, whatever order jobs run in', async () => {

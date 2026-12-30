@@ -457,7 +457,8 @@ describe('one customer’s trouble', () => {
       quiet();
       const boss = service.app.get<PgBoss>(BOSS);
       // Nothing to do for either.
-      const job = { app: 'two', recipients: [], deliveryIds: [], digestId: randomUUID() };
+      const channels = { inApp: true, push: false, digest: false };
+      const job = { app: 'two', recipients: [], channels, deliveryIds: [], digestId: randomUUID() };
       const options = { group: { id: 'customer' } };
       const left = await boss.send(queue, job, { ...options, startAfter: 3_600 });
       await rows(

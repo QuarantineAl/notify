@@ -51,8 +51,8 @@ describe('prune', () => {
         row('unread-old', 200, false),
       ]);
     await database.db.insert(idempotencyKeys).values([
-      { app: 'wishora', key: 'new', createdAt: daysAgo(10) },
-      { app: 'wishora', key: 'old', createdAt: daysAgo(40) },
+      { app: 'wishora', key: 'new', type: 'chat', recipients: 1, createdAt: daysAgo(10) },
+      { app: 'wishora', key: 'old', type: 'chat', recipients: 1, createdAt: daysAgo(40) },
     ]);
     const delivery = (token: string, age: number) => ({
       eventId: crypto.randomUUID(),

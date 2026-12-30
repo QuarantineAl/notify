@@ -51,7 +51,7 @@ describe('a job on a schedule that fails', () => {
 
   it('the clean-up says so, without app data', async () => {
     await database.query(
-      `insert into idempotency_keys (app, key, created_at) values ('wishora', 'gift-1', now() - interval '40 days')`,
+      `insert into idempotency_keys (app, key, type, recipients, created_at) values ('wishora', 'gift-1', 'gift.reserved', 1, now() - interval '40 days')`,
     );
     // Postgres then adds the event's app and key to its error.
     await database.query('create table still_used (app text, key text)');

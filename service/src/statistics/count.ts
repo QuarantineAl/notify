@@ -18,11 +18,11 @@ export async function countDays(db: Db, today: Date, app: string): Promise<void>
   const end = midnight(1);
   const counted = sql`app = ${app} and created_at >= ${start}::timestamptz and created_at < ${end}::timestamptz`;
   // An event's lines and pushes count on its day and under its type, which
-  // only its key knows. Keys from before 0.5.0 have no type.
+  // only its key knows.
   const events = sql`(
     select id, app, type, recipients, (created_at at time zone 'utc')::date as day
     from idempotency_keys
-    where ${counted} and type is not null
+    where ${counted}
   ) as event`;
 
   await db.transaction(async (tx) => {

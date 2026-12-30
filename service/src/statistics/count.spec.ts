@@ -42,14 +42,14 @@ describe('countDays', () => {
     for (const app of ['wishora', 'termini']) await countDays(database.db, today, app);
   };
 
-  async function addEvent(at: string, recipients: number, type: string | null = 'chat', app = 'wishora') {
+  async function addEvent(at: string, recipients: number, type = 'chat', app = 'wishora') {
     const [event] = await database.db
       .insert(idempotencyKeys)
       .values({
         app,
         key: crypto.randomUUID(),
         type,
-        recipients: type === null ? null : recipients,
+        recipients,
         createdAt: new Date(at),
       })
       .returning({ id: idempotencyKeys.id });
@@ -188,14 +188,12 @@ describe('countDays', () => {
     ]);
   });
 
-  it('leaves out events saved without a type, with their lines and pushes', async () => {
-    const event = await addEvent('2026-12-29T09:00:00Z', 1, null);
-    await addLine(event, 'ana', true);
-    await addPush(event, 'ana', 'delivered');
-
-    await count(TODAY);
-
-    expect(await counted()).toEqual([]);
+  // Without them it could not be counted.
+  it.each(['type', 'recipients'])('an event is not saved without its %s', async (column) => {
+    const values = { app: 'wishora', key: 'k', type: 'chat', recipients: 1, [column]: null };
+    await expect(database.db.insert(idempotencyKeys).values(values)).rejects.toMatchObject({
+      cause: { code: '23502', column },
+    });
   });
 
   it('gives the same when it counts twice', async () => {
