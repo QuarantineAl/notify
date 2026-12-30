@@ -116,9 +116,9 @@ customer's account instead.
 ## Coming from 0.5.0
 
 0.6.0 can't take over a database that 0.5.0 has used. Every app now needs a
-customer, so changing the tables stops as soon as there is an app, and notify
-doesn't start. The job queues have new settings too, and one that exists
-doesn't get them. So the database has to be emptied:
+customer, and the job queues have new settings that an existing one doesn't get.
+So notify doesn't start on it: it says why and changes nothing, and 0.5.0 still
+runs on that database. For 0.6.0 it has to be emptied:
 
 1. Stop all of notify's containers.
 2. Empty its database. Run this in it as an administrator, with notify's own

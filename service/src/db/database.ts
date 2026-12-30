@@ -98,9 +98,28 @@ export async function runMigrations(config: DatabaseConfig): Promise<void> {
   await client.connect();
   try {
     await client.query('select pg_advisory_lock($1)', [MIGRATION_LOCK]);
+    await refuseOldDatabase(client);
     await migrate(drizzle(client), { migrationsFolder: MIGRATIONS });
   } finally {
     await client.query('select pg_advisory_unlock($1)', [MIGRATION_LOCK]).catch(() => undefined);
     await client.end();
   }
+}
+
+// Every app has a customer since 0.6.0. The migrations can't invent one, and
+// without any app they would pass, but drop the saved mail account and keep
+// job queues with old settings. So neither is tried.
+async function refuseOldDatabase(client: pg.Client): Promise<void> {
+  const { rows } = await client.query<{ old: boolean }>(
+    `select to_regclass('public.apps') is not null and not exists (
+       select from pg_attribute
+       where attrelid = to_regclass('public.apps') and attname = 'customer_id' and not attisdropped
+     ) as old`,
+  );
+  if (!rows[0]?.old) return;
+  throw new Error(
+    'This database was used by notify 0.5.0 or older, and this version can not take it over: it has to be emptied first. ' +
+      'Nothing was changed. What to do, and what is lost, is under "Coming from 0.5.0" in the README: ' +
+      'https://github.com/QuarantineAl/notify#coming-from-050',
+  );
 }
