@@ -10,7 +10,8 @@ tracks. It runs next to the apps, as a catalog app of
 several organizations, its *customers*: each has its own apps, and its own
 accounts to send with.
 
-New here? Start with [setting it up](#setting-it-up). Also:
+Version 0.5.0 runs on dev, and production doesn't run notify yet. New here?
+Start with [setting it up](#setting-it-up). Also:
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): every step across all repositories,
   in order, with what is done.

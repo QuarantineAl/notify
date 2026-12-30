@@ -1,7 +1,7 @@
 # An admin page for notify: design
 
 Status: **approved by the owner on 2026-12-29.** Part 1 is built
-([its plan](2026-12-29-admin-page-part-1.md)) and released as 0.5.0. Since
+([its plan](2026-12-29-admin-page-part-1.md)) and released as 0.5.0, on dev since 2026-12-30. Since
 2026-12-30 [notify for several customers](2026-12-30-customers-design.md)
 replaces parts of this text: one mail account for all, the variables beside
 the page, the Overview and Settings pages, and the order of what is left. The

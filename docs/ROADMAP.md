@@ -98,13 +98,14 @@ points there. All were taken by the owner on 2026-12-26.
 
 The [design](plans/2026-12-29-admin-page-design.md) was approved on
 2026-12-29. A-1 to A-3 are planned in
-[part 1](plans/2026-12-29-admin-page-part-1.md).
+[part 1](plans/2026-12-29-admin-page-part-1.md). They are done: the page is in
+version 0.5.0 and runs on dev. Still to be seen there: a real daily email.
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
 | [x] A-1 | notify | Roles, login, Overview with the channel states, Settings with tests and history, hourly counting. QuarantineAl/notify#25, #26, #27 and #28, released in 0.5.0, 2026-12-30 | N-5 |
 | [x] A-2 | platform | The page's container and login proxy, the role `notify:admin`, the settings key. QuarantineAl/platform#110, released in v1.25.0, 2026-12-30 | A-1 |
-| [ ] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there | A-2 |
+| [x] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there. QuarantineAl/platform-quarantine#261 and #262; test email arrived 2026-12-30 | A-2 |
 
 What was planned as A-4 to A-6 is now part of CU-5.
 
@@ -116,7 +117,7 @@ people. The [design](plans/2026-12-30-customers-design.md) was approved on
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
-| [ ] CU-1 | notify | Customers, their apps and accounts, and the owner's Customers page ([plan](plans/2026-12-30-customers-part-1.md)), for 0.6.0. Merged: QuarantineAl/notify#31 and #32, 2026-12-30. Built, waits for its merge: the page | A-1 |
+| [ ] CU-1 | notify | Customers, their apps and accounts, and the owner's Customers page ([plan](plans/2026-12-30-customers-part-1.md)), for 0.6.0. Merged: QuarantineAl/notify#31 and #32, 2026-12-30. Built, waits for its merge: the page, QuarantineAl/notify#33 | A-1 |
 | [ ] CU-2 | platform | The new variables of the worker, the old ones gone, the guide; release | CU-1 |
 | [ ] CU-3 | platform-quarantine | 0.6.0 on dev, with [an empty database](../README.md#coming-from-050); **Owner** sets up the customer, its app and accounts | CU-2, A-3 |
 | [ ] CU-4 | notify, platform | People of a customer, as manager or viewer, who see only their own; the role `notify:member`; removing a customer. With it the check that a customer's mail server has a public address | CU-3 |
