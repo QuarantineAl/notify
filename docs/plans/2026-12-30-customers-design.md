@@ -1,8 +1,9 @@
 # notify for several customers: design
 
-Status: **approved by the owner on 2026-12-30.** Parts 1 and 2 are built, for
-0.6.0 ([plan](2026-12-30-customers-part-1.md)) and 0.7.0
-([plan](2026-12-30-customers-part-2.md)). Where building them changed
+Status: **approved by the owner on 2026-12-30.** Parts 1 to 3 are built, for
+0.6.0 ([plan](2026-12-30-customers-part-1.md)), 0.7.0
+([plan](2026-12-30-customers-part-2.md)) and 0.8.0
+([plan](2026-12-30-customers-part-3.md)). Where building them changed
 something, this text says what was built.
 
 It changes two decisions of the
@@ -65,9 +66,16 @@ data in it is made up, and no code from it goes into the product.
   a chart per channel, and a table. The table goes from customers to apps to
   types as the filters narrow, and clicking a row sets the filter. The filters
   are in the address, so a view can be bookmarked. A daily email holds several
-  types, so with a type chosen it isn't counted, and the page says so.
+  types, so with a type chosen it isn't counted, and the page says so. As
+  built: the comparison leaves today out; on a narrow screen 90 days are drawn
+  by week; several problems share one panel. The channel filter is push or
+  email, the bell has its own number.
 - **Activity.** Events that failed for good, with *Retry* and *Discard*, and
-  *Find a person*. Both as already approved, with the same filters.
+  *Find a person*. Both as already approved, with the same filters. As built,
+  the filters there are customer, app and type. Further pages of the same
+  look-up leave no new line in the history: the position of the next page is
+  signed for that search and fits for an hour, and anything else counts as a
+  new look-up and is written down.
 - **Customers.** For us only: the list, *Add a customer*, and per customer its
   accounts, apps, people, numbers of this month and history.
 - **Settings.** For a customer's own people: the same page about their own
@@ -261,7 +269,8 @@ with zod, and nothing is saved or read without that check.
 - Failed events and test results aren't in our tables but in pg-boss's jobs.
   Each job names its customer and account, and the worker checks them again.
   A test's result is read only under its own customer and by who asked for it.
-  Failed events are not on the page yet (part 3).
+  A failed event of another customer counts as already gone
+  ([ADR 0010](../../.ai/project/decisions/0010-failed-events-stay-in-the-queue.md)).
 - Something of another customer answers 404, like something that doesn't
   exist. The refusal goes in the history (AUTHZ-09): only the route, without a
   customer, so only the owner sees it, at most 10 an hour for each login. Someone
@@ -356,6 +365,26 @@ removal isn't done after three hours.
 Uptime Kuma tells us when the worker, the bell or a queue has a problem. One
 customer's wrong password doesn't: it would keep the alert red and hide the next
 real fault. It shows on the dashboard, for us and for them.
+
+As built, `GET /health/channels` is red when:
+
+| What is wrong | Red when |
+|---|---|
+| The worker is gone | Not seen for 5 minutes |
+| Events don't reach the bell | One is 10 minutes late |
+| An event failed for good | At once, until sent again or discarded |
+| Pushes or daily emails stand still | One is 30 minutes late and nothing was heard of the customer's account for 30 minutes |
+| notify gave up a push or daily email | For an hour, when no try failed because of the account |
+| The secret of an account that an app uses can't be opened | At once |
+| The dashboard's numbers are old | Not counted for 3 hours while a worker is there. One that starts after such a break counts at once |
+| The database doesn't answer | After 5 seconds |
+| The check itself fails | At once |
+
+Late sendings don't count while the account works or fails, so much to send or a
+hanging mail server stays green. Expo being down for everybody stays green too:
+it is nobody's queue here, and the dashboard shows it. So an outage of Expo is
+not told by Uptime Kuma. A customer being removed counts for nothing, and of a
+paused one only its events.
 
 ### Also to do
 

@@ -4,8 +4,10 @@ Status: **approved by the owner on 2026-12-29.** Part 1 is built
 ([its plan](2026-12-29-admin-page-part-1.md)) and released as 0.5.0, on dev since 2026-12-30. Since
 2026-12-30 [notify for several customers](2026-12-30-customers-design.md)
 replaces parts of this text: one mail account for all, the variables beside
-the page, the Overview and Settings pages, and the order of what is left. The
-service itself is designed in QuarantineAl/platform
+the page, the Overview and Settings pages, and the order of what is left.
+Failed events, Find a person, Statistics and Alerts are built in 0.8.0
+([plan](2026-12-30-customers-part-3.md)); where that differs, this text says so.
+The service itself is designed in QuarantineAl/platform
 `docs/superpowers/specs/2026-12-26-notify-design.md`.
 
 ## Why
@@ -89,6 +91,9 @@ buttons, so the platform's own pages feel like one family.
   a push or digest saves only `gave-up` when its attempts run out, up to five
   hours later. It now saves the real code at the first failure and keeps it.
 
+As built, in 0.8.0: failed events are on the page *Activity*, not Overview,
+and there is no list of failures by code.
+
 Only events can be retried. Pushes and emails can't: after an hour a push
 is old news and notify drops it, and what a failed daily email had to say
 goes into the next one by itself.
@@ -133,6 +138,10 @@ One chart per channel over the days (accepted or sent, and failed; the rest
 is in the table), and a table per type. Emails aren't
 split by type, because one email holds several.
 
+As built, in 0.8.0: these numbers are on the *Dashboard* of the newer design,
+which has no counts of events and people, and no *Right now* table of phones,
+addresses and opt-outs, only what waits now.
+
 No open rate: Apple Mail loads images by itself, so the number is wrong, and
 measuring it means tracking people.
 
@@ -157,6 +166,9 @@ covers 30 days, newest first, 50 at a time (a cursor, not page numbers).
 - A line that newer news replaced shows once, with the newest time.
 - The search is a `POST`, so an address never lands in an access log.
 - The history records that an admin looked someone up in an app, not whom.
+  As built: once for each search, not for further pages. The position of the
+  next page is signed for its search and fits for an hour; one that doesn't
+  fit counts as a new search and is written down.
 
 ## How it is built
 
@@ -270,7 +282,8 @@ refuses a wrong token there; if it doesn't, the button is left out.
 - **An event older than one hour is retried without push.** Otherwise phones
   would ring for old news, since the push's own age starts at the retry.
 - Failed events are kept 7 days. `createQueue` doesn't change a queue that
-  exists, so the existing one needs `updateQueue`.
+  exists, so the existing one needs `updateQueue`. Events that failed before
+  0.8.0 keep their 14 days.
 - **Deleted accounts:** `DELETE /v1/recipients/<sub>` must also take the
   person out of waiting and failed jobs. Otherwise a retry days later would
   write lines for someone who is gone.
@@ -348,6 +361,11 @@ when, for example:
 
 The message in Uptime Kuma says to open the Overview first: it names the
 channel and what to do.
+
+As built, in 0.8.0: a customer's own failing account doesn't turn it red. The
+table of what does is in the
+[newer design](2026-12-30-customers-design.md#alerts), and the guide says to
+open the dashboard first and then the log of `notify-admin`.
 
 ## What the platform needs
 

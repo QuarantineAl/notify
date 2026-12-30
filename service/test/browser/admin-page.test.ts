@@ -24,23 +24,30 @@ import {
   workerStatus,
 } from '../../src/db/schema.js';
 import { BOSS, FAN_OUT_DEAD } from '../../src/jobs/jobs.module.js';
-import { DESKTOP, hasFocus, openBrowser, PHONE, startAdmin, TIME_ZONE, type Visit, visit } from '../support/browser.js';
+import {
+  button,
+  clock,
+  DESKTOP,
+  field,
+  fetchAs,
+  gate,
+  hasFocus,
+  heading,
+  link,
+  main,
+  openBrowser,
+  OWNER,
+  PHONE,
+  said,
+  section,
+  startAdmin,
+  type Visit,
+  visit,
+} from '../support/browser.js';
 import { breakBellOf, seedCustomer } from '../support/customers.js';
 import { call, FakeExpo, FakeSmtp, type Harness, MAIL_LOGIN, startService } from '../support/harness.js';
 
-const OWNER = { roles: ['notify:admin'], email: 'owner@example.test' };
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
-// As a clock where the reader is shows it.
-const clock = (at: Date) =>
-  new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: TIME_ZONE }).format(at);
-
-// Holds an answer back until the test has seen what is shown meanwhile.
-const gate = () => {
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  return { opened, release: () => open() };
-};
-
 let browser: Browser;
 let admin: Harness;
 let database: Database;
@@ -83,14 +90,6 @@ const start = async (path: string, token: string | null = owner, size = PHONE): 
   await visited.page.goto(path);
   return visited;
 };
-const heading = ({ page }: Visit, name: string) => page.getByRole('heading', { level: 1, name, exact: true });
-const button = ({ page }: Visit, name: string) => page.getByRole('button', { name, exact: true });
-const link = ({ page }: Visit, name: string) => page.getByRole('link', { name, exact: true });
-const section = ({ page }: Visit, name: string) => page.getByRole('region', { name, exact: true });
-const field = ({ page }: Visit, name: string) => page.getByLabel(name, { exact: true });
-const said = ({ page }: Visit, text: string | RegExp) => page.getByRole('status').getByText(text);
-const main = ({ page }: Visit) => page.getByRole('main');
-
 // What the page itself would send.
 const send = async (method: string, path: string, body: unknown = {}) => {
   const answer = await call(admin.url, method, `/admin/api/customers/${path}`, {
@@ -208,7 +207,7 @@ describe('with a worker', () => {
   ])(
     'add a customer, an app and a mail account, send a test, and choose the account for the app (keyboard only, %s)',
     async (_what, size) => {
-      const visited = await start('/', owner, size);
+      const visited = await start('/customers', owner, size);
       const { page, tabTo } = visited;
       const press = async (control: ReturnType<typeof button>) => {
         await tabTo(control);
@@ -309,11 +308,13 @@ describe('with a worker', () => {
 
 describe('Customers', () => {
   it('no customers yet: says what to do first', async () => {
-    const visited = await start('/');
+    const visited = await start('/customers');
     await main(visited).getByText('No customers yet.').waitFor();
     expect(await main(visited).innerText()).toContain('Add the first one');
     expect(await visited.page.title()).toBe('Customers - notify');
     expect(await visited.page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
+      'Dashboard',
+      'Activity',
       'Customers',
       'History',
     ]);
@@ -328,7 +329,7 @@ describe('Customers', () => {
     await use(customer, 'menuqr', { email: account });
     const since = minutesAgo(130);
     await report(account, failing('mail-login-refused', since));
-    const visited = await start('/');
+    const visited = await start('/customers');
     const title = 'Mail server is failing for Bistro Group';
     const alert = section(visited, title);
     await alert.waitFor();
@@ -336,7 +337,7 @@ describe('Customers', () => {
     expect(text).toContain(failureMeaning('mail-login-refused', 'team'));
     expect(text).toContain(clock(since));
     expect(text).toContain('Used by menuqr');
-    expect(await visited.page.getByRole('status').allTextContents()).toEqual([title]);
+    expect(await main(visited).getByRole('status').allTextContents()).toEqual([title]);
     // Above everything that is fine.
     const { y } = (await alert.boundingBox())!;
     expect(y).toBeLessThan((await visited.page.getByRole('table').boundingBox())!.y);
@@ -365,7 +366,7 @@ describe('Customers', () => {
     await report(unconfirmed, failing('mail-unconfirmed'));
     await breakBellOf(admin, 'bookings', minutesAgo(130));
     await send('PATCH', customer, { paused: true });
-    const visited = await start('/');
+    const visited = await start('/customers');
     await section(visited, "Mail server can't send for Bistro Group").waitFor();
     await section(visited, 'Second mail server is failing for Bistro Group')
       .getByText(failureMeaning('mail-unconfirmed', 'team'))
@@ -403,7 +404,7 @@ describe('Customers', () => {
     const customer = await seedBistro();
     await report(await addMail(customer), { lastSuccessAt: minutesAgo(20) });
     await database.db.update(workerStatus).set({ seenAt: minutesAgo(12.5) });
-    const visited = await start('/');
+    const visited = await start('/customers');
     await section(visited, 'The worker does not answer').getByText('12 min ago').waitFor();
     // What the rows say is as old as that.
     await visited.page.getByText('Last known: working').waitFor();
@@ -416,7 +417,7 @@ describe('Customers', () => {
   it('waits for the first worker, without calling anything broken', async () => {
     await database.db.delete(workerStatus);
     await addMail(await seedBistro());
-    const visited = await start('/');
+    const visited = await start('/customers');
     await main(visited).getByText('notify-worker has not reported yet').waitFor();
     await visited.page.getByText('Not known yet', { exact: true }).waitFor();
     expect(await main(visited).innerText()).not.toMatch(/Failing|does not answer/);
@@ -434,7 +435,7 @@ describe('Customers', () => {
       return route.fulfill({ status: 500, json: { code: 'internal-error', message: 'Something went wrong' } });
     });
     visited.expected.add('500');
-    await visited.page.goto('/');
+    await visited.page.goto('/customers');
     await heading(visited, 'Customers').waitFor();
     await visited.page.getByText('Loading…').waitFor();
     await visited.looksRight();
@@ -452,7 +453,7 @@ describe('Customers', () => {
     const account = await addMail(await seedBistro());
     const visited = await prepare();
     await visited.page.clock.install();
-    await visited.page.goto('/');
+    await visited.page.goto('/customers');
     await visited.page.getByText('Untested', { exact: true }).waitFor();
 
     await report(account, failing('mail-unreachable'));
@@ -470,14 +471,14 @@ describe('Customers', () => {
   it('names the customer and the account in the link that repairs it', async () => {
     const [bistro, salon] = [await seedBistro(), await seedCustomer(database, { name: 'Salon Arta', apps: [] })];
     for (const customer of [bistro, salon]) await report(await addMail(customer), failing('mail-login-refused'));
-    const visited = await start('/');
+    const visited = await start('/customers');
     await link(visited, 'Enter the password again for Mail server of Bistro Group').waitFor();
     await link(visited, 'Enter the password again for Mail server of Salon Arta').waitFor();
   });
 
   it('the longest names stay inside the page and cover nothing', async () => {
     const { customer, mail } = await seedLongest();
-    const visited = await start('/');
+    const visited = await start('/customers');
     for (const [form, title] of [
       ['', `C${LONGEST.name}`],
       [`#account/${mail}`, `M${LONGEST.name}`],
@@ -496,7 +497,7 @@ describe('Customers', () => {
     await visited.page.goto('/history');
     await visited.page.getByRole('listitem').first().waitFor();
     await visited.looksRight();
-    await visited.page.goto('/');
+    await visited.page.goto('/customers');
     await visited.page.getByRole('table').waitFor();
     await visited.looksRight();
     // The other columns keep their room, so no short word is cut in two.
@@ -515,7 +516,7 @@ describe('Customers', () => {
   });
 
   it('a double click adds one customer, and nothing cancels while it is saved', async () => {
-    const visited = await start('/');
+    const visited = await start('/customers');
     const { page } = visited;
     const answer = gate();
     let asked = 0;
@@ -545,7 +546,7 @@ describe('Customers', () => {
 
   it('a name that is taken is said at its field', async () => {
     await seedBistro();
-    const visited = await start('/');
+    const visited = await start('/customers');
     visited.expected.add('422');
     await button(visited, 'Add a customer').click();
     const dialog = visited.page.getByRole('dialog', { name: 'Add a customer' });
@@ -781,7 +782,7 @@ describe('the form of an account', () => {
     expect(await server.inputValue()).toBe('not a server');
     expect(await field(visited, 'Password').inputValue()).toBe('typed-password');
     // Seen at the field; the status is only for who can't see that.
-    expect(await visited.page.getByRole('status').allTextContents()).toEqual(['Not saved. See the marked field.']);
+    expect(await main(visited).getByRole('status').allTextContents()).toEqual(['Not saved. See the marked field.']);
     expect(await main(visited).locator('.notice').count()).toBe(0);
     await visited.looksRight();
   });
@@ -1035,11 +1036,16 @@ describe("a customer's people", () => {
     await putOnList(customer, DRITA, 'manager');
     await putOnList(customer, BESNIK, 'viewer');
     await send('PATCH', customer, { paused: true });
-    const visited = await start('/', await loginOf(DRITA), size);
+    const visited = await start('/settings', await loginOf(DRITA), size);
     const { page } = visited;
     // Their own page at once, without a list.
     await heading(visited, 'Bistro Group').waitFor();
-    expect(await page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual(['Settings', 'History']);
+    expect(await page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
+      'Dashboard',
+      'Activity',
+      'Settings',
+      'History',
+    ]);
     expect(await link(visited, 'All customers').count()).toBe(0);
     expect(await page.getByRole('banner').locator('.address').textContent()).toBe('Bistro Group, drita@bistro.example');
     await main(visited)
@@ -1114,7 +1120,7 @@ describe("a customer's people", () => {
     const account = await addMail(customer);
     await use(customer, 'menuqr', { email: account });
     await report(account, failing('mail-login-refused'));
-    const visited = await start('/', await loginOf(BESNIK));
+    const visited = await start('/settings', await loginOf(BESNIK));
     await heading(visited, 'Bistro Group').waitFor();
     await section(visited, 'Accounts that send').getByText('Failing', { exact: true }).waitFor();
     await section(visited, 'History').getByRole('listitem').first().waitFor();
@@ -1148,7 +1154,7 @@ describe("a customer's people", () => {
     await putOnList(bistro, DRITA, 'manager');
     await putOnList(salon, DRITA, 'viewer');
     for (const customer of [bistro, salon]) await report(await addMail(customer), failing('mail-login-refused'));
-    const visited = await start('/', await loginOf(DRITA));
+    const visited = await start('/settings', await loginOf(DRITA));
     const { page } = visited;
     const top = page.getByRole('banner').locator('.address');
     await heading(visited, 'Your customers').waitFor();
@@ -1193,7 +1199,7 @@ describe("a customer's people", () => {
     const [{ changedAt }] = (await database.db.select().from(accounts)) as [typeof accounts.$inferSelect];
     await report(account, { unreadableOf: changedAt });
     await breakBellOf(admin, 'menuqr', minutesAgo(130));
-    const visited = await start('/', await loginOf(DRITA));
+    const visited = await start('/settings', await loginOf(DRITA));
     await section(visited, 'Apps').getByText("An event could not be put in the bell. Tell notify's team.").waitFor();
     const unreadable = "The saved secret can't be opened. Enter it again. If that doesn't help, tell notify's team.";
     await section(visited, 'Accounts that send').getByText(unreadable).waitFor();
@@ -1212,7 +1218,7 @@ describe("a customer's people", () => {
     await visited.looksRight();
     await link(visited, 'Bistro Group').click();
     await heading(visited, 'Bistro Group').waitFor();
-    expect(new URL(visited.page.url()).pathname).toBe('/');
+    expect(new URL(visited.page.url()).pathname).toBe('/settings');
   });
 
   it('a manager who chooses to only look reads that it was saved', async () => {
@@ -1252,7 +1258,7 @@ describe("a customer's people", () => {
     const { page } = visited;
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.clock.install();
-    await page.goto('/');
+    await page.goto('/customers');
     await heading(visited, "You are not on any customer's list").waitFor();
     await main(visited).getByText(DRITA, { exact: true }).waitFor();
     expect(await page.getByRole('navigation').count()).toBe(0);
@@ -1276,7 +1282,7 @@ describe("a customer's people", () => {
     await visited.page.addInitScript(
       "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) } })",
     );
-    await visited.page.goto('/');
+    await visited.page.goto('/customers');
     await button(visited, 'Copy').click();
     await said(visited, 'It could not be copied. Select the id and copy it yourself.').waitFor();
     await visited.looksRight();
@@ -1320,7 +1326,7 @@ describe("a customer's people", () => {
       await page.route(
         `**/admin/api/${name}`,
         async (route: Route) => {
-          const response = await route.fetch();
+          const response = await fetchAs(visited, route);
           held[index]!.release();
           await late.opened;
           // The page may have stopped waiting for it.
@@ -1339,12 +1345,18 @@ describe("a customer's people", () => {
     visited.expected.add('404');
     await page.goBack();
     await heading(visited, "You are not on any customer's list").waitFor();
+    // Everything shown from here on: the page would soon put a wrong one right.
+    await page.evaluate(`
+      window.shown = [];
+      const main = document.querySelector('main');
+      new MutationObserver(() => shown.push(main.innerText)).observe(main, { childList: true, subtree: true });
+    `);
     late.release();
     for (const { opened } of arrived) await opened;
     // Asked after them, so the page has had both by then.
     await page.evaluate("fetch('/admin/api/me').then((answer) => answer.text())");
-    expect(await main(visited).innerText()).not.toContain('Bistro Group');
-    expect(await heading(visited, "You are not on any customer's list").isVisible()).toBe(true);
+    const shown = [...(await page.evaluate<string[]>('shown')), await main(visited).innerText()];
+    expect(shown.filter((text) => !text.startsWith("You are not on any customer's list"))).toEqual([]);
   });
 
   it('a manager who may only look from now on sees that at the next click, and the form goes', async () => {
@@ -1369,7 +1381,7 @@ describe("a customer's people", () => {
     const customer = await seedBistro();
     await putOnList(customer, DRITA, 'manager');
     await putOnList(customer, BESNIK, 'viewer');
-    const visited = await start('/', await loginOf(DRITA));
+    const visited = await start('/settings', await loginOf(DRITA));
     const mine = person(visited, 'drita@bistro.example');
     await mine.getByText(LAST_ONE).waitFor();
     expect(await mine.getByRole('link').count()).toBe(0);
@@ -1583,7 +1595,7 @@ describe('removing a customer', () => {
   it('its people see nothing of it from then on', async () => {
     const customer = await seedBistro();
     await putOnList(customer, DRITA, 'manager');
-    const visited = await start('/', await loginOf(DRITA));
+    const visited = await start('/settings', await loginOf(DRITA));
     await heading(visited, 'Bistro Group').waitFor();
     // On its own request: one that comes after the removal already takes the page away.
     await section(visited, 'History').getByText('Nothing yet.').waitFor();
@@ -1599,10 +1611,12 @@ describe('the login', () => {
   it('says that it has ended, and offers a new one', async () => {
     const visited = await prepare(await admin.zitadel.loginToken('owner', { ...OWNER, expiresIn: -60 }));
     visited.expected.add('401');
-    await visited.page.goto('/');
+    await visited.page.goto('/customers');
     const dialog = visited.page.getByRole('dialog', { name: 'Your login has ended' });
     await dialog.waitFor();
-    expect(await dialog.getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe('/oauth2/start?rd=/');
+    expect(await dialog.getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(
+      '/oauth2/start?rd=/customers',
+    );
     await visited.looksRight();
     await dialog.getByRole('button', { name: 'Close' }).click();
     await dialog.waitFor({ state: 'detached' });
@@ -1694,7 +1708,7 @@ describe('the login', () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const visited = await prepare(await admin.zitadel.loginToken('owner', { roles: [] }));
     visited.expected.add('403');
-    await visited.page.goto('/');
+    await visited.page.goto('/customers');
     await heading(visited, 'You may not open this page').waitFor();
     const text = await main(visited).innerText();
     expect(text).toContain('Your login works, but you have no access here yet. Ask whoever gave you this address.');

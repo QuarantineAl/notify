@@ -353,7 +353,7 @@ describe('all answers of /admin/api', () => {
         const [event] = (await send(`GET ${PATH}/failed-events`, { query: '?app=wishora' })).body.events;
         const at = { id: event.customerId };
         const done = await send(route, { ...at, body: { action: 'discard', ids: [event.id] } });
-        expect(done).toEqual({ status: 200, body: { done: 1, gone: 0, tooOld: 0 } });
+        expect(done).toEqual({ status: 200, body: { done: 1, quiet: 0, gone: 0, tooOld: 0 } });
         expect((await send(route, { ...at, body: { action: 'SECRET-action', ids: ['SECRET-id'] } })).status).toBe(400);
       },
       [`POST ${CUSTOMER}/apps/:app/lookups`]: async () => {

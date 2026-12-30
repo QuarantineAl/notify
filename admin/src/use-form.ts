@@ -11,7 +11,7 @@ export interface Result {
 }
 
 // When the focus is already in the wrong field, going there says nothing.
-const NOT_SAVED: Result = { kind: 'bad', text: 'Not saved. See the marked field.', unseen: true };
+const seeField = (what: string): Result => ({ kind: 'bad', text: `${what} See the marked field.`, unseen: true });
 
 export interface FormState<Doing extends string> {
   ref: RefObject<HTMLFormElement | null>;
@@ -29,8 +29,9 @@ export interface FormState<Doing extends string> {
 }
 
 // What all forms have in common: they do one thing at a time, say how it
-// went, and lead to the field that is wrong.
-export function useForm<Doing extends string>(): FormState<Doing> {
+// went, and lead to the field that is wrong. `notDone`: what is said then, for a
+// form that saves nothing.
+export function useForm<Doing extends string>(notDone = 'Not saved.'): FormState<Doing> {
   const ref = useRef<HTMLFormElement>(null);
   const [doing, setDoing] = useState<Doing | null>(null);
   const [result, setResult] = useState<Result | null>(null);
@@ -65,7 +66,7 @@ export function useForm<Doing extends string>(): FormState<Doing> {
       const names = Object.keys(wrong);
       // Shown at the fields. Only what has none is shown below.
       const hasNoField = !names.length || names.some((name) => !ref.current?.elements.namedItem(name));
-      setResult(hasNoField ? { kind: 'bad', text: messageOf(error) } : NOT_SAVED);
+      setResult(hasNoField ? { kind: 'bad', text: messageOf(error) } : seeField(notDone));
       showErrors(wrong);
     } finally {
       setDoing(null);
@@ -79,7 +80,7 @@ export function useForm<Doing extends string>(): FormState<Doing> {
     if (Object.keys(wrong).length) {
       // Taken out first: the same words again are read out only when new.
       flushSync(() => setResult(null));
-      setResult(NOT_SAVED);
+      setResult(seeField(notDone));
       showErrors(wrong);
       return;
     }

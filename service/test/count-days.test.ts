@@ -50,6 +50,32 @@ describe('the hourly count', () => {
     ]);
   });
 
+  it.each([
+    ['59 minutes ago: not yet', 59, 0],
+    ['61 minutes ago: at once', 61, 1],
+  ])('a worker starts, and the last count was %s', async (_when, minutes, asked) => {
+    const jobs = async () => {
+      const { rows } = await database.query(`select count(*)::int as n from pgboss.job where name = 'count-days'`);
+      return rows[0].n;
+    };
+    const old = new Date(Date.now() - minutes * 60_000);
+    await database.query('update worker_status set counted_at = $1', [old]);
+    const before = await jobs();
+    const second = await startService('worker', worker.database);
+    try {
+      expect((await jobs()) - before).toBe(asked);
+      if (!asked) return;
+      await eventually(async () => {
+        const { rows } = await database.query('select counted_at from worker_status');
+        return rows[0].counted_at > old;
+      });
+      const { rows } = await database.query('select 1 from daily_counts');
+      expect(rows).toHaveLength(2);
+    } finally {
+      await second.close();
+    }
+  });
+
   it('counts one after the other when several start at once', async () => {
     const { db } = worker.app.get<Database>(DATABASE);
     const today = new Date();

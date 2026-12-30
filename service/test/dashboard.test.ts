@@ -722,6 +722,8 @@ describe('the dashboard of what is now', () => {
         Object.fromEntries((await view(query)).table.rows.map((row) => [row.name, row.failing]));
       expect(await failing()).toEqual({ Second: ['email'], Test: ['bell'] });
       expect(await failing({ channel: 'push' })).toEqual({ Second: [], Test: ['bell'] });
+      // Nothing above the table would say why.
+      expect(await failing({ channel: 'email' })).toEqual({ Second: ['email'], Test: [] });
       expect(await failing({ customer: first.customerId })).toEqual({ termini: [], wishora: ['bell'] });
     });
 

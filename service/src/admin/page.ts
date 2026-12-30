@@ -48,7 +48,7 @@ export function servePage(app: NestExpressApplication, folder: string): void {
   });
   // The page's own addresses (admin/src/address.ts). Any other goes on to the
   // usual 404.
-  for (const path of ['/', '/customers/:id', '/history']) {
+  for (const path of ['/', '/activity', '/customers', '/customers/:id', '/settings', '/history']) {
     app
       .getHttpAdapter()
       .getInstance()

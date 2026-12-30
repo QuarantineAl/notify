@@ -155,6 +155,7 @@ describe('events that failed for good', () => {
       failedAt: expect.any(String),
       code: 'event-failed',
       retry: 'yes',
+      retryOnceOld: 'no-push',
     });
     const [key] = await rows('select created_at from idempotency_keys');
     expect(event!.publishedAt).toBe(key.created_at.toISOString());
@@ -176,7 +177,7 @@ describe('events that failed for good', () => {
 
     expect(await act(customer, 'retry', [event!.id])).toEqual({
       status: 200,
-      body: { done: 1, gone: 0, tooOld: 0 },
+      body: { done: 1, quiet: 0, gone: 0, tooOld: 0 },
     });
     await eventually(async () => (await linesOf('z-last')).length);
     await settled();
@@ -212,8 +213,8 @@ describe('events that failed for good', () => {
     await repair();
     const answers = await Promise.all([one, other].map((action) => act(customer, action, [event!.id])));
     expect(answers.map(({ body }) => body).sort((a, b) => a.done - b.done)).toEqual([
-      { done: 0, gone: 1, tooOld: 0 },
-      { done: 1, gone: 0, tooOld: 0 },
+      { done: 0, quiet: 0, gone: 1, tooOld: 0 },
+      { done: 1, quiet: 0, gone: 0, tooOld: 0 },
     ]);
     await settled();
     const isRetried = [one, other][answers.findIndex(({ body }) => body.done)] === 'retry';
@@ -229,12 +230,12 @@ describe('events that failed for good', () => {
     await publish(to('broken-old'));
     await failed(1);
     await makeOld(59);
-    expect((await list()).events).toMatchObject([{ retry: 'yes' }]);
+    expect((await list()).events).toMatchObject([{ retry: 'yes', retryOnceOld: 'no-push' }]);
     await makeOld(61);
     const { events } = await list();
     expect(events).toMatchObject([{ retry: 'no-push' }]);
     await repair();
-    expect((await act(customer, 'retry', [events[0]!.id])).body).toMatchObject({ done: 1 });
+    expect((await act(customer, 'retry', [events[0]!.id])).body).toEqual({ done: 1, quiet: 1, gone: 0, tooOld: 0 });
     await eventually(async () => (await linesOf('broken-old')).length);
     await settled();
     expect(await rows('select 1 from deliveries')).toEqual([]);
@@ -247,16 +248,27 @@ describe('events that failed for good', () => {
     await publish({ ...to('ring'), channels: { inApp: false } });
     await publish(to('ring'));
     await failed(2);
+    expect((await list()).events.map(({ retryOnceOld }) => retryOnceOld).sort()).toEqual(['no', 'no-push']);
     await makeOld();
     const { events } = await list();
     expect(events.map(({ retry }) => retry).sort()).toEqual(['no', 'no-push']);
     await repair();
     const ids = events.map(({ id }) => id);
-    expect((await act(customer, 'retry', [...ids, ids[0]!])).body).toEqual({ done: 1, gone: 0, tooOld: 1 });
+    expect((await act(customer, 'retry', [...ids, ids[0]!])).body).toEqual({ done: 1, quiet: 1, gone: 0, tooOld: 1 });
     const left = await list();
     expect(left.events).toMatchObject([{ retry: 'no' }]);
-    expect((await act(customer, 'retry', [left.events[0]!.id])).body).toEqual({ done: 0, gone: 0, tooOld: 1 });
-    expect((await act(customer, 'discard', [left.events[0]!.id])).body).toEqual({ done: 1, gone: 0, tooOld: 0 });
+    expect((await act(customer, 'retry', [left.events[0]!.id])).body).toEqual({
+      done: 0,
+      quiet: 0,
+      gone: 0,
+      tooOld: 1,
+    });
+    expect((await act(customer, 'discard', [left.events[0]!.id])).body).toEqual({
+      done: 1,
+      quiet: 0,
+      gone: 0,
+      tooOld: 0,
+    });
     expect((await list()).total).toBe(0);
     expect(expo.sentTo(phone('ring'))).toEqual([]);
   });
@@ -491,7 +503,7 @@ describe('failed events, without a worker', () => {
     const manager = await login('mia', first, 'manager');
     for (const action of ['retry', 'discard'] as const) {
       const answer = await act(first, action, [theirs], manager);
-      expect(answer).toEqual({ status: 200, body: { done: 0, gone: 1, tooOld: 0 } });
+      expect(answer).toEqual({ status: 200, body: { done: 0, quiet: 0, gone: 1, tooOld: 0 } });
       expect(answer).toEqual(await act(first, action, [randomUUID()], manager));
       expect(answer).toEqual(await act(first, action, [waiting], manager));
     }
@@ -508,7 +520,7 @@ describe('failed events, without a worker', () => {
   it('one request may be about several apps, and a retry is for the same event in its customer’s group', async () => {
     const ids = [await add(), await add({ app: 'termini' })];
     const before = (await jobs(FAN_OUT_DEAD)).map(({ data }) => data);
-    expect((await act(first, 'retry', ids)).body).toEqual({ done: 2, gone: 0, tooOld: 0 });
+    expect((await act(first, 'retry', ids)).body).toEqual({ done: 2, quiet: 0, gone: 0, tooOld: 0 });
     const sent = await rows(`select data, group_id, deletion_seconds, dead_letter from pgboss.job where name = $1`, [
       FAN_OUT,
     ]);
@@ -657,6 +669,78 @@ describe('failed events, without a worker', () => {
     });
   });
 
+  // The service has 256 MB, and one request can be about 500 events for 10,000
+  // people each.
+  describe('many large events', () => {
+    const LARGE = 6;
+    const people = Array.from({ length: 10_000 }, (_, n) => String(n).padStart(120, 'x'));
+    let ids: string[];
+
+    beforeEach(async () => {
+      ids = [];
+      for (let n = 0; n < LARGE; n++) ids.push(await add({ recipients: people }));
+    });
+
+    // Sees every statement of a transaction, with how much text went each way.
+    const watch = (seen: (text: string, size: number) => void) => {
+      const tables = service.app.get<Database>(DATABASE);
+      const transaction = tables.transaction.bind(tables);
+      vi.spyOn(tables, 'transaction').mockImplementation((work) =>
+        transaction(({ db, sql }) => {
+          const executeSql: typeof sql.executeSql = async (text, values) => {
+            seen(text, JSON.stringify(values ?? []).length);
+            const found = await sql.executeSql(text, values);
+            seen(text, JSON.stringify(found.rows).length);
+            return found;
+          };
+          return work({ db, sql: { executeSql } });
+        }),
+      );
+    };
+    const isInsert = (text: string) => /insert into/i.test(text);
+
+    it('are sent again a few at a time, and whole', async () => {
+      const sizes: number[] = [];
+      watch((_text, size) => sizes.push(size));
+      expect((await act(first, 'retry', ids)).body).toEqual({ done: LARGE, quiet: 0, gone: 0, tooOld: 0 });
+      // Together they are over 7 MB. Quotes inside a value make it a bit longer.
+      expect(Math.max(...sizes)).toBeLessThan(5_000_000);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+      const sent = await jobs(FAN_OUT);
+      expect(sent).toHaveLength(LARGE);
+      for (const { data } of sent) expect(data.recipients).toEqual(people);
+    });
+
+    it('are discarded without reading who they were for', async () => {
+      const sizes: number[] = [];
+      watch((_text, size) => sizes.push(size));
+      expect((await act(first, 'discard', ids)).body).toEqual({ done: LARGE, quiet: 0, gone: 0, tooOld: 0 });
+      expect(Math.max(...sizes)).toBeLessThan(10_000);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+    });
+
+    it('all or none are sent again', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      let inserts = 0;
+      watch((text, size) => {
+        if (isInsert(text) && size > 1_000_000 && ++inserts === 2) throw new Error('The database is gone');
+      });
+      expect((await act(first, 'retry', ids)).status).toBe(500);
+      expect(await jobs(FAN_OUT)).toEqual([]);
+      expect(new Set((await jobs(FAN_OUT_DEAD)).map(({ id }) => id))).toEqual(new Set(ids));
+      expect(await rows('select 1 from admin_log')).toEqual([]);
+    });
+
+    it('two clicks at once: each event goes to one of them', async () => {
+      const [retried, discarded] = await Promise.all([act(first, 'retry', ids), act(first, 'discard', ids)]);
+      const { done, gone } = retried.body;
+      expect(done + gone).toBe(LARGE);
+      expect(discarded.body).toMatchObject({ done: gone, gone: done });
+      expect(await jobs(FAN_OUT)).toHaveLength(done);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+    });
+  });
+
   it('a customer that is being removed: nothing of it, and both queues get empty', async () => {
     const id = await add({ app: 'menuqr' });
     await add({ app: 'menuqr' }, FAN_OUT);
@@ -796,6 +880,32 @@ describe('failed events, without a worker', () => {
       expect((await gone).status).toBe(204);
       expect((await jobs(FAN_OUT)).map((job) => job.data.recipients)).toEqual([['ben']]);
       expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+    });
+
+    it('is taken out of many events a few at a time', async () => {
+      await rows(
+        `insert into pgboss.job (name, group_id, data)
+         select $1, $2, jsonb_build_object('app', 'wishora', 'recipients', jsonb_build_array('lea', 'ben'))
+         from generate_series(1, 120)`,
+        [FAN_OUT_DEAD, first],
+      );
+      const tables = api.app.get<Database>(DATABASE);
+      const transaction = tables.transaction.bind(tables);
+      const changed: number[] = [];
+      vi.spyOn(tables, 'transaction').mockImplementation((work) =>
+        transaction(({ db, sql }) => {
+          const executeSql: typeof sql.executeSql = async (text, values) => {
+            const found = await sql.executeSql(text, values);
+            if (text.startsWith('update')) changed.push(found.rows.length);
+            return found;
+          };
+          return work({ db, sql: { executeSql } });
+        }),
+      );
+      expect((await forget('lea')).status).toBe(204);
+      expect(changed.reduce((sum, number) => sum + number, 0)).toBe(120);
+      expect(Math.max(...changed)).toBeLessThanOrEqual(50);
+      for (const { data } of await jobs(FAN_OUT_DEAD)) expect(data.recipients).toEqual(['ben']);
     });
 
     it('several at once don’t get in each other’s way', async () => {

@@ -6,9 +6,10 @@ import type { AccountView, Channel, Counts, DashboardQuery, DashboardView, Probl
 import { AppsService } from '../apps/apps.service.js';
 import type { Scope } from '../auth/scope.js';
 import { BellStatus } from '../channel-status/bell-status.service.js';
-import { isGone, WorkerStatus } from '../channel-status/worker-status.service.js';
+import { WorkerStatus } from '../channel-status/worker-status.service.js';
 import { knownCode } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
+import { isGone } from '../common/worker-gone.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
@@ -77,11 +78,12 @@ export class DashboardService {
 
     const broken = await this.brokenAccounts(scope, query, new Set(names.keys()));
     const bellFailures = await this.bell.failuresOf(appNames);
+    // The bell like eventProblems: a row never names what the problems leave out.
     const failingOf = (group: Group): (Channel | 'bell')[] => [
       ...CHANNELS.filter((channel) =>
         broken.some((account) => account.channel === channel && account.usedBy.some((app) => group.apps.includes(app))),
       ),
-      ...(group.apps.some((app) => bellFailures.has(app)) ? (['bell'] as const) : []),
+      ...(query.channel !== 'email' && group.apps.some((app) => bellFailures.has(app)) ? (['bell'] as const) : []),
     ];
 
     // It starts where there is something to compare.

@@ -12,12 +12,20 @@ export interface Rights {
   reader: Reader;
 }
 
-export function rightsOf({ owner, customers }: MeView, { id, removing }: CustomerView): Rights {
+export function rightsOf(
+  { owner, customers }: MeView,
+  { id, removing }: Pick<CustomerView, 'id' | 'removing'>,
+): Rights {
   const isManager = customers.some((one) => one.id === id && one.role === 'manager');
   const reader = owner ? 'team' : isManager ? 'manager' : 'viewer';
   if (removing) return { own: false, manage: false, reader };
   return { own: owner, manage: owner || isManager, reader };
 }
+
+// Of a customer that the service still names on a page with filters, so it is
+// not being removed.
+export const mayManage = (me: MeView, customerId: string): boolean =>
+  rightsOf(me, { id: customerId, removing: false }).manage;
 
 // Whether a list of customers fits what `mine` says. It doesn't once someone
 // was put on a list, taken off one, or may do something else there.

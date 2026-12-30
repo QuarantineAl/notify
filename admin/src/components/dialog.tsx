@@ -6,20 +6,25 @@ interface DialogProps {
   onClose: () => void;
   // While it works on something that can't be taken back.
   locked?: boolean;
+  // Opens with the focus on its title, not on its first button: the key that
+  // opened it, held a moment too long, would press that too.
+  calm?: boolean;
   children: ReactNode;
 }
 
 // Open as long as it is rendered. The browser keeps the focus inside, and
 // gives it back to where it was when the dialog closes.
-export function Dialog({ title, onClose, locked = false, children }: DialogProps) {
+export function Dialog({ title, onClose, locked = false, calm = false, children }: DialogProps) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   // Before the element goes away: only then does the focus go back.
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
+    if (calm) heading.current?.focus();
     return () => element?.close();
-  }, []);
+  }, [calm]);
   return (
     <dialog
       ref={dialog}
@@ -30,7 +35,9 @@ export function Dialog({ title, onClose, locked = false, children }: DialogProps
       // The event comes a moment later, so it may be about an earlier opening.
       onClose={() => !dialog.current?.open && onClose()}
     >
-      <h2 id={id}>{title}</h2>
+      <h2 id={id} ref={heading} tabIndex={calm ? -1 : undefined}>
+        {title}
+      </h2>
       {children}
     </dialog>
   );
