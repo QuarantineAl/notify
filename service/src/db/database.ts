@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
@@ -21,6 +22,9 @@ export interface Tx {
   db: Db;
   sql: SqlExecutor;
 }
+
+// First in a transaction that only reads: all its queries see the same moment.
+export const SAME_MOMENT = sql`set transaction isolation level repeatable read, read only`;
 
 // A transaction that holds one customer's row, so that nobody else changes what
 // belongs to it meanwhile. Only CustomersService.holding makes one: what is

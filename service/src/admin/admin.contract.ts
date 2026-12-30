@@ -300,8 +300,8 @@ export type Problem =
 // Where a page of a list ended: a time and an id (common/place.ts).
 const PLACE = '[0-9]{1,18}_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const placeSchema = z.string().regex(new RegExp(`^${PLACE}$`));
-// Signed for the search it came from (lookups/signed-place.ts).
-const signedPlaceSchema = z.string().regex(new RegExp(`^${PLACE}\\.[\\w-]{43}$`));
+// With when its search began, and signed for it (lookups/signed-place.ts).
+const signedPlaceSchema = z.string().regex(new RegExp(`^${PLACE}\\.[0-9]{1,15}\\.[\\w-]{43}$`));
 
 // GET /admin/api/failed-events: events that could not be put in the bell,
 // although it was tried for a while. The newest first, 50 at a time. They are
@@ -378,8 +378,9 @@ export const postLookupSchema = z
     // tenant. A push outside the bell from before 0.8.0 is then missing, since
     // its tenant was not kept.
     tenant: storedText(200).optional(),
-    // The `next` of the page before. Without it, or with one of another search,
-    // it is a new search, which the history keeps, but not for whom.
+    // The `next` of the page before. Without it, with one of another search, or
+    // an hour after the first page, it is a new search, which the history
+    // keeps, but not for whom.
     before: signedPlaceSchema.optional(),
   })
   .strict();

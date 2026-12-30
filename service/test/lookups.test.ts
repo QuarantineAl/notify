@@ -634,14 +634,56 @@ describe('finding a person', () => {
 
     it('a made-up one leaves one, and is answered like any other', async () => {
       const { next } = await one({ person: 'ana-1' });
-      const [place, signature] = next!.split('.') as [string, string];
+      const [place, since, signature] = next!.split('.') as [string, string, string];
       const real = await one({ person: 'ana-1', before: next });
-      const madeUp = `${place}.${'A'.repeat(signature.length)}`;
+      const madeUp = `${place}.${since}.${'A'.repeat(signature.length)}`;
       expect(await linesFor(ask({ person: 'ana-1', before: madeUp }))).toBe(1);
-      expect(await one({ person: 'ana-1', before: madeUp })).toStrictEqual(real);
+      // Only its own next pages differ: it is a search that starts now.
+      const answer = await one({ person: 'ana-1', before: madeUp });
+      expect({ ...answer, next: null }).toStrictEqual({ ...real, next: null });
       // The signature of another place.
-      const moved = `${place.replace(/^\d/, '9')}.${signature}`;
+      const moved = `${place.replace(/^\d/, '9')}.${since}.${signature}`;
       expect(await linesFor(ask({ person: 'ana-1', before: moved }))).toBe(1);
+      // A later start, which would make it last longer.
+      const longer = `${place}.${Number(since) + 1}.${signature}`;
+      expect(await linesFor(ask({ person: 'ana-1', before: longer }))).toBe(1);
+    });
+
+    describe('for one hour', () => {
+      const START = Date.now();
+      const at = (ms: number) => vi.setSystemTime(START + ms);
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        at(0);
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('after the first search, whatever was asked in between', async () => {
+        const { next } = await one({ person: 'ana-1' });
+        at(1_800_000);
+        const second = await one({ person: 'ana-1', before: next });
+        expect(second.next).not.toBeNull();
+        at(3_600_000);
+        expect(await linesFor(ask({ person: 'ana-1', before: next }))).toBe(0);
+        expect(await linesFor(ask({ person: 'ana-1', before: second.next }))).toBe(0);
+        at(3_600_001);
+        expect(await linesFor(ask({ person: 'ana-1', before: next }))).toBe(1);
+        expect(await linesFor(ask({ person: 'ana-1', before: second.next }))).toBe(1);
+      });
+
+      it('and the new search has an hour of its own', async () => {
+        const { next } = await one({ person: 'ana-1' });
+        at(3_600_001);
+        const again = await one({ person: 'ana-1', before: next });
+        at(7_200_001);
+        expect(await linesFor(ask({ person: 'ana-1', before: again.next }))).toBe(0);
+        at(7_200_002);
+        expect(await linesFor(ask({ person: 'ana-1', before: again.next }))).toBe(1);
+      });
     });
 
     it('after the key was changed an old one only leaves a line', async () => {

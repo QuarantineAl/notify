@@ -1,5 +1,4 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
 import type { LookupView, PersonLine, PostLookup } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
@@ -11,7 +10,7 @@ import { byPlace } from '../common/place.js';
 import type { Config } from '../config.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
-import type { Database, Db } from '../db/database.js';
+import { type Database, type Db, SAME_MOMENT } from '../db/database.js';
 import { phonesOf } from '../devices/person-phones.js';
 import { dailyEmails, hasAddress, peopleWithAddress } from '../email/person-emails.js';
 import { bellLines, isKnown } from '../inbox/person.js';
@@ -46,29 +45,28 @@ export class Lookups {
   async find(by: By, id: CustomerId, app: string, asked: PostLookup): Promise<LookupView> {
     const { person, tenant } = asked;
     const searchFor = (sub: string): Search => ({ adminId: by.admin.id, app, sub, tenant });
-    const { people, before } = await this.database.transaction(async ({ db }) => {
+    const { people, before, since } = await this.database.transaction(async ({ db }) => {
       await this.customers.requireUnremoved(id, db);
       await this.apps.requireOf(id, app, db);
       const people = await peopleFor(db, app, person, tenant);
       const position = asked.before === undefined ? null : this.places.read(asked.before, searchFor(people.sub ?? ''));
       // That someone was looked up, and never whom. Once for all pages: only
       // the next page of the same search leaves no line.
-      if (people.sub === null || !position?.fits) {
+      if (people.sub === null || !position?.since) {
         await this.log.add(db, { ...by, customerId: id, subject: app, action: 'looked-up', object: 'person' });
       }
-      return { people, before: position?.place ?? null };
+      return { people, before: position?.place ?? null, since: position?.since ?? Date.now() };
     });
     if (people.sub === null) return people.view;
     const { sub } = people;
     return this.database.transaction(async ({ db }) => {
-      // All queries see the same moment, so that no line is there twice or
-      // missing because it changed in between.
-      await db.execute(sql`set transaction isolation level repeatable read, read only`);
-      return this.view(db, searchFor(sub), before);
+      // No line is there twice or missing because it changed in between.
+      await db.execute(SAME_MOMENT);
+      return this.view(db, searchFor(sub), before, since);
     });
   }
 
-  private async view(db: Db, search: Search, before: string | null): Promise<LookupView> {
+  private async view(db: Db, search: Search, before: string | null, since: number): Promise<LookupView> {
     const { app, sub, tenant } = search;
     const phones = await phonesOf(db, app, sub);
     // One more than a page, to know whether older ones are left.
@@ -81,7 +79,7 @@ export class Lookups {
       phones: phones.map(({ platform, seenAt }) => ({ platform, seenAt: seenAt.toISOString() })),
       turnedOff: await turnedOffBy(db, app, sub, tenant),
       lines: await withPushes(db, app, sub, page),
-      next: found.length > PAGE ? this.places.sign(page.at(-1)!.place, search) : null,
+      next: found.length > PAGE ? this.places.sign(page.at(-1)!.place, search, since) : null,
     };
   }
 }

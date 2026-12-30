@@ -554,6 +554,31 @@ describe('failed events, without a worker', () => {
     expect(times).toEqual([...times].sort().reverse());
   });
 
+  it('the total is of the same moment as the list', async () => {
+    await add();
+    const tables = service.app.get<Database>(DATABASE);
+    const transaction = tables.transaction.bind(tables);
+    let late = false;
+    // Another event fails right after the list was read.
+    vi.spyOn(tables, 'transaction').mockImplementation((work) =>
+      transaction(({ db, sql }) => {
+        const executeSql: typeof sql.executeSql = async (text, values) => {
+          const found = await sql.executeSql(text, values);
+          if (!late && text.includes(FAN_OUT_DEAD)) {
+            late = true;
+            await add();
+          }
+          return found;
+        };
+        return work({ db, sql: { executeSql } });
+      }),
+    );
+    const page = await list();
+    expect(late).toBe(true);
+    expect([page.events.length, page.total]).toEqual([1, 1]);
+    expect(await list()).toMatchObject({ events: { length: 2 }, total: 2 });
+  });
+
   it('follows the filters and the scope', async () => {
     const news = await add();
     const other = await add({ type: 'other' });
