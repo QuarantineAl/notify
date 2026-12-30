@@ -53,7 +53,15 @@ export const ONE_PER_CUSTOMER = {
   burstWhenBatchFull: true,
   pollingIntervalSeconds: 1,
   notifyPollingIntervalSeconds: 10,
+  // How often a running job says that its worker is alive.
+  heartbeatRefreshSeconds: 5,
 };
+
+// A killed worker says nothing more, and its job would hold up the customer
+// until it expires, after 15 minutes. After this long without a word it is
+// tried again; pg-boss looks once a minute. Much longer than one refresh: a
+// job that still runs would go to a second worker, and its push out twice.
+const DEAD_AFTER = { heartbeatSeconds: 30 };
 
 class BossStopper implements OnApplicationShutdown {
   constructor(@Inject(BOSS) private readonly boss: PgBoss) {}
@@ -101,6 +109,7 @@ export class JobsModule {
               retryDelay: 5,
               retryBackoff: true,
               retryDelayMax: 600,
+              ...DEAD_AFTER,
               deadLetter: FAN_OUT_DEAD,
               notify: true,
             });
@@ -111,6 +120,7 @@ export class JobsModule {
               retryLimit: 5,
               retryDelay: 5,
               retryBackoff: true,
+              ...DEAD_AFTER,
               deadLetter: PUSH_DEAD,
               notify: true,
             });
@@ -124,12 +134,14 @@ export class JobsModule {
               retryDelay: 60,
               retryBackoff: true,
               retryDelayMax: 3_600,
+              ...DEAD_AFTER,
               deadLetter: DIGEST_DEAD,
               notify: true,
             });
             await boss.createQueue(DIGEST_SWEEP, { retryLimit: 0 });
             // An admin waits for it and can ask again. Its job holds the
-            // answer; it goes after an hour, also when no worker took it.
+            // answer; it goes after an hour, also when no worker took it. It
+            // expires so soon that it needs no DEAD_AFTER.
             await boss.createQueue(CHANNEL_TEST, {
               retryLimit: 0,
               expireInSeconds: 60,

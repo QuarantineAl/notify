@@ -595,7 +595,7 @@ describe('while emails are off', () => {
     const by = { admin: { id: 'owner', email: null }, requestId: 'r' };
     const account = (await accounts.find('email'))!.id;
     const use = (id: string | null) =>
-      service.app.get(AccountsService).use(by, accounts.customerId, 'termini', 'email', id);
+      service.app.get(AccountsService).changeApp(by, accounts.customerId, 'termini', { accounts: { email: id } });
     const marked = () => rows('select app, digest_at is not null as marked from email_addresses order by app');
 
     await use(null);

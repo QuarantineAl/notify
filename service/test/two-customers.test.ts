@@ -199,11 +199,11 @@ describe('two customers', () => {
         name: 'New',
         accessToken: 'fake-new-token',
       });
-      await accounts.use(OWNER, first.customerId, 'wishora', 'push', id);
+      await accounts.changeApp(OWNER, first.customerId, 'wishora', { accounts: { push: id } });
       try {
         await checkReceipts();
       } finally {
-        await accounts.use(OWNER, first.customerId, 'wishora', 'push', old);
+        await accounts.changeApp(OWNER, first.customerId, 'wishora', { accounts: { push: old } });
         await accounts.remove(OWNER, first.customerId, id);
       }
       expect(expo.asked).toHaveLength(2);
@@ -280,7 +280,7 @@ describe('two customers', () => {
         // Once, so this is the real one.
         const tickets = await this.send(messages);
         await first.switchOff('push');
-        await accounts.use(OWNER, first.customerId, 'wishora', 'push', id);
+        await accounts.changeApp(OWNER, first.customerId, 'wishora', { accounts: { push: id } });
         await removal.query('begin');
         await removal.query('delete from accounts where id = $1', [old]);
         // Not done before the worker waits for it.

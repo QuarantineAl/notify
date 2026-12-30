@@ -486,7 +486,8 @@ export async function accountsOf({ app }: Pick<Harness, 'app'>, customer = 'Test
     (await accounts.list()).find((account) => account.customerId === customerId && account.channel === channel);
   const use = async (channel: AccountChannel, accountId: string | null) => {
     const apps = (await app.get(AppsService).list()).filter((one) => one.customerId === customerId);
-    for (const one of apps) await accounts.use(OWNER, customerId, one.app, channel, accountId);
+    for (const one of apps)
+      await accounts.changeApp(OWNER, customerId, one.app, { accounts: { [channel]: accountId } });
   };
   // Changes the account when there is one.
   const save = async (channel: AccountChannel, body: PostAccount) => {

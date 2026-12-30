@@ -235,12 +235,8 @@ export class AccountsService implements OnModuleInit {
     });
   }
 
-  // Null switches the channel off.
-  async use(by: By, customerId: string, app: string, channel: AccountChannel, accountId: string | null): Promise<void> {
-    await this.changeApp(by, customerId, app, { accounts: { [channel]: accountId } });
-  }
-
-  // All of it or nothing. What is left out stays as it is.
+  // All of it or nothing. What is left out stays as it is, null
+  // switches a channel off.
   async changeApp(
     by: By,
     customerId: string,

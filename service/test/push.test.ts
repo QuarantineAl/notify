@@ -221,7 +221,8 @@ describe('phone push', () => {
     expo.ticketErrors.set(token('uninstalled'), 'DeviceNotRegistered');
     await publish(['uninstalled']);
     expect(await settled('uninstalled')).toMatchObject({ status: 'failed', error: 'DeviceNotRegistered' });
-    expect(await rows(`select 1 from devices where recipient = 'uninstalled'`)).toEqual([]);
+    // In a step of its own, right after.
+    await eventually(async () => !(await rows(`select 1 from devices where recipient = 'uninstalled'`)).length);
   });
 
   it('keeps one bad token from stopping everyone else’s push', async () => {
