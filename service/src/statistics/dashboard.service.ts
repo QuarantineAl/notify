@@ -1,25 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, between, count, eq, inArray, lte, min, ne, sum } from 'drizzle-orm';
+import { and, between, eq, inArray, lte, ne, sum } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service.js';
 import type { AccountView, Channel, Counts, DashboardQuery, DashboardView, Problem } from '../admin/admin.contract.js';
 import { AppsService } from '../apps/apps.service.js';
 import type { Scope } from '../auth/scope.js';
 import { BellStatus } from '../channel-status/bell-status.service.js';
-import { WorkerStatus } from '../channel-status/worker-status.service.js';
+import { isGone, WorkerStatus } from '../channel-status/worker-status.service.js';
 import { knownCode } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
-import { dailyCounts, deliveries, digests, idempotencyKeys } from '../db/schema.js';
+import { dailyCounts } from '../db/schema.js';
 import { FailedEvents } from '../events/failed-events.service.js';
 import { waitingEvents } from '../jobs/jobs.module.js';
-import { MEANING, WAITING } from './outcomes.js';
+import { MEANING } from './outcomes.js';
 import { period } from './period.js';
+import { type Waiting, waitingIn } from './waiting.js';
 
 const CHANNELS: Channel[] = ['push', 'email'];
-// The worker says every minute that it is there.
-const WORKER_GONE_MS = 5 * 60_000;
 
 // Of one day. `name`: the app, or with an app chosen the type.
 interface Count {
@@ -166,29 +165,13 @@ export class DashboardService {
   ): Promise<DashboardView['totals']['waiting']> {
     const names = apps.map((one) => one.app);
     const { db } = this.database;
-    const parts: { number: number; oldestSince: Date | null }[] = [];
+    const parts: Waiting[] = [];
     if (!channel) {
       const customerIds = [...new Set(apps.map(({ customerId }) => customerId))];
       parts.push(await this.database.transaction(({ sql }) => waitingEvents(sql, customerIds, { app, type })));
     }
-    if (channel !== 'email') {
-      const pushes = db
-        .select({ number: count(), oldestSince: min(deliveries.createdAt) })
-        .from(deliveries)
-        .where(and(inArray(deliveries.app, names), eq(deliveries.status, WAITING)))
-        .$dynamic();
-      // Only the event knows its type.
-      const ofType = and(eq(idempotencyKeys.id, deliveries.eventId), eq(idempotencyKeys.type, type ?? ''));
-      parts.push(...(await (type ? pushes.innerJoin(idempotencyKeys, ofType) : pushes)));
-    }
-    if (channel !== 'push' && !type) {
-      parts.push(
-        ...(await db
-          .select({ number: count(), oldestSince: min(digests.createdAt) })
-          .from(digests)
-          .where(and(inArray(digests.app, names), eq(digests.status, WAITING)))),
-      );
-    }
+    if (channel !== 'email') parts.push(await waitingIn(db, 'push', names, type));
+    if (channel !== 'push' && !type) parts.push(await waitingIn(db, 'email', names));
     const since = parts.flatMap(({ oldestSince }) => oldestSince?.toISOString() ?? []).sort();
     return { number: parts.reduce((total, { number }) => total + number, 0), oldestSince: since[0] ?? null };
   }
@@ -227,7 +210,7 @@ export class DashboardService {
 
   private async workerProblem(now: Date): Promise<Problem[]> {
     const seenAt = await this.worker.seenAt();
-    if (seenAt && now.getTime() - seenAt.getTime() <= WORKER_GONE_MS) return [];
+    if (!isGone(seenAt, now)) return [];
     return [{ kind: 'worker', seenAt: seenAt?.toISOString() ?? null }];
   }
 }

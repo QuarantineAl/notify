@@ -1,3 +1,4 @@
+import { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -97,6 +98,42 @@ export class PostgresDatabase implements Database {
       throw error;
     } finally {
       client.release(broken);
+    }
+  }
+
+  // Reads one moment of the database, and fails when that takes longer than
+  // `ms`. On a connection of its own, since the pool can be used up by what
+  // hangs. Nothing of it stays behind: here it is cut off, and the server ends
+  // the transaction by itself, since it wouldn't notice that nobody listens.
+  async look<T>(ms: number, work: (tx: Tx) => Promise<T>): Promise<T> {
+    const socket = new Socket();
+    const client = new pg.Client({
+      ...connectionOptions(this.config),
+      application_name: 'notify-health',
+      options: `-c transaction_timeout=${ms}`,
+      stream: () => socket,
+    });
+    // Without a listener, one that is cut off would end the process.
+    client.on('error', () => {});
+    let timer: NodeJS.Timeout | undefined;
+    const tooLate = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`No answer within ${ms} ms`)), ms);
+    });
+    const read = async () => {
+      await client.connect();
+      const db = drizzle(client, { schema });
+      await client.query('begin');
+      await db.execute(SAME_MOMENT);
+      const result = await work({ db, sql: { executeSql: (text, values) => client.query(text, values) } });
+      await client.query('commit');
+      await client.end();
+      return result;
+    };
+    try {
+      return await Promise.race([read(), tooLate]);
+    } finally {
+      clearTimeout(timer);
+      socket.destroy();
     }
   }
 

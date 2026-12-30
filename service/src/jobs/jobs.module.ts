@@ -1,6 +1,6 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
 import { and, type SQL, sql } from 'drizzle-orm';
-import { PgDialect } from 'drizzle-orm/pg-core';
+import { PgDialect, QueryBuilder } from 'drizzle-orm/pg-core';
 import { type JobInsert, PgBoss, type ScheduleOptions, type SendOptions } from 'pg-boss';
 import { isAfterPlace, placeOf } from '../common/place.js';
 import { type Config, works } from '../config.js';
@@ -99,21 +99,38 @@ export async function jobRunsFor(sql: SqlExecutor, customerId: string): Promise<
 // The events that are not in the bell yet, also those that failed once and are
 // tried again. Not those that failed for good. A big one that runs has written
 // some of its pushes already, so whoever adds those counts it twice for a
-// moment. `customerIds`: null for all. Like deleteJobsOf: pg-boss can't count by customer, app or type.
+// moment. `dueSince`: when the one that is due first was or will be tried next.
+// `customerIds`: null for all. Like deleteJobsOf: pg-boss can't count by
+// customer, app or type.
 export async function waitingEvents(
   sql: SqlExecutor,
   customerIds: readonly string[] | null,
   { app, type }: { app?: string; type?: string },
-): Promise<{ number: number; oldestSince: Date | null }> {
+): Promise<{ number: number; oldestSince: Date | null; dueSince: Date | null }> {
   const { rows } = await sql.executeSql(
-    `select count(*)::int as number, min(created_on) as "oldestSince" from pgboss.job
+    `select count(*)::int as number, min(created_on) as "oldestSince", min(start_after) as "dueSince"
+     from pgboss.job
      where name = $1 and state in ('created', 'retry', 'active')
        and ($2::text[] is null or group_id = any($2))
        and ($3::text is null or data->>'app' = $3)
        and ($4::text is null or data->>'type' = $4)`,
     [FAN_OUT, customerIds, app ?? null, type ?? null],
   );
-  return rows[0] as { number: number; oldestSince: Date | null };
+  return rows[0] as { number: number; oldestSince: Date | null; dueSince: Date | null };
+}
+
+// A subquery: when each push or daily email is tried next, or since when its
+// try is due. Also those that were given up while nobody has written that down
+// yet. One without a job is missing.
+export function nextTries(channel: 'push' | 'email') {
+  const [queues, ids] =
+    channel === 'push'
+      ? [[PUSH, PUSH_DEAD], sql`jsonb_array_elements_text(data->'deliveryIds')`]
+      : [[DIGEST, DIGEST_DEAD], sql`data->>'digestId'`];
+  return new QueryBuilder()
+    .select({ id: sql<string>`(${ids})::uuid`.as('job_for'), at: sql<Date>`start_after`.as('next_try') })
+    .from(sql`pgboss.job`)
+    .where(sql`name = any(${sql.param(queues)}) and state in ('created', 'retry', 'active')`);
 }
 
 // ---- Events that failed for good ----

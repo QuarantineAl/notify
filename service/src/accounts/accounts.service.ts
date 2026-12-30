@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, eq, gte, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
 import type { AccountChannel, AccountView, PatchApp, PostAccount, PutAccount } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
@@ -149,6 +149,16 @@ export class AccountsService implements OnModuleInit {
       settingsAt: account.changedAt,
       readable: this.open(account) !== null,
     }));
+  }
+
+  // Whose accounts failed since then, and for which channel, also when one
+  // works again by now. For the health check.
+  async failedSince(since: Date, db: Db): Promise<{ customerId: string; channel: AccountChannel }[]> {
+    return db
+      .selectDistinct({ customerId: accounts.customerId, channel: accounts.channel })
+      .from(accounts)
+      .innerJoin(accountStatus, eq(accountStatus.accountId, accounts.id))
+      .where(gte(accountStatus.lastFailureAt, since));
   }
 
   // ---- For the page ----

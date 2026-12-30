@@ -14,6 +14,7 @@ import { DbModule } from './db/db.module.js';
 import { DevicesModule } from './devices/devices.module.js';
 import { DigestWorker } from './email/digest.worker.js';
 import { EventsModule } from './events/events.module.js';
+import { ChannelsHealthModule } from './health/channels-health.module.js';
 import { HealthController } from './health/health.controller.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
@@ -38,7 +39,7 @@ export class AppModule {
         AuthModule.forRole(config.role),
         AppsModule,
         ...(servesApi(config.role) ? [DevicesModule, InboxModule, PreferencesModule, StreamModule] : []),
-        ...(servesAdmin(config.role) ? [AdminModule] : []),
+        ...(servesAdmin(config.role) ? [AdminModule, ChannelsHealthModule] : []),
         ...(servesAdmin(config.role) || works(config.role)
           ? [AccountsModule, ChannelStatusModule.forRole(config.role), ChannelTestsModule.forRole(config.role)]
           : []),
