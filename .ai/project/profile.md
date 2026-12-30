@@ -54,7 +54,7 @@ Versions installed are read from `package-lock.json`.
   - `0007-no-customer-column.md` — Accepted
   - `0008-accounts-only-on-the-page.md` — Accepted
   - `0009-the-guard-keeps-customers-apart.md` — Accepted
-  - `0010-failed-events-stay-in-the-queue.md` — Proposed
+  - `0010-failed-events-stay-in-the-queue.md` — Accepted
 - **Technical-debt register:** `.ai/project/technical-debt.md` (created when the first item is recorded)
 
 ## 4. Folder layout in use

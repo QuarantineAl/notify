@@ -1,8 +1,8 @@
 # 0010. Failed events stay in pg-boss's queue
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
-- **Deciders:** project owner, to accept. Retry from the dead-letter queue is in the designs approved on [2026-12-29](../../../docs/plans/2026-12-29-admin-page-design.md) and [2026-12-30](../../../docs/plans/2026-12-30-customers-design.md); how it is done was decided while planning part 3
+- **Deciders:** project owner, accepted 2026-12-30. Retry from the dead-letter queue is in the designs approved on [2026-12-29](../../../docs/plans/2026-12-29-admin-page-design.md) and [2026-12-30](../../../docs/plans/2026-12-30-customers-design.md); how it is done was decided while planning part 3
 
 ## Context
 
