@@ -521,8 +521,8 @@ describe('GET /health/channels', () => {
       const health = fresh();
       await addPush('wishora', ago(HOUR));
       expect(await health.isFine()).toBe(false);
-      // Nobody listens there.
-      const nowhere = new PostgresDatabase({ ...service.database.config, port: 1 });
+      // Nobody listens there. This name has two addresses, so Node's error has no message.
+      const nowhere = new PostgresDatabase({ ...service.database.config, host: 'localhost', port: 1 });
       const look = vi
         .spyOn(service.app.get<PostgresDatabase>(DATABASE), 'look')
         .mockImplementation((ms, work) => nowhere.look(ms, work));

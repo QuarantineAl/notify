@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import pg from 'pg';
+import { errorText } from '../common/error-text.js';
 import type { DatabaseConfig } from '../config.js';
 import { schema } from './schema.js';
 import type { CustomerId } from '../auth/scope.js';
@@ -124,7 +125,7 @@ export class PostgresDatabase implements Database {
     });
     const read = async () => {
       await client.connect().catch((error: Error) => {
-        throw new NoAnswer(error.message, { cause: error });
+        throw new NoAnswer(errorText(error), { cause: error });
       });
       const db = drizzle(client, { schema });
       await client.query('begin');
