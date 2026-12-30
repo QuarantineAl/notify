@@ -1,0 +1,1157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>notify for several customers (mockup)</title>
+    <!-- A picture, not product code. All data is made up.
+         Open #dashboard, #customers, #customer or #connect. #dashboard@customer is what a customer's own people see. -->
+    <style>
+      /* Every color is declared once, for both themes. */
+      :root {
+        color-scheme: light dark;
+        --canvas: light-dark(#fbfbfa, #171614);
+        --surface: light-dark(#ffffff, #201f1c);
+        --soft: light-dark(#f2f1ef, #2b2a27);
+        --hairline: light-dark(#e5e3df, #333230);
+        --field: light-dark(#8f8c86, #77746e);
+        --ink: light-dark(#141312, #f2f1ef);
+        --mute: light-dark(#6b6a67, #a5a39d);
+        --on-ink: light-dark(#fbfbfa, #141312);
+        --accent: light-dark(#2f5a86, #6fa0d4);
+        --good: light-dark(#346538, #7cc47f);
+        --bad: light-dark(#9f2f2d, #ec8580);
+        --bad-soft: light-dark(#faeceb, #3a211f);
+        --bar: light-dark(#255f9f, #5596dc);
+        --bar-bad: light-dark(#9f2f2d, #e0625e);
+        --radius: 12px;
+        --radius-s: 8px;
+        --gutter: 1.25rem;
+        --tabs: calc(60px + env(safe-area-inset-bottom, 0px));
+      }
+      @media (width >= 720px) {
+        :root {
+          --gutter: 2rem;
+          --tabs: 0px;
+        }
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font:
+          0.9375rem/1.5 system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        overflow-wrap: break-word;
+        -webkit-text-size-adjust: 100%;
+        -webkit-tap-highlight-color: transparent;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      dl,
+      dd,
+      figure {
+        margin: 0;
+        padding: 0;
+      }
+      ul {
+        list-style: none;
+      }
+      h1 {
+        font-size: 1.5rem;
+        font-weight: 600;
+        line-height: 1.25;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: 1rem;
+        font-weight: 600;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.2em;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      code {
+        font:
+          0.8125rem ui-monospace,
+          'SF Mono',
+          monospace;
+      }
+      .icon {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .meta {
+        font-size: 0.8125rem;
+        color: var(--mute);
+      }
+      .num {
+        font-variant-numeric: tabular-nums;
+      }
+      .good {
+        color: var(--good);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
+      /* Frame: links sit in the bar on a wide screen, at the thumb on a phone. */
+      .bar {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--surface);
+        border-bottom: 1px solid var(--hairline);
+      }
+      .bar > div {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        height: 56px;
+        max-width: 64rem;
+        margin: auto;
+        padding: 0 var(--gutter);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-weight: 600;
+      }
+      .end {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+      }
+      .end a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--ink);
+        font-weight: 500;
+        text-decoration: none;
+      }
+      nav {
+        display: flex;
+      }
+      nav a {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: var(--mute);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      nav a[aria-current] {
+        color: var(--ink);
+      }
+      @media (width >= 720px) {
+        nav {
+          gap: 1.25rem;
+          align-self: stretch;
+        }
+        nav a {
+          border-block: 2px solid transparent;
+        }
+        nav a[aria-current] {
+          border-bottom-color: var(--ink);
+        }
+        nav .icon {
+          display: none;
+        }
+      }
+      @media (width < 720px) {
+        nav {
+          position: fixed;
+          inset: auto 0 0;
+          z-index: 2;
+          height: var(--tabs);
+          padding-bottom: env(safe-area-inset-bottom, 0px);
+          background: var(--surface);
+          border-top: 1px solid var(--hairline);
+        }
+        nav a {
+          flex: 1;
+          flex-direction: column;
+          justify-content: center;
+          gap: 2px;
+          font-size: 0.75rem;
+        }
+        .bar .email {
+          display: none;
+        }
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+        max-width: 64rem;
+        margin: auto;
+        padding: 1.75rem var(--gutter) calc(3rem + var(--tabs));
+      }
+      section {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: 0.75rem;
+      }
+      .stack {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: 2rem;
+      }
+      .head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem 1rem;
+      }
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius);
+      }
+      .pad {
+        padding: 1.25rem;
+      }
+
+      /* Controls */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        min-height: 44px;
+        padding: 0 1rem;
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius-s);
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      .btn.main {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--on-ink);
+      }
+      .btn.quiet {
+        border-color: transparent;
+        background: none;
+        color: var(--mute);
+      }
+      @media (hover: hover) {
+        .btn:hover {
+          background: var(--soft);
+        }
+        .btn.main:hover {
+          background: var(--ink);
+          opacity: 0.88;
+        }
+      }
+      .field {
+        display: grid;
+        gap: 0.375rem;
+        align-content: start;
+        min-width: 0;
+      }
+      .field > span:first-child {
+        font-weight: 500;
+      }
+      input,
+      select {
+        width: 100%;
+        min-height: 44px;
+        padding: 0 0.75rem;
+        border: 1px solid var(--field);
+        border-radius: var(--radius-s);
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-size: 1rem;
+      }
+      .form {
+        display: grid;
+        gap: 1.25rem;
+      }
+      .pair {
+        display: grid;
+        gap: 1.25rem 1rem;
+      }
+      @media (width >= 560px) {
+        .pair {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      .seg {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 10px;
+        background: var(--soft);
+      }
+      .seg label {
+        position: relative;
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 0 clamp(0.5rem, 3vw, 0.875rem);
+        white-space: nowrap;
+        border-radius: 7px;
+        font-weight: 500;
+        color: var(--mute);
+        cursor: pointer;
+      }
+      .seg input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        min-height: 0;
+      }
+      .seg label:has(:checked) {
+        background: var(--surface);
+        color: var(--ink);
+        box-shadow: 0 0 0 1px var(--hairline);
+      }
+      .seg label:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .filters select {
+        width: auto;
+        flex: 1 1 9rem;
+        max-width: 14rem;
+      }
+
+      /* One list pattern for channels, failures, results and history. */
+      .list > li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem 1rem;
+        align-items: center;
+        padding: 0.875rem 1.25rem;
+      }
+      .list > li + li {
+        border-top: 1px solid var(--hairline);
+      }
+      .list .title {
+        display: flex;
+        align-items: center;
+        gap: 0.625rem;
+        font-weight: 500;
+      }
+      .list .title .icon {
+        color: var(--mute);
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        font-weight: 500;
+      }
+      .list .wide {
+        grid-column: 1 / -1;
+      }
+      .list .side {
+        margin-top: 0.5rem;
+      }
+      .list .under {
+        padding-left: calc(20px + 0.625rem);
+      }
+      .head h2 {
+        min-height: 1.5rem;
+      }
+      @media (width >= 720px) {
+        .list.cols > li {
+          grid-template-columns: 11rem 8rem minmax(0, 1fr) auto;
+        }
+        .list.cols .wide {
+          grid-column: auto;
+        }
+        .list.cols .under {
+          padding-left: 0;
+        }
+        .list .side {
+          grid-column: auto;
+          margin: 0;
+        }
+      }
+
+      /* Numbers */
+      .facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 2.25rem;
+      }
+      .facts dt {
+        font-size: 0.8125rem;
+        color: var(--mute);
+      }
+      .facts dd {
+        font-weight: 600;
+      }
+      .big dd {
+        font-size: 1.375rem;
+        line-height: 1.3;
+      }
+      .legend {
+        display: flex;
+        gap: 1rem;
+        font-size: 0.8125rem;
+        color: var(--mute);
+      }
+      .legend span::before {
+        content: '';
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        margin-right: 0.375rem;
+        border-radius: 3px;
+        background: var(--bar);
+      }
+      .legend .f::before {
+        background: var(--bar-bad);
+      }
+      .charts {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1rem;
+      }
+      @media (width >= 720px) {
+        .charts {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .chart svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin-top: 0.75rem;
+        overflow: visible;
+      }
+      .chart text {
+        font:
+          11px system-ui,
+          sans-serif;
+        fill: var(--mute);
+      }
+      .chart .grid {
+        stroke: var(--hairline);
+      }
+      .chart .a {
+        fill: var(--bar);
+      }
+      .chart .f {
+        fill: var(--bar-bad);
+      }
+      .chart .hit {
+        fill: transparent;
+      }
+      .chart .hit:hover {
+        fill: var(--ink);
+        fill-opacity: 0.06;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--mute);
+        text-align: right;
+        padding: 0.75rem 1.25rem;
+      }
+      td {
+        text-align: right;
+        padding: 0.75rem 1.25rem;
+        border-top: 1px solid var(--hairline);
+        font-variant-numeric: tabular-nums;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+        font-weight: 500;
+      }
+      @media (width < 640px) {
+        .pad {
+          padding: 1rem;
+        }
+        .list > li {
+          padding-inline: 1rem;
+        }
+        thead {
+          position: absolute;
+          clip-path: inset(50%);
+        }
+        tr {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 0.5rem;
+          padding: 0.875rem 1rem;
+        }
+        tr + tr {
+          border-top: 1px solid var(--hairline);
+        }
+        td {
+          display: grid;
+          padding: 0;
+          border: 0;
+          text-align: left;
+        }
+        td:first-child {
+          grid-column: 1 / -1;
+        }
+        td:not(:first-child)::before {
+          content: attr(data-label);
+          font-size: 0.75rem;
+          color: var(--mute);
+        }
+      }
+      .split {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2rem;
+      }
+      @media (width < 860px) {
+        .split > .first {
+          order: -1;
+        }
+      }
+      @media (width >= 860px) {
+        .split {
+          grid-template-columns: minmax(0, 1fr) 17rem;
+        }
+      }
+      .note {
+        display: flex;
+        gap: 0.625rem;
+        padding: 0.75rem 1rem;
+        border-radius: var(--radius-s);
+        background: var(--soft);
+      }
+      .alert {
+        display: grid;
+        gap: 0.75rem;
+        justify-items: start;
+        padding: 1.25rem;
+        border-radius: var(--radius);
+        background: var(--bad-soft);
+      }
+      .alert h1 {
+        display: flex;
+        gap: 0.625rem;
+        align-items: center;
+      }
+      .alert .icon {
+        width: 26px;
+        height: 26px;
+        color: var(--bad);
+      }
+      .alert p {
+        max-width: 42rem;
+      }
+
+      /* ---- New in this mockup ---- */
+      .bar > div,
+      main {
+        max-width: 76rem;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+        gap: 1rem;
+      }
+      .tile {
+        display: grid;
+        align-content: start;
+        gap: 0.125rem;
+        padding: 1rem 1.25rem;
+      }
+      .tile b {
+        font-size: 1.625rem;
+        line-height: 1.25;
+        font-weight: 600;
+      }
+      .charts.three {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      @media (width >= 900px) {
+        .charts.three {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      .filterbar {
+        display: grid;
+        gap: 0.75rem;
+      }
+      .filters select {
+        min-height: 44px;
+        font-size: 0.9375rem;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        min-height: 44px;
+        padding: 0 0.875rem;
+        border: 1px solid var(--hairline);
+        border-radius: 22px;
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-size: 0.875rem;
+        cursor: pointer;
+      }
+      .rowlink {
+        display: inline-flex;
+        align-items: center;
+        min-height: 28px;
+        font-weight: 500;
+      }
+      .words th,
+      .words td {
+        text-align: left;
+      }
+      .words .state {
+        justify-content: start;
+      }
+      .words th.r,
+      .words td.r {
+        text-align: right;
+      }
+      td .state {
+        justify-content: end;
+      }
+      .off {
+        color: var(--mute);
+      }
+      .crumb {
+        display: inline-flex;
+        min-height: 44px;
+        align-items: center;
+      }
+      .meter {
+        height: 8px;
+        border-radius: 4px;
+        background: var(--soft);
+        overflow: hidden;
+      }
+      .meter i {
+        display: block;
+        height: 100%;
+        border-radius: 4px;
+        background: var(--bar);
+      }
+      .choice {
+        display: grid;
+        gap: 0.75rem;
+      }
+      @media (width >= 640px) {
+        .choice {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      .choice label {
+        position: relative;
+        display: grid;
+        align-content: start;
+        gap: 0.25rem;
+        padding: 1rem 1.25rem;
+        border: 1px solid var(--hairline);
+        border-radius: var(--radius);
+        background: var(--surface);
+        cursor: pointer;
+      }
+      .choice input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+      }
+      .choice label:has(:checked) {
+        border-color: var(--ink);
+        box-shadow: inset 0 0 0 1px var(--ink);
+      }
+      .choice label:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .drop {
+        display: grid;
+        justify-items: center;
+        gap: 0.5rem;
+        padding: 1.5rem;
+        border: 1px dashed var(--field);
+        border-radius: var(--radius-s);
+        text-align: center;
+      }
+      .alert h2 {
+        display: flex;
+        gap: 0.625rem;
+        align-items: center;
+        font-size: 1.125rem;
+      }
+      @media (width >= 860px) {
+        .split {
+          grid-template-columns: minmax(0, 1fr) 20rem;
+        }
+      }
+      @media (width < 640px) {
+        td .state {
+          justify-content: start;
+        }
+        .tiles {
+          grid-template-columns: 1fr 1fr;
+          gap: 0.75rem;
+        }
+        .tile {
+          padding: 0.875rem 1rem;
+        }
+        .filters select {
+          max-width: none;
+          flex-basis: 40%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar">
+      <div>
+        <span class="brand"
+          ><svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+            <path
+              d="M20 28H10a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6h12a6 6 0 0 1 6 6v10M18 18 29 29"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="3"
+            />
+            <path fill="var(--accent)" d="M10 10h8v8h-8z" /></svg
+          >notify</span
+        >
+        <nav aria-label="Pages"></nav>
+        <span class="end"><span class="email meta"></span><a href="#dashboard">Sign out</a></span>
+      </div>
+    </header>
+    <main></main>
+    <script>
+      // ---- Made-up data: every number on the pages is computed from it. ----
+      const CUSTOMERS = {
+        qualitech: { name: 'Qualitech', apps: ['wishora'] },
+        bistro: { name: 'Bistro Group', apps: ['menuqr', 'bookings'] },
+        salon: { name: 'Salon Arta', apps: ['termini'] },
+      };
+      const APPS = {
+        // what a day looks like: push, email, sms, share read
+        wishora: { push: 64, email: 14, sms: 0, read: 0.59 },
+        menuqr: { push: 38, email: 52, sms: 21, read: 0.44 },
+        bookings: { push: 0, email: 17, sms: 26, read: 0.61 },
+        termini: { push: 22, email: 9, sms: 33, read: 0.72 },
+      };
+      const ownerOf = (app) => Object.keys(CUSTOMERS).find((id) => CUSTOMERS[id].apps.includes(app));
+      const DAYS = 30,
+        CHANNELS = { push: ['Push', 'Accepted'], email: ['Email', 'Sent'], sms: ['SMS', 'Accepted'] };
+      const wave = (i, seed) => 0.6 + Math.abs(Math.sin(i * 1.7 + seed * 2.3)) * 0.55 + i / 110;
+      const days = (app, channel) =>
+        Array.from({ length: DAYS }, (_, i) => {
+          const all = Math.round(APPS[app][channel] * wave(i, app.length + channel.length));
+          const failed =
+            app === 'menuqr' && channel === 'email' && i > 27
+              ? Math.round(all * 0.8)
+              : (i * 7 + app.length) % 12 === 0 && all
+                ? 1
+                : 0;
+          return { ok: all - failed, failed };
+        });
+      const add = (lists) =>
+        Array.from({ length: DAYS }, (_, i) => ({
+          ok: lists.reduce((n, l) => n + l[i].ok, 0),
+          failed: lists.reduce((n, l) => n + l[i].failed, 0),
+        }));
+      const total = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
+      const day = (i) =>
+        new Date(Date.UTC(2026, 11, 1 + i)).toLocaleDateString('en-GB', {
+          day: 'numeric',
+          month: 'short',
+          timeZone: 'UTC',
+        });
+      const n = (value) => value.toLocaleString('en-US');
+
+      // ---- Pieces ----
+      const PATHS = {
+        overview:
+          'M19.5 13.572l-7.5 7.428l-2.896 -2.868m-6.117 -8.104a5 5 0 0 1 9.013 -3.022a5 5 0 1 1 7.5 6.572M3 13h2l2 3l2 -6l1 3h3',
+        statistics:
+          'M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1zM15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1zM9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z',
+        person:
+          'M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0M6 21v-2a4 4 0 0 1 4 -4h1.5M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M20.2 20.2l1.8 1.8',
+        settings:
+          'M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0',
+        bell: 'M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6M9 17v1a3 3 0 0 0 6 0v-1',
+        push: 'M6 5a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2zM11 4h2M12 17v.01',
+        email: 'M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2zM3 7l9 6l9 -6',
+        warn: 'M12 9v4M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0M12 16h.01',
+        ok: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M9 12l2 2l4 -4',
+        customers: 'M3 21h18M5 21v-14l8 -4v18M19 21v-10l-6 -4M9 9v.01M9 12v.01M9 15v.01M9 18v.01',
+        history: 'M12 8v4l2 2M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5',
+        sms: 'M8 9h8M8 13h6M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3z',
+        x: 'M18 6l-12 12M6 6l12 12',
+        minus: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M9 12h6',
+      };
+      const icon = (name) =>
+        `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
+      const state = (kind, text) =>
+        `<span class="state ${kind}">${icon({ good: 'ok', bad: 'warn', off: 'minus' }[kind])}${text}</span>`;
+      const section = (title, body, end = '') =>
+        `<section><div class="head"><h2>${title}</h2>${end}</div>${body}</section>`;
+      const list = (rows, cols = '') =>
+        `<ul class="panel list ${cols}">${rows.map((row) => `<li>${row}</li>`).join('')}</ul>`;
+      const field = (label, control, hint = '') =>
+        `<label class="field"><span>${label}</span>${control}${hint && `<span class="meta">${hint}</span>`}</label>`;
+      const table = (heads, rows, cls = '') =>
+        `<div class="panel ${cls}"><table><thead><tr>${heads.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${heads[i]}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      const options = (all, entries, chosen) =>
+        `<option value="">${all}</option>` +
+        entries.map(([v, t]) => `<option value="${v}" ${v === chosen ? 'selected' : ''}>${t}</option>`).join('');
+
+      function chart(title, rows, okWord) {
+        const phone = innerWidth < 900,
+          W = phone ? 330 : 350,
+          H = 130,
+          left = 30,
+          step = (W - left) / rows.length;
+        const max = Math.max(20, Math.ceil(Math.max(...rows.map((d) => d.ok + d.failed)) / 20) * 20);
+        const y = (v) => H - (v / max) * H,
+          bar = Math.min(step - 2.5, 24);
+        const column = (cls, x, from, to) => {
+          const h = y(from) - y(to);
+          return h <= 0
+            ? ''
+            : `<path class="${cls}" d="M${x} ${y(from)}v${-Math.max(h - 3, 0)}q0 -3 3 -3h${bar - 6}q3 0 3 3v${Math.max(h - 3, 0)}z"/>`;
+        };
+        return `<figure class="panel pad chart"><div class="head"><h2>${title}</h2><div class="legend"><span>${okWord}</span><span class="f">Failed</span></div></div>
+  <svg viewBox="0 0 ${W} ${H + 24}" role="img" aria-label="${title} per day: ${n(total(rows, 'ok'))} ${okWord.toLowerCase()}, ${n(total(rows, 'failed'))} failed. The numbers are in the table.">
+  ${[0, max / 2, max].map((v) => `<path class="grid" d="M${left} ${y(v)}H${W}"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('')}
+  ${rows
+    .map((d, i) => {
+      const x = left + i * step + (step - bar) / 2,
+        gap = d.failed && d.ok ? (max / H) * 2 : 0;
+      return (
+        column('a', x, 0, d.ok) +
+        column('f', x, d.ok + gap, d.ok + gap + d.failed) +
+        `<rect class="hit" x="${left + i * step}" width="${step}" height="${H}"><title>${day(i)}: ${d.ok} ${okWord.toLowerCase()}, ${d.failed} failed</title></rect>`
+      );
+    })
+    .join('')}
+  ${[0, 14, 29].map((i) => `<text x="${left + (i + 0.5) * step}" y="${H + 18}" text-anchor="${i === 29 ? 'end' : 'middle'}">${day(i)}</text>`).join('')}
+  </svg></figure>`;
+      }
+
+      // ---- Dashboard: one page for everybody. A customer's people see it for their own apps. ----
+      const filter = { customer: '', app: '', channel: '' };
+      let viewer = 'admin';
+      function dashboard() {
+        const mine = viewer === 'admin' ? filter.customer : 'bistro';
+        const apps = filter.app ? [filter.app] : mine ? CUSTOMERS[mine].apps : Object.keys(APPS);
+        const channels = filter.channel ? [filter.channel] : Object.keys(CHANNELS);
+        const of = (list, ch) => add(list.map((a) => days(a, ch)));
+        const sums = (list) => Object.fromEntries(Object.keys(CHANNELS).map((ch) => [ch, of(list, ch)]));
+        const all = sums(apps),
+          sent = (s) => channels.reduce((t, ch) => t + total(s[ch], 'ok'), 0),
+          failed = (s) => channels.reduce((t, ch) => t + total(s[ch], 'failed'), 0);
+        const read = Math.round((apps.reduce((t, a) => t + APPS[a].read, 0) / apps.length) * 100);
+        const trouble = apps.includes('menuqr') && channels.includes('email');
+        const byCustomer = viewer === 'admin' && !mine && !filter.app;
+        const groups = byCustomer
+          ? Object.entries(CUSTOMERS).map(([id, c]) => [c.name, c.apps, id])
+          : apps.map((a) => [a, [a], '']);
+        const share = (s) => {
+          const f = failed(s),
+            all = sent(s) + f;
+          return all ? ((f / all) * 100).toFixed(1) + '%' : '0%';
+        };
+        const chips = [
+          mine && viewer === 'admin' && ['customer', CUSTOMERS[mine].name],
+          filter.app && ['app', filter.app],
+          filter.channel && ['channel', CHANNELS[filter.channel][0]],
+        ].filter(Boolean);
+        return `
+<div class="head"><h1>Dashboard</h1><span class="meta">Counted every hour, last at 14:00</span></div>
+${trouble ? `<div class="alert" role="status"><h2>${icon('warn')}Email is failing${viewer === 'admin' ? ' for Bistro Group' : ''}</h2><p>Since 29 Dec, 14:20, ${viewer === 'admin' ? 'their' : 'your'} mail server has refused the password. Emails of menuqr wait and are tried again. ${viewer === 'admin' ? 'Other customers are not affected.' : ''}</p><a class="btn main" href="#customer">Enter the password again</a></div>` : ''}
+<div class="filterbar"><div class="filters">
+<div class="seg" role="radiogroup" aria-label="Period">${['7 days', '30 days', '90 days'].map((t, i) => `<label><input type="radio" name="p" ${i === 1 ? 'checked' : ''}>${t}</label>`).join('')}</div>
+${
+  viewer === 'admin'
+    ? `<select aria-label="Customer" data-f="customer">${options(
+        'All customers',
+        Object.entries(CUSTOMERS).map(([id, c]) => [id, c.name]),
+        filter.customer,
+      )}</select>`
+    : ''
+}
+<select aria-label="App" data-f="app">${options(
+          'All apps',
+          (mine ? CUSTOMERS[mine].apps : Object.keys(APPS)).map((a) => [a, a]),
+          filter.app,
+        )}</select>
+<select aria-label="Channel" data-f="channel">${options(
+          'All channels',
+          Object.entries(CHANNELS).map(([id, [t]]) => [id, t]),
+          filter.channel,
+        )}</select></div>
+${chips.length ? `<div class="chips"><span class="meta">Showing only</span>${chips.map(([key, text]) => `<button class="chip" data-clear="${key}" aria-label="Remove the filter ${text}">${text}${icon('x')}</button>`).join('')}</div>` : ''}</div>
+<div class="tiles">${[
+          ['Sent', n(sent(all)), '12% more than the 30 days before'],
+          ['Failed', n(failed(all)), share(all) + ' of all'],
+          ['Read in the bell', read + '%', '3 points more than before'],
+          ['Waiting now', trouble ? '11' : '0', trouble ? 'The oldest for 40 min' : 'Nothing is late'],
+        ]
+          .map(
+            ([k, v, m]) =>
+              `<div class="panel tile"><span class="meta">${k}</span><b class="num">${v}</b><span class="meta">${m}</span></div>`,
+          )
+          .join('')}</div>
+<div class="${channels.length > 1 ? 'charts three' : 'charts'}">${channels.map((ch) => chart(CHANNELS[ch][0], all[ch], CHANNELS[ch][1])).join('')}</div>
+${section(
+  byCustomer ? 'By customer' : 'By app',
+  table(
+    [byCustomer ? 'Customer' : 'App', ...channels.map((ch) => CHANNELS[ch][0]), 'Failed', 'State'],
+    groups.map(([name, list, id]) => {
+      const s = sums(list);
+      return [
+        id ? `<a class="rowlink" href="#" data-open="${id}">${name}</a>` : name,
+        ...channels.map((ch) => n(total(s[ch], 'ok'))),
+        share(s),
+        list.includes('menuqr') && channels.includes('email')
+          ? state('bad', 'Email failing')
+          : state('good', 'Working'),
+      ];
+    }),
+  ),
+)}
+<p class="meta">Accepted means that Google, Apple or the phone network took it, and sent that the mail server did. Neither proves that it arrived.</p>`;
+      }
+
+      const customers = () => `
+<div class="head"><h1>Customers</h1><button class="btn main">Add a customer</button></div>
+${table(
+  ['Customer', 'Apps', 'Push', 'Email', 'SMS', 'Sent this month'],
+  Object.entries(CUSTOMERS).map(([id, c]) => {
+    const sum = c.apps.reduce(
+      (t, a) => t + ['push', 'email', 'sms'].reduce((k, ch) => k + total(days(a, ch), 'ok'), 0),
+      0,
+    );
+    return [
+      `<a class="rowlink" href="#customer">${c.name}</a>`,
+      c.apps.join(', '),
+      state('good', id === 'bistro' ? 'Firebase' : 'Expo'),
+      id === 'bistro' ? state('bad', 'Failing') : state('good', 'Working'),
+      id === 'qualitech' ? state('off', 'Not set up') : state('good', 'Working'),
+      n(sum),
+    ];
+  }),
+  'words',
+)}
+<p class="meta">A customer sees only its own apps, numbers and settings.</p>`;
+
+      const account = (name, title, detail, st, button) =>
+        `<span class="title">${icon(name)}${title}</span>${st}<span class="wide under meta">${detail}</span><span class="wide side under"><button class="btn">${button}</button></span>`;
+      const customer = () => `
+${viewer === 'admin' ? '<a class="crumb" href="#customers">All customers</a>' : ''}
+<div class="head"><h1>${viewer === 'admin' ? 'Bistro Group' : 'Settings'}</h1>${viewer === 'admin' ? '<button class="btn">Pause sending</button>' : ''}</div>
+<div class="split"><div class="stack">
+${section(
+  'Accounts that send',
+  list(
+    [
+      account(
+        'email',
+        'Mail server',
+        'smtp.bistrogroup.example, used by menuqr and bookings. Refused the password since 14:20',
+        state('bad', 'Failing'),
+        'Edit',
+      ),
+      account(
+        'push',
+        'Firebase',
+        'Project bistro-menu, used by menuqr. Last accepted 6 min ago',
+        state('good', 'Working'),
+        'Edit',
+      ),
+      account(
+        'sms',
+        'SMS provider',
+        'Sender BISTRO, used by menuqr and bookings. Last accepted 2 min ago',
+        state('good', 'Working'),
+        'Edit',
+      ),
+    ],
+    'cols',
+  ),
+  '<a class="btn" href="#connect">Add an account</a>',
+)}
+${section(
+  'Apps',
+  table(
+    ['App', 'Push', 'Email', 'SMS', 'Emails come from'],
+    [
+      ['menuqr', 'Firebase', 'Mail server', 'SMS provider', 'MenuQR'],
+      ['bookings', '<span class="off">Off</span>', 'Mail server', 'SMS provider', 'Bistro Bookings'],
+    ],
+    'words',
+  ),
+  viewer === 'admin' ? '<button class="btn">Add an app</button>' : '',
+)}
+</div><div class="stack">
+${section(
+  'This month',
+  `<div class="panel pad form">${Object.keys(CHANNELS)
+    .map((ch) => [ch, CUSTOMERS.bistro.apps.reduce((t, a) => t + total(days(a, ch), 'ok'), 0)])
+    .map(([ch, v]) => `<div class="head"><span class="title">${CHANNELS[ch][0]}</span><b class="num">${n(v)}</b></div>`)
+    .join('')}<p class="meta">Limits per plan can be added here later.</p></div>`,
+)}
+${section(
+  'People',
+  list(
+    [
+      ['drita@bistro.example', 'Can change settings'],
+      ['besnik@bistro.example', 'Can only look'],
+    ].map(([who, may]) => `<span class="wide">${who}<br><span class="meta">${may}</span></span>`),
+  ),
+  viewer === 'admin' ? '<button class="btn">Add</button>' : '',
+)}
+${section(
+  'History',
+  list(
+    [
+      ['Tested the mail server', 'Today 14:31, drita@bistro.example'],
+      ['Saved the Firebase file', '27 Dec, drita@bistro.example'],
+    ].map(([a, b]) => `<span class="wide">${a}<br><span class="meta">${b}</span></span>`),
+  ),
+)}
+</div></div>`;
+
+      const connect = () => `
+<a class="crumb" href="#customer">Bistro Group</a>
+<h1>Add a push account</h1>
+<form class="stack" style="max-width:44rem" onsubmit="return false">
+<fieldset style="border:0;margin:0;padding:0" class="choice"><legend class="hidden">How the app sends pushes</legend>
+<label><input type="radio" name="k"><b>Expo</b><span class="meta">For apps built with Expo. You need an Expo access token. The Firebase file and the Apple key stay at Expo.</span></label>
+<label><input type="radio" name="k" checked><b>Firebase</b><span class="meta">For all other apps, and for websites. You need the service account file from Firebase.</span></label></fieldset>
+<div class="panel pad form">
+${field('Name', '<input value="Firebase">', 'Only shown here, to tell your accounts apart.')}
+<div class="field"><span>Service account file</span><div class="drop"><button class="btn">Choose the JSON file</button><span class="meta">Firebase console, Project settings, Service accounts, Generate new private key.</span></div></div>
+<div class="note">${icon('ok')}<span>The file is encrypted when you save it and is never shown again. notify reads only what sending needs and refuses any other kind of file.</span></div>
+<div class="actions"><button class="btn main">Save and check</button><a class="btn quiet" href="#customer">Cancel</a></div></div></form>`;
+
+      const soon = (t) => () =>
+        `<h1>${t}</h1><p class="meta">Not drawn here: as in the first mockup, with the same filters as the dashboard.</p>`;
+      const PAGES = {
+        dashboard: ['Dashboard', dashboard, 'statistics'],
+        activity: ['Activity', soon('Activity'), 'person'],
+        customers: ['Customers', customers, 'customers'],
+        history: ['History', soon('History'), 'history'],
+      };
+      const SUB = { customer: ['customers', customer], connect: ['customers', connect] };
+      function show() {
+        const [asked, who] = location.hash.slice(1).split('@');
+        viewer = who || viewer;
+        const page = PAGES[asked] || SUB[asked] ? asked : 'dashboard',
+          main = document.querySelector('main');
+        main.innerHTML = (SUB[page] || PAGES[page])[1]();
+        const nav =
+          viewer === 'admin'
+            ? PAGES
+            : { dashboard: PAGES.dashboard, activity: PAGES.activity, customer: ['Settings', customer, 'settings'] };
+        const current = viewer === 'admin' && SUB[page] ? 'customers' : page === 'connect' ? 'customer' : page;
+        document.querySelector('nav').innerHTML = Object.entries(nav)
+          .map(
+            ([id, [label, , ic]]) =>
+              `<a href="#${id}" ${id === current ? 'aria-current="page"' : ''}>${icon(ic)}${label}</a>`,
+          )
+          .join('');
+        document.querySelector('.email').textContent =
+          viewer === 'admin' ? 'arta@example.com' : 'Bistro Group, drita@bistro.example';
+        main.querySelectorAll('[data-f]').forEach(
+          (s) =>
+            (s.onchange = () => {
+              filter[s.dataset.f] = s.value;
+              if (s.dataset.f === 'customer') filter.app = '';
+              show();
+            }),
+        );
+        main.querySelectorAll('[data-clear]').forEach(
+          (b) =>
+            (b.onclick = () => {
+              filter[b.dataset.clear] = '';
+              if (b.dataset.clear === 'customer') filter.app = '';
+              show();
+            }),
+        );
+        main.querySelectorAll('[data-open]').forEach(
+          (a) =>
+            (a.onclick = (e) => {
+              e.preventDefault();
+              filter.customer = a.dataset.open;
+              show();
+            }),
+        );
+      }
+      const theme = new URLSearchParams(location.search).get('theme');
+      if (theme) document.documentElement.style.colorScheme = theme;
+      addEventListener('hashchange', () => {
+        show();
+        scrollTo(0, 0);
+      });
+      show();
+    </script>
+  </body>
+</html>
