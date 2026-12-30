@@ -13,7 +13,8 @@ import { CustomerHistory } from '../history/history.js';
 import { type Rights, rightsOf } from '../rights.js';
 import { type Answer, useAnswer } from '../use-answer.js';
 import { useForm } from '../use-form.js';
-import { inWords, when, workerOf } from '../words.js';
+import { createValue, useValue } from '../value.js';
+import { inWords, listName, when, workerOf } from '../words.js';
 import { AccountForm } from './account-form.js';
 import { Accounts } from './accounts.js';
 import { AppForm } from './app-form.js';
@@ -25,6 +26,10 @@ import { RemoveCustomer } from './remove-customer.js';
 import { WorkerNotice } from './worker-notice.js';
 
 type Heading = RefObject<HTMLHeadingElement | null>;
+
+// What a form did before it closed. Said until the reader goes on. Not in the
+// component: that starts anew when someone takes a right from themselves.
+const formDone = createValue<{ text: string; at: Place } | null>(null);
 
 interface CustomerProps {
   me: MeView;
@@ -48,11 +53,10 @@ export function Customer({ me, customer, view, answer, place }: CustomerProps) {
     await Promise.all([reloadView(), reloadHistory()]);
   }, [reloadView, reloadHistory]);
 
-  // What a form did before it closed. Said until the reader goes on.
-  const [done, setDone] = useState<{ text: string; at: Place } | null>(null);
+  const done = useValue(formDone);
   const close = (text: string) => {
     goTo(pathOf(id), { replace: true });
-    setDone({ text, at: address.get() });
+    formDone.set({ text, at: address.get() });
   };
 
   // The one that was just added keeps its form, with the focus and what it says.
@@ -80,6 +84,7 @@ export function Customer({ me, customer, view, answer, place }: CustomerProps) {
           account={account ?? null}
           worker={worker}
           me={me}
+          reader={rights.reader}
           heading={heading}
           reload={reload}
           onAdded={showAdded}
@@ -153,7 +158,7 @@ export function Customer({ me, customer, view, answer, place }: CustomerProps) {
         // With only one there is no list to go back to.
         me.customers.length !== 1 && (
           <Link className="crumb" href="/">
-            All customers
+            {listName(me)}
           </Link>
         )
       )}

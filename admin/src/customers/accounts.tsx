@@ -35,7 +35,7 @@ export function Accounts({ customer: { id, accounts }, rights, worker }: Account
                 <span>{account.name}</span>
               </span>
               <State state={account.state} worker={worker} />
-              <span className="detail small">{accountDetail(account, worker)}</span>
+              <span className="detail small">{accountDetail(account, worker, rights.reader)}</span>
               {rights.manage && (
                 <Link className="button action" href={formOf(id, `account/${account.id}`)}>
                   Edit <span className="unseen">{account.name}</span>

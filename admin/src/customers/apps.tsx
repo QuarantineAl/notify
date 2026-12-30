@@ -41,7 +41,7 @@ export function Apps({ customer: { id, apps, accounts }, rights }: AppsProps) {
                       <Icon name="bad" />
                       The bell is failing
                     </span>
-                    <span className="small block">{failureText(bell.failure)}</span>
+                    <span className="small block">{failureText(bell.failure, rights.reader)}</span>
                   </>
                 )}
               </>,

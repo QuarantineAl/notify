@@ -191,10 +191,7 @@ async function request(
 // another one in front of it has answered.
 function problemOf(method: string, { type, status }: Response, answer: unknown): ApiError {
   if (status >= 500) {
-    return new ApiError(
-      'failed',
-      "notify could not answer. Try again. If it stays like this, tell notify's team: notify-admin's log says why.",
-    );
+    return new ApiError('failed', "notify could not answer. Try again. If it stays like this, tell notify's team.");
   }
   if (type === 'opaqueredirect' || status === 401 || answer === null) {
     return new ApiError('login-ended', `${LOGIN_ENDED}${method === 'GET' ? '' : ' Nothing was changed.'}`);

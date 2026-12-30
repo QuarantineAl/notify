@@ -12,7 +12,7 @@ import { Table } from '../components/table.js';
 import { askForCustomers } from '../me.js';
 import { rightsOf } from '../rights.js';
 import { type Answer, useAnswer } from '../use-answer.js';
-import { CHANNEL_NAMES, CHANNELS, channelState, troublesOf, when, type Worker, workerOf } from '../words.js';
+import { CHANNEL_NAMES, CHANNELS, channelState, listName, troublesOf, when, type Worker, workerOf } from '../words.js';
 import { Customer } from './customer.js';
 import { NameForm } from './name-form.js';
 import { WorkerNotice } from './worker-notice.js';
@@ -50,7 +50,7 @@ function CustomerList({ me, answer }: { me: MeView; answer: Answer<View> }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [adding, setAdding] = useState(false);
   const { data, reload } = answer;
-  const troubles = data ? troublesOf(data, me.owner) : [];
+  const troubles = data ? troublesOf(data, me) : [];
   const mayRepair = (id: string) => data!.customers.some((one) => one.id === id && rightsOf(me, one).manage);
 
   const add = async (name: string) => {
@@ -163,15 +163,15 @@ function NoCustomer({ me, id, answer, last }: NoCustomerProps) {
   const title = wasRemoved
     ? `${last!.name} was removed`
     : isGone
-      ? 'There is no such customer'
+      ? me.owner
+        ? 'There is no such customer'
+        : "You can't open this customer"
       : (theirs ?? 'Customer');
   return (
     <>
-      {me.customers.length !== 1 && (
-        <Link className="crumb" href="/">
-          All customers
-        </Link>
-      )}
+      <Link className="crumb" href="/">
+        {me.customers.length === 1 ? me.customers[0]!.name : listName(me)}
+      </Link>
       {/* Another heading once it is known, so that it gets the focus. */}
       <PageTitle key={title} page={theirs ?? 'Customer'} ref={heading}>
         {title}

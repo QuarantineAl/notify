@@ -36,7 +36,13 @@ function RemoveDialog({ customer, heading, reload, onClose }: RemoveCustomerProp
   const isRight = typed.trim() === name;
 
   const remove = async () => {
-    await api.removeCustomer(id, name);
+    try {
+      await api.removeCustomer(id, name);
+    } catch (error) {
+      // It may have another name since: then the hint says which.
+      await reload();
+      throw error;
+    }
     // It closes first: the page behind it can't have the focus before.
     flushSync(onClose);
     await reload();
@@ -45,6 +51,12 @@ function RemoveDialog({ customer, heading, reload, onClose }: RemoveCustomerProp
     return null;
   };
 
+  const hint = (
+    <>
+      To go on, enter it exactly: <strong className="exact">{name}</strong>
+    </>
+  );
+
   return (
     <Dialog title={`Remove ${name}?`} onClose={onClose} locked={form.doing !== null}>
       <form ref={form.ref} className="form" noValidate onSubmit={form.submit('remove', () => ({}), remove)}>
@@ -52,24 +64,27 @@ function RemoveDialog({ customer, heading, reload, onClose }: RemoveCustomerProp
           {apps.length
             ? `What ${inWords(apps.map(({ app }) => app))} ${apps.length > 1 ? 'send' : 'sends'} is refused at once, and`
             : 'At once,'}{' '}
-          its people no longer see it here.
+          the people of {name} no longer see it here.
         </p>
         <p>
           Then all it has is deleted: accounts with their passwords, people, notifications, numbers and history. This
           can't be undone.
         </p>
         <p>
-          One line stays in the history, and the names of its apps can't be used again. Backups keep the data until they
-          expire.
+          One line stays in the history{apps.length > 0 && ", and the names of its apps can't be used again"}. Backups
+          keep the data until they expire.
         </p>
         <Field
           label="Name of the customer"
-          error={form.errors.name}
-          hint={
-            <>
-              To go on, enter it exactly: <strong className="exact">{name}</strong>
-            </>
+          // It may have been renamed: then the name is needed most.
+          error={
+            form.errors.name && (
+              <>
+                {form.errors.name}. {hint}
+              </>
+            )
           }
+          hint={hint}
         >
           {(control) => (
             <input

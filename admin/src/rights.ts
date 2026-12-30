@@ -1,4 +1,5 @@
 import type { CustomerView, MemberRole, MeView, PersonView } from '../../service/src/admin/admin.contract.js';
+import type { Reader } from '../../service/src/common/failures.js';
 
 // What a login may do. It only decides what the page offers: the service
 // refuses the rest anyway.
@@ -7,17 +8,22 @@ export interface Rights {
   own: boolean;
   // Accounts, what an app sends with, and people.
   manage: boolean;
+  // Decides how a failure is explained.
+  reader: Reader;
 }
 
 export function rightsOf({ owner, customers }: MeView, { id, removing }: CustomerView): Rights {
-  if (removing) return { own: false, manage: false };
-  return { own: owner, manage: owner || customers.some((one) => one.id === id && one.role === 'manager') };
+  const isManager = customers.some((one) => one.id === id && one.role === 'manager');
+  const reader = owner ? 'team' : isManager ? 'manager' : 'viewer';
+  if (removing) return { own: false, manage: false, reader };
+  return { own: owner, manage: owner || isManager, reader };
 }
 
 // Whether a list of customers fits what `mine` says. It doesn't once someone
 // was put on a list, taken off one, or may do something else there.
 export function agrees(mine: MeView, customers: CustomerView[]): boolean {
-  if (mine.owner) return true;
+  // Only the owner is told the machine users.
+  if (mine.owner) return customers.every(({ apps }) => apps.every(({ publisherId }) => publisherId !== null));
   const roleIn = ({ people }: CustomerView): MemberRole | undefined => people.find(({ id }) => id === mine.id)?.role;
   return (
     customers.length === mine.customers.length &&

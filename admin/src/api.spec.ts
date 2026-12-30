@@ -150,7 +150,10 @@ describe('api', () => {
     ['a proxy without the service', () => html(502)],
   ])('has a plain message for %s', async (_what, answer) => {
     fetched.mockResolvedValue(answer());
-    expect(await problem(api.me())).toMatchObject({ kind: 'failed', message: expect.stringContaining('notify-admin') });
+    expect(await problem(api.me())).toMatchObject({
+      kind: 'failed',
+      message: expect.stringContaining("tell notify's team"),
+    });
     expect(access.get()).toBe('ok');
   });
 

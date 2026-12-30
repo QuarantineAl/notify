@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { MemberRole } from '../../src/admin/admin.contract.js';
 import { BUILT_PAGE } from '../../src/admin/page.js';
 import { WorkerStatus } from '../../src/channel-status/worker-status.service.js';
-import { FAILURES } from '../../src/common/failures.js';
+import { failureMeaning } from '../../src/common/failures.js';
 import type { Database } from '../../src/db/database.js';
 import { DATABASE } from '../../src/db/db.module.js';
 import {
@@ -137,6 +137,8 @@ const putOnList = (customerId: string, userId: string, role: MemberRole) =>
     .insert(members)
     .values({ customerId, userId, role, email: ADDRESSES[userId], seenAt: new Date() })
     .onConflictDoUpdate({ target: [members.customerId, members.userId], set: { role } });
+const LAST_ONE =
+  'You are the only one who can change settings. Let someone else do it too before you leave or only look.';
 const leave = (userId: string) => database.db.delete(members).where(eq(members.userId, userId));
 const person = (visited: Visit, name: string) =>
   section(visited, 'People').getByRole('listitem').filter({ hasText: name });
@@ -288,7 +290,7 @@ describe('with a worker', () => {
     const account = await addExpo(customer);
     const visited = await start(`/customers/${customer}#account/${account}`);
     await button(visited, 'Check it').click();
-    await said(visited, FAILURES.AUTHENTICATION_ERROR!.meaning).waitFor();
+    await said(visited, failureMeaning('AUTHENTICATION_ERROR', 'team')).waitFor();
     await visited.page.getByText('Failing', { exact: true }).waitFor();
     await visited.looksRight();
 
@@ -328,7 +330,7 @@ describe('Customers', () => {
     const alert = section(visited, title);
     await alert.waitFor();
     const text = await alert.innerText();
-    expect(text).toContain(FAILURES['mail-login-refused']!.meaning);
+    expect(text).toContain(failureMeaning('mail-login-refused', 'team'));
     expect(text).toContain(clock(since));
     expect(text).toContain('Used by menuqr');
     expect(await visited.page.getByRole('status').allTextContents()).toEqual([title]);
@@ -343,7 +345,7 @@ describe('Customers', () => {
     await alert.getByRole('link', { name: 'Enter the password again' }).click();
     await heading(visited, 'Mail server').waitFor();
     await expect.poll(() => hasFocus(heading(visited, 'Mail server'))).toBe(true);
-    await visited.page.getByText(FAILURES['mail-login-refused']!.meaning).waitFor();
+    await visited.page.getByText(failureMeaning('mail-login-refused', 'team')).waitFor();
     await visited.looksRight();
   });
 
@@ -363,10 +365,10 @@ describe('Customers', () => {
     const visited = await start('/');
     await section(visited, "Mail server can't send for Bistro Group").waitFor();
     await section(visited, 'Second mail server is failing for Bistro Group')
-      .getByText(FAILURES['mail-unconfirmed']!.meaning)
+      .getByText(failureMeaning('mail-unconfirmed', 'team'))
       .waitFor();
     await section(visited, 'The bell of bookings is failing for Bistro Group')
-      .getByText(FAILURES['event-failed']!.meaning)
+      .getByText(failureMeaning('event-failed', 'team'))
       .waitFor();
     const row = visited.page.getByRole('row', { name: /Bistro Group/ });
     await row.getByText(/^Paused since/).waitFor();
@@ -413,7 +415,7 @@ describe('Customers', () => {
     await addMail(await seedBistro());
     const visited = await start('/');
     await main(visited).getByText('notify-worker has not reported yet').waitFor();
-    await visited.page.getByText('Waiting for the worker', { exact: true }).waitFor();
+    await visited.page.getByText('Not known yet', { exact: true }).waitFor();
     expect(await main(visited).innerText()).not.toMatch(/Failing|does not answer/);
     await visited.looksRight();
   });
@@ -434,7 +436,7 @@ describe('Customers', () => {
     await visited.looksRight();
     answer.release();
     await button(visited, 'Try again').waitFor();
-    expect(await main(visited).innerText()).toContain('notify-admin');
+    expect(await main(visited).innerText()).toContain("tell notify's team");
     await visited.looksRight();
     broken = false;
     await button(visited, 'Try again').click();
@@ -1156,11 +1158,53 @@ describe("a customer's people", () => {
     await link(visited, 'Add an account').waitFor();
     expect(await top.textContent()).toBe('Bistro Group, drita@bistro.example');
     await visited.looksRight();
-    await link(visited, 'All customers').click();
+    await link(visited, 'Your customers').click();
     await link(visited, 'Salon Arta').click();
     await heading(visited, 'Salon Arta').waitFor();
     expect(new URL(page.url()).pathname).toBe(`/customers/${salon}`);
     expect(await controls(visited)).toEqual([]);
+  });
+
+  it('a manager reads what they can do about a failure, and nothing about our logs and keys', async () => {
+    const customer = await seedBistro();
+    await putOnList(customer, DRITA, 'manager');
+    const account = await addMail(customer);
+    const [{ changedAt }] = (await database.db.select().from(accounts)) as [typeof accounts.$inferSelect];
+    await report(account, { unreadableOf: changedAt });
+    await database.db.insert(bellStatus).values({ app: 'menuqr', ...failing('event-failed') });
+    const visited = await start('/', await loginOf(DRITA));
+    await section(visited, 'Apps').getByText("An event could not be put in the bell. Tell notify's team.").waitFor();
+    const unreadable = "The saved secret can't be opened. Enter it again. If that doesn't help, tell notify's team.";
+    await section(visited, 'Accounts that send').getByText(unreadable).waitFor();
+    await visited.looksRight();
+    await link(visited, 'Edit Mail server').click();
+    await main(visited).getByText(unreadable).waitFor();
+    await visited.looksRight();
+  });
+
+  it('a customer they are not in can not be opened', async () => {
+    const [bistro, other] = [await seedBistro(), await seedCustomer(database, { name: 'Not Theirs', apps: [] })];
+    await putOnList(bistro, DRITA, 'viewer');
+    const visited = await start(`/customers/${other}`, await loginOf(DRITA));
+    await heading(visited, "You can't open this customer").waitFor();
+    expect(await main(visited).innerText()).not.toContain('Not Theirs');
+    await visited.looksRight();
+    await link(visited, 'Bistro Group').click();
+    await heading(visited, 'Bistro Group').waitFor();
+    expect(new URL(visited.page.url()).pathname).toBe('/');
+  });
+
+  it('a manager who chooses to only look reads that it was saved', async () => {
+    const customer = await seedBistro();
+    await putOnList(customer, DRITA, 'manager');
+    await putOnList(customer, BESNIK, 'manager');
+    const visited = await start(`/customers/${customer}#person/${DRITA}`, await loginOf(DRITA));
+    await visited.page.getByRole('radio', { name: /Can only look/ }).check();
+    await button(visited, 'Save').click();
+    await person(visited, 'drita@bistro.example').getByText('You. Can only look').waitFor();
+    await expect.poll(() => controls(visited)).toEqual([]);
+    await said(visited, 'drita@bistro.example was saved.').waitFor();
+    await visited.looksRight();
   });
 
   it('taken off one of two lists while the history is open: its entries go with the next click', async () => {
@@ -1188,12 +1232,18 @@ describe("a customer's people", () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.clock.install();
     await page.goto('/');
-    await heading(visited, "You are not on any customer's list yet").waitFor();
+    await heading(visited, "You are not on any customer's list").waitFor();
     await main(visited).getByText(DRITA, { exact: true }).waitFor();
     expect(await page.getByRole('navigation').count()).toBe(0);
     await button(visited, 'Copy').click();
     await said(visited, 'Copied.').waitFor();
     expect(await page.evaluate('navigator.clipboard.readText()')).toBe(DRITA);
+    // A screen reader hears it again only when it is new.
+    await page.evaluate(`new MutationObserver((changes) => {
+      for (const { addedNodes } of changes) window.saidAgain = (window.saidAgain ?? 0) + addedNodes.length;
+    }).observe(document.querySelector('main [role=status]'), { childList: true })`);
+    await button(visited, 'Copy').click();
+    await expect.poll(() => page.evaluate('window.saidAgain')).toBe(1);
     await visited.looksRight();
     await putOnList(customer, DRITA, 'viewer');
     await page.clock.fastForward(30_000);
@@ -1229,9 +1279,9 @@ describe("a customer's people", () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     visited.expected.add('404');
     await act(visited);
-    await heading(visited, "You are not on any customer's list yet").waitFor();
+    await heading(visited, "You are not on any customer's list").waitFor();
     expect(await page.content()).not.toMatch(/bistro\.example"|typed@|Bistro Group|menuqr/);
-    await expect.poll(() => hasFocus(heading(visited, "You are not on any customer's list yet"))).toBe(true);
+    await expect.poll(() => hasFocus(heading(visited, "You are not on any customer's list"))).toBe(true);
     await visited.looksRight();
   });
 
@@ -1244,7 +1294,7 @@ describe("a customer's people", () => {
     await page.goto(`/customers/${customer}#account/${account}`);
     await field(visited, 'Server').waitFor();
     // Both are answered while they are on the list, and arrive after it.
-    const [late, held] = [gate(), [gate(), gate()]];
+    const [late, held, arrived] = [gate(), [gate(), gate()], [gate(), gate()]];
     for (const [index, name] of ['customers', 'me'].entries()) {
       await page.route(
         `**/admin/api/${name}`,
@@ -1254,6 +1304,7 @@ describe("a customer's people", () => {
           await late.opened;
           // The page may have stopped waiting for it.
           await route.fulfill({ response }).catch(() => {});
+          arrived[index]!.release();
         },
         { times: 1 },
       );
@@ -1262,14 +1313,15 @@ describe("a customer's people", () => {
     await held[0]!.opened;
     await page.evaluate("history.pushState(null, '', '/history'); dispatchEvent(new PopStateEvent('popstate'))");
     await held[1]!.opened;
-    await page.goBack();
     await leave(DRITA);
-    await heading(visited, "You are not on any customer's list yet").waitFor();
+    await page.goBack();
+    await heading(visited, "You are not on any customer's list").waitFor();
     late.release();
-    await page.evaluate("fetch('/admin/api/me')");
-    await page.evaluate('new Promise((resolve) => setTimeout(resolve, 200))');
+    for (const { opened } of arrived) await opened;
+    // Asked after them, so the page has had both by then.
+    await page.evaluate("fetch('/admin/api/me').then((answer) => answer.text())");
     expect(await main(visited).innerText()).not.toContain('Bistro Group');
-    expect(await heading(visited, "You are not on any customer's list yet").isVisible()).toBe(true);
+    expect(await heading(visited, "You are not on any customer's list").isVisible()).toBe(true);
   });
 
   it('a manager who may only look from now on sees that at the next click, and the form goes', async () => {
@@ -1296,13 +1348,13 @@ describe("a customer's people", () => {
     await putOnList(customer, BESNIK, 'viewer');
     const visited = await start('/', await loginOf(DRITA));
     const mine = person(visited, 'drita@bistro.example');
-    await mine.getByText('Nobody else can. Let someone else do it too before you change or remove this.').waitFor();
+    await mine.getByText(LAST_ONE).waitFor();
     expect(await mine.getByRole('link').count()).toBe(0);
     await visited.looksRight();
     await visited.page.goto(`/customers/${customer}#person/${DRITA}`);
     await visited.page.reload();
     await heading(visited, 'drita@bistro.example').waitFor();
-    await main(visited).getByText('Nobody else can.').waitFor();
+    await main(visited).getByText(LAST_ONE).waitFor();
     expect(await controls(visited)).toEqual([]);
 
     // With a second one they can leave, and lose access at once.
@@ -1315,7 +1367,7 @@ describe("a customer's people", () => {
     visited.expected.add('404');
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     await dialog.getByRole('button', { name: 'Remove' }).click();
-    await heading(visited, "You are not on any customer's list yet").waitFor();
+    await heading(visited, "You are not on any customer's list").waitFor();
   });
 
   it('says it when someone became the last one meanwhile', async () => {
@@ -1327,7 +1379,7 @@ describe("a customer's people", () => {
     await leave(BESNIK);
     visited.expected.add('422');
     await button(visited, 'Save').click();
-    await main(visited).getByText('Nobody else can.').waitFor();
+    await main(visited).getByText(LAST_ONE).waitFor();
     expect(await person(visited, 'drita').count()).toBe(0);
   });
 
@@ -1340,7 +1392,9 @@ describe("a customer's people", () => {
     await heading(visited, 'Add a person').waitFor();
     const id = field(visited, 'Their Zitadel user id');
     const text = await main(visited).innerText();
-    expect(text).toContain('Copy');
+    expect(text).toContain(
+      "Once their login has this role, they open notify's page: it shows their id, with a Copy button.",
+    );
     expect(text).toContain('quarantine user show <email> --json');
     expect(await visited.page.getByRole('radio', { name: /Can only look/ }).isChecked()).toBe(true);
     await visited.looksRight();
@@ -1420,7 +1474,14 @@ describe('removing a customer', () => {
     await remove.click();
     const dialog = page.getByRole('dialog', { name: 'Remove Bistro Group?' });
     const text = await dialog.innerText();
-    for (const part of ['bookings and menuqr', 'at once', "can't be undone", 'One line', "can't be used again"]) {
+    for (const part of [
+      'bookings and menuqr',
+      'the people of Bistro Group',
+      'at once',
+      "can't be undone",
+      'One line',
+      "can't be used again",
+    ]) {
       expect(text).toContain(part);
     }
     const name = dialog.getByLabel('Name of the customer');
@@ -1466,14 +1527,19 @@ describe('removing a customer', () => {
     const customer = await seedBistro();
     const visited = await start(`/customers/${customer}`);
     await button(visited, 'Remove this customer').click();
-    const dialog = visited.page.getByRole('dialog', { name: 'Remove Bistro Group?' });
+    // Without its title, which has the name too.
+    const dialog = visited.page.getByRole('dialog');
     await dialog.getByLabel('Name of the customer').fill('Bistro Group');
     await send('PATCH', customer, { name: 'Bistro Two' });
     visited.expected.add('422');
     await dialog.getByLabel('Name of the customer').press('Enter');
     await visited.page.getByText('This is not the name of the customer').waitFor();
+    await dialog.getByText('To go on, enter it exactly: Bistro Two').waitFor();
     await visited.looksRight();
     expect((await database.db.select().from(customers))[0]!.removingSince).toBeNull();
+    await dialog.getByLabel('Name of the customer').fill('Bistro Two');
+    await dialog.getByRole('button', { name: 'Remove for good' }).click();
+    await main(visited).getByText('Bistro Two is being removed.').waitFor();
   });
 
   it('its people see nothing of it from then on', async () => {
@@ -1485,7 +1551,7 @@ describe('removing a customer', () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     visited.expected.add('404');
     await link(visited, 'Add an account').click();
-    await heading(visited, "You are not on any customer's list yet").waitFor();
+    await heading(visited, "You are not on any customer's list").waitFor();
   });
 });
 

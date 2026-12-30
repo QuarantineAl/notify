@@ -92,8 +92,8 @@ export function PersonForm({ me, customer, person, heading, reload, onDone }: Pe
               error={form.errors.id}
               hint={
                 <>
-                  Once their login exists they open the address of this page: it shows their id, with a Copy button. Or
-                  run <code>quarantine user show &lt;email&gt; --json</code>.
+                  Once their login has this role, they open notify's page: it shows their id, with a Copy button. Or run{' '}
+                  <code>quarantine user show &lt;email&gt; --json</code>.
                 </>
               }
             >

@@ -17,7 +17,7 @@ export function State({ state, worker }: { state: AccountState; worker: Worker }
     return (
       <span className="state mute">
         <Icon name="waiting" />
-        Waiting for the worker
+        Not known yet
       </span>
     );
   }

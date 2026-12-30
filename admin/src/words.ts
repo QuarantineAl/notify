@@ -5,10 +5,12 @@ import type {
   CustomerView,
   HistoryEntry,
   MemberRole,
+  MeView,
   PersonView,
 } from '../../service/src/admin/admin.contract.js';
-import { failureMeaning } from '../../service/src/common/failures.js';
+import { failureMeaning, type Reader } from '../../service/src/common/failures.js';
 import type { Customers } from './api.js';
+import { rightsOf } from './rights.js';
 
 const WORKER_GONE_MS = 5 * 60_000;
 
@@ -39,22 +41,23 @@ export interface Trouble {
 
 // Nothing before the first worker reported: until then nobody knows. And
 // nothing of a customer that is being removed: nobody can repair it any more.
-export function troublesOf(view: Customers, forTeam: boolean): Trouble[] {
+export function troublesOf(view: Customers, me: MeView): Trouble[] {
   switch (workerOf(view)) {
     case 'never seen':
       return [];
     case 'gone':
-      return [workerGone(view, forTeam)];
+      return [workerGone(view, me.owner)];
     case 'seen':
       return view.customers
         .filter(({ removing }) => !removing)
-        .flatMap((customer) => [
+        .map((customer) => ({ customer, reader: rightsOf(me, customer).reader }))
+        .flatMap(({ customer, reader }) => [
           ...customer.apps.flatMap(({ app, bell }) =>
             bell.failure
               ? [
                   {
                     title: `The bell of ${app} is failing for ${customer.name}`,
-                    text: failureText(bell.failure),
+                    text: failureText(bell.failure, reader),
                     repair: null,
                   },
                 ]
@@ -62,7 +65,7 @@ export function troublesOf(view: Customers, forTeam: boolean): Trouble[] {
           ),
           ...customer.accounts.filter(isBroken).map((account) => ({
             title: `${account.name} ${account.state === 'failing' ? 'is failing' : "can't send"} for ${customer.name}`,
-            text: `${accountTrouble(account)} ${capital(useOf(account))}.`,
+            text: `${accountTrouble(account, reader)} ${capital(useOf(account))}.`,
             repair: {
               customerId: customer.id,
               accountId: account.id,
@@ -74,25 +77,44 @@ export function troublesOf(view: Customers, forTeam: boolean): Trouble[] {
   }
 }
 
-// `forTeam`: only notify's own people can look in its log.
+// `forTeam`: a customer's people know no worker, and can't look in its log.
 export function workerGone({ workerSeenAt, answeredAt }: Customers, forTeam: boolean): Trouble {
-  const seen = workerSeenAt ? `It was last seen ${ago(workerSeenAt, answeredAt)}. ` : '';
-  const what = 'Nothing is sent until notify-worker runs again.';
+  const seen = workerSeenAt && ago(workerSeenAt, answeredAt);
+  if (!forTeam) {
+    return {
+      title: 'notify has stopped sending',
+      text: `${seen ? `It stopped ${seen}. ` : ''}Nothing is sent until it runs again. Tell notify's team.`,
+      repair: null,
+    };
+  }
   return {
     title: 'The worker does not answer',
-    text: `${seen}${what} ${forTeam ? 'Look in its log.' : "Only notify's team can repair that."}`,
+    text: `${seen ? `It was last seen ${seen}. ` : ''}Nothing is sent until notify-worker runs again. Look in its log.`,
     repair: null,
   };
 }
 
+// Before the first worker reported.
+export const workerNeverSeen = (forTeam: boolean): string =>
+  forTeam
+    ? 'notify-worker has not reported yet. It sends everything, and reports as soon as it runs.'
+    : 'notify has not started sending yet. Here you see how it goes as soon as it has.';
+
+// When a test has no result in time.
+export const noTestResult = (reader: Reader): string =>
+  reader === 'team'
+    ? "The worker does not answer. The test may still arrive. If it doesn't, look in notify-worker's log."
+    : "notify can't say yet how the test went. It may still arrive. If it doesn't, tell notify's team.";
+
 const isBroken = ({ state }: AccountView): boolean => state === 'failing' || state === 'unreadable';
 
 // What is wrong with an account and what to do, or null.
-export function accountTrouble({ provider, state, smtp, failure }: AccountView): string | null {
-  if (state === 'failing') return failureText(failure);
+export function accountTrouble({ provider, state, smtp, failure }: AccountView, reader: Reader): string | null {
+  if (state === 'failing') return failureText(failure, reader);
   if (state !== 'unreadable') return null;
-  if (provider === 'smtp' && !smtp) return "What is saved can't be read. Enter everything again.";
-  return failureMeaning('unreadable');
+  // A viewer is never told the settings, so there it means nothing.
+  const isDamaged = provider === 'smtp' && !smtp && reader !== 'viewer';
+  return failureMeaning(isDamaged ? 'unreadable-settings' : 'unreadable', reader);
 }
 
 const LOGIN_REFUSED = ['mail-login-refused', 'AUTHENTICATION_ERROR', 'UNAUTHORIZED'];
@@ -105,6 +127,9 @@ function repairOf({ provider, state, smtp, failure }: AccountView): string {
   // Expo's other failures are its own or the app's, not the token's.
   return provider === 'smtp' ? 'Check the mail server' : 'Open the account';
 }
+
+// The link back to the list. A customer's people don't see all of them.
+export const listName = ({ owner }: MeView): string => (owner ? 'All customers' : 'Your customers');
 
 // ---- Accounts ----
 
@@ -123,13 +148,14 @@ export const useOf = ({ usedBy }: AccountView): string =>
   usedBy.length ? `used by ${inWords(usedBy)}` : 'no app uses it';
 
 // Where it sends, for which apps, and how that goes.
-export function accountDetail(account: AccountView, worker: Worker): string {
+export function accountDetail(account: AccountView, worker: Worker, reader: Reader): string {
   const { channel, state, smtp, lastSuccessAt } = account;
   // A server's name is written as it is, also at the start.
   const what = smtp ? `${smtp.host}, ${useOf(account)}.` : `${capital(useOf(account))}.`;
   if (worker === 'never seen') return what;
   const last = lastSuccessAt && `Last ${channel === 'email' ? 'sent' : 'accepted'} ${when(lastSuccessAt)}.`;
-  const how = state === 'untested' ? 'Nothing was sent or tested since it was saved.' : accountTrouble(account) || last;
+  const how =
+    state === 'untested' ? 'Nothing was sent or tested since it was saved.' : accountTrouble(account, reader) || last;
   return [what, how].filter(Boolean).join(' ');
 }
 
@@ -138,7 +164,7 @@ export function accountDetail(account: AccountView, worker: Worker): string {
 export const ROLES: Record<MemberRole, { name: string; about: string }> = {
   manager: {
     name: 'Can change settings',
-    about: 'Adds, tests and changes accounts, chooses which app sends with which, and looks after the people.',
+    about: 'Adds, tests and changes accounts, chooses which account each app sends with, and looks after the people.',
   },
   viewer: { name: 'Can only look', about: 'Sees the same page without its buttons, and not how an account logs in.' },
 };
@@ -153,7 +179,8 @@ export function whyNoAddress({ email, seenAt }: PersonView): string | null {
 }
 
 // For the last one who can change settings, when that is the reader.
-export const LAST_ONE = 'Nobody else can. Let someone else do it too before you change or remove this.';
+export const LAST_ONE =
+  'You are the only one who can change settings. Let someone else do it too before you leave or only look.';
 
 // ---- The history ----
 
@@ -248,8 +275,8 @@ export function ago(iso: string, now: Date): string {
 }
 
 // Since when it fails, and what that means.
-export function failureText(failure: AccountView['failure']): string {
+export function failureText(failure: AccountView['failure'], reader: Reader): string {
   if (!failure) return '';
   const since = when(failure.since).replace('today at ', '');
-  return `Since ${since}. ${failureMeaning(failure.code)}`;
+  return `Since ${since}. ${failureMeaning(failure.code, reader)}`;
 }

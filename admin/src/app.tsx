@@ -125,7 +125,7 @@ function OnNoList({ id }: { id: string }) {
   return (
     <div className="headline">
       <PageTitle page="No access" ref={heading}>
-        You are not on any customer's list yet
+        You are not on any customer's list
       </PageTitle>
       <p>
         Your login works. Send this id to whoever gave you this address, so that they can add you. The page opens by
