@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { PUSH_REST_SECONDS } from '../channel-status/rest.js';
 import type { PushConfig } from '../config.js';
 
 // Expo's push service, which hands messages to Google (FCM) and Apple
@@ -43,6 +44,11 @@ export class ExpoError extends Error {
 
   get retry(): boolean {
     return this.status === null || this.status === 429 || this.status >= 500;
+  }
+
+  // Undefined when the same request can't work later either.
+  get restAtMostSeconds(): number | undefined {
+    return this.retry ? PUSH_REST_SECONDS : undefined;
   }
 
   // A 400 is about what is in the request, any other about the channel.

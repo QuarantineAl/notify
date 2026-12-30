@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import type { JobWithMetadata, PgBoss } from 'pg-boss';
+import type { JobWithMetadata } from 'pg-boss';
 import { BellStatus } from '../channel-status/bell-status.service.js';
 import { PushQueue } from '../channels/push-queue.js';
 import { errorText } from '../common/error-text.js';
@@ -8,7 +8,7 @@ import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { notifications } from '../db/schema.js';
-import { BOSS, FAN_OUT, ONE_BY_ONE } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, FAN_OUT, ONE_PER_CUSTOMER } from '../jobs/jobs.module.js';
 import { BATCH, type FanOutJob } from './fan-out.js';
 
 // Works fan-out jobs (ROLE worker or all).
@@ -18,13 +18,13 @@ export class FanOutWorker implements OnApplicationBootstrap {
 
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly pushes: PushQueue,
     private readonly bell: BellStatus,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const options = { ...ONE_BY_ONE, includeMetadata: true } as const;
+    const options = { ...ONE_PER_CUSTOMER, includeMetadata: true } as const;
     await this.boss.work(FAN_OUT, options, async (jobs: JobWithMetadata<FanOutJob>[]) => {
       for (const job of jobs) await this.work(job);
     });

@@ -1,16 +1,17 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { AccountsService, type SenderState } from '../accounts/accounts.service.js';
 import { AccountStatus } from '../channel-status/account-status.service.js';
+import { AccountResting } from '../channel-status/rest.js';
 import { failureOf } from '../common/failures.js';
 import { and, eq, gt, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
-import type { Job, PgBoss } from 'pg-boss';
+import type { Job } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
 import { pickLocale, render, type TemplatesByLocale } from '../apps/templates.js';
 import type { Config, PushConfig } from '../config.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { deliveries, devices, notifications } from '../db/schema.js';
-import { BOSS, ONE_BY_ONE, PUSH, PUSH_DEAD, PUSH_RECEIPTS } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, ONE_PER_CUSTOMER, PUSH, PUSH_DEAD, PUSH_RECEIPTS } from '../jobs/jobs.module.js';
 import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import {
@@ -58,7 +59,7 @@ export class PushWorker implements OnApplicationBootstrap {
   constructor(
     @Inject(CONFIG) config: Config,
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly apps: AppsService,
     private readonly accounts: AccountsService,
     private readonly status: AccountStatus,
@@ -70,7 +71,7 @@ export class PushWorker implements OnApplicationBootstrap {
     await this.boss.work<PushJob>(PUSH_DEAD, async (jobs: Job<PushJob>[]) => {
       for (const job of jobs) await this.giveUp(job.data);
     });
-    await this.boss.work<PushJob>(PUSH, ONE_BY_ONE, async (jobs: Job<PushJob>[]) => {
+    await this.boss.work<PushJob>(PUSH, ONE_PER_CUSTOMER, async (jobs: Job<PushJob>[]) => {
       for (const job of jobs) await orWarn(this.logger, `Push job ${job.id}`, () => this.send(job.data));
     });
     await this.boss.schedule(PUSH_RECEIPTS, '*/5 * * * *', null, { tz: 'UTC' });
@@ -99,7 +100,14 @@ export class PushWorker implements OnApplicationBootstrap {
   async send(job: PushJob): Promise<void> {
     const waiting = and(inArray(deliveries.id, job.deliveryIds), eq(deliveries.status, 'pending'));
     const sender = senderOf(await this.accounts.pushFor(job.app));
-    if (sender) await this.sendWaiting(sender, job, waiting);
+    if (sender) {
+      const restReason = await this.status.restReason(sender.accountId, sender.settingsAt);
+      if (restReason) {
+        await this.saveReason(waiting, restReason);
+        throw new AccountResting(sender.accountId, restReason);
+      }
+      await this.sendWaiting(sender, job, waiting);
+    }
     // Whatever still waits is not to be sent: all of it when the app's
     // pushes were switched off since.
     await this.database.db
@@ -154,16 +162,18 @@ export class PushWorker implements OnApplicationBootstrap {
     try {
       await this.deliver(sender, job.app, messages);
     } catch (error) {
-      // What still waits is tried again. Until then, and if it never works,
-      // the first reason is why.
-      if (error instanceof ExpoError) {
-        await this.database.db
-          .update(deliveries)
-          .set({ error: sql`coalesce(${deliveries.error}, ${error.code})`, updatedAt: sql`now()` })
-          .where(waiting);
-      }
+      if (error instanceof ExpoError) await this.saveReason(waiting, error.code);
       throw error;
     }
+  }
+
+  // Why they did not go out. What still waits is tried again. Until then, and
+  // if it never works, the first reason is why.
+  private async saveReason(waiting: SQL | undefined, code: string): Promise<void> {
+    await this.database.db
+      .update(deliveries)
+      .set({ error: code, updatedAt: sql`now()` })
+      .where(and(waiting, isNull(deliveries.error)));
   }
 
   // Each answer is saved before the next request, so a retry sends only what
@@ -175,7 +185,7 @@ export class PushWorker implements OnApplicationBootstrap {
       tickets = await sender.expo.send(messages);
     } catch (error) {
       if (!(error instanceof ExpoError)) throw error;
-      if (error.channelDown) await this.status.failed(sender.accountId, sender.settingsAt, error.code);
+      if (error.channelDown) await this.status.failed(sender.accountId, sender.settingsAt, error.code, error);
       if (error.retry) throw error;
       // One bad token (of another Expo project, say) makes Expo refuse
       // everybody's message. Halving finds it, and the others go out.
@@ -205,7 +215,8 @@ export class PushWorker implements OnApplicationBootstrap {
   // Expo knows after about 15 minutes what Google and Apple said, and forgets
   // it after a day. Each account is asked for what was sent with it, whatever
   // its apps send with now. One without a receipt is asked about again next
-  // time, and so are all of an account whose secret can't be opened.
+  // time, and so are all of an account that rests or whose secret can't be
+  // opened.
   async checkReceipts(): Promise<void> {
     const due = await this.database.db.selectDistinct({ id: deliveries.accountId }).from(deliveries).where(RECEIPT_DUE);
     await forEach(
@@ -214,7 +225,8 @@ export class PushWorker implements OnApplicationBootstrap {
       (id) => `Reading the receipts of account ${id}`,
       async (id) => {
         const sender = senderOf(await this.accounts.pushOf(id));
-        if (sender) await this.checkReceiptsOf(sender);
+        if (!sender || (await this.status.restReason(id, sender.settingsAt))) return;
+        await this.checkReceiptsOf(sender);
       },
     );
   }
@@ -261,7 +273,7 @@ export class PushWorker implements OnApplicationBootstrap {
       return await expo.receipts(tickets);
     } catch (error) {
       if (error instanceof ExpoError && error.channelDown) {
-        await this.status.failed(accountId, settingsAt, error.code);
+        await this.status.failed(accountId, settingsAt, error.code, error);
       }
       throw error;
     }

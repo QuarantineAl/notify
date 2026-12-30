@@ -1,9 +1,8 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import type { PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
-import { BOSS, COUNT_DAYS } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, COUNT_DAYS } from '../jobs/jobs.module.js';
 import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { countDays } from './count.js';
@@ -16,7 +15,7 @@ export class CountWorker implements OnApplicationBootstrap {
 
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly apps: AppsService,
   ) {}
 

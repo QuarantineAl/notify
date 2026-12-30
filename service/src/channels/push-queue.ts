@@ -1,9 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import type { PgBoss } from 'pg-boss';
 import { AccountsService } from '../accounts/accounts.service.js';
 import type { Tx } from '../db/database.js';
-import { BOSS, DONE_JOB_SECONDS, PUSH } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, DONE_JOB_SECONDS, PUSH } from '../jobs/jobs.module.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
 import { MAX_MESSAGES } from './expo.js';
 
@@ -21,7 +20,7 @@ export type PushedEvent = Omit<PushJob, 'deliveryIds'> & { eventId: string; tena
 @Injectable()
 export class PushQueue {
   constructor(
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly accounts: AccountsService,
   ) {}
 
@@ -33,7 +32,9 @@ export class PushQueue {
     if (!recipients.length) return;
     // On this transaction's connection: waiting for a second one while
     // holding the first could use up the pool.
-    if ((await this.accounts.pushFor(event.app, db)).state !== 'on') return;
+    const push = await this.accounts.pushFor(event.app, db);
+    if (push.state !== 'on') return;
+    const group = { id: push.sender.customerId };
     const { eventId, app, tenant, type, href, params } = event;
     const people = sql.join(
       recipients.map((recipient) => sql`${recipient}`),
@@ -56,7 +57,7 @@ export class PushQueue {
         params,
         deliveryIds: rows.slice(start, start + MAX_MESSAGES).map((row) => row.id),
       };
-      await this.boss.send(PUSH, job, { db: executor, deleteAfterSeconds: DONE_JOB_SECONDS });
+      await this.boss.send(PUSH, job, { db: executor, group, deleteAfterSeconds: DONE_JOB_SECONDS });
     }
   }
 }

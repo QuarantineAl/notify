@@ -195,6 +195,9 @@ export class FakeExpo {
   readonly poison = new Set<string>();
   // Ticket id → receipt. An accepted message has none until a test adds it.
   readonly receipts = new Map<string, Record<string, unknown>>();
+  // Requests with these access tokens wait here for answerAll().
+  readonly silentFor = new Set<string>();
+  readonly unanswered: (() => void)[] = [];
   url = '';
   private server: Server | null = null;
 
@@ -203,13 +206,23 @@ export class FakeExpo {
       let body = '';
       request.on('data', (chunk: Buffer) => (body += chunk.toString()));
       request.on('end', () => {
-        const [status, answer] = this.answer(request.url ?? '', request.headers.authorization, JSON.parse(body));
-        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+        const { authorization } = request.headers;
+        const say = () => {
+          const [status, answer] = this.answer(request.url ?? '', authorization, JSON.parse(body));
+          response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+        };
+        if (this.silentFor.has(authorization?.replace('Bearer ', '') ?? '')) this.unanswered.push(say);
+        else say();
       });
     });
     await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
     this.url = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
     return this;
+  }
+
+  answerAll(): void {
+    this.silentFor.clear();
+    for (const say of this.unanswered.splice(0)) say();
   }
 
   sentTo(token: string): Record<string, any>[] {
@@ -264,13 +277,15 @@ export class FakeSmtp {
   login: { user: string; password: string } | null = null;
   // How long it takes for each answer.
   slowMs = 0;
+  // Greets, and then says nothing any more.
+  silent = false;
   port = 0;
   private server: TcpServer | null = null;
   private readonly sockets = new Set<Socket>();
 
-  async start(): Promise<this> {
+  async start(port = 0): Promise<this> {
     this.server = createTcpServer((socket) => this.talk(socket));
-    await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => this.server!.listen(port, '127.0.0.1', resolve));
     this.port = (this.server!.address() as AddressInfo).port;
     return this;
   }
@@ -279,8 +294,17 @@ export class FakeSmtp {
     return this.mails.filter((mail) => mail.to === address);
   }
 
-  async stop(): Promise<void> {
+  // How many talk to it now.
+  get open(): number {
+    return this.sockets.size;
+  }
+
+  hangUp(): void {
     for (const socket of this.sockets) socket.destroy();
+  }
+
+  async stop(): Promise<void> {
+    this.hangUp();
     await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
   }
 
@@ -294,6 +318,7 @@ export class FakeSmtp {
     let source: string[] | null = null;
     let rest = '';
     const read = (line: string) => {
+      if (this.silent) return;
       if (source) {
         if (line !== '.') {
           source.push(line.startsWith('..') ? line.slice(1) : line);
@@ -522,6 +547,9 @@ export async function eventually<T>(check: () => Promise<T | undefined | false>,
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+// For what is asked again before the account's rest is over.
+export const END_RESTS = 'update account_status set rest_until = null';
 
 // Types most tests use.
 export const WISHORA_TYPES = {

@@ -23,6 +23,7 @@ import { BOSS, FAN_OUT } from '../src/jobs/jobs.module.js';
 import {
   accountsOf,
   call,
+  END_RESTS,
   eventually,
   FakeExpo,
   FakeSmtp,
@@ -177,7 +178,9 @@ describe('how the accounts, the bells and the worker are doing', () => {
         state: 'failing',
         failure: { code: 'mail-login-refused', since: expect.any(String) },
       });
+      await rows(END_RESTS);
       await expect(email()).rejects.toThrow('mail server');
+      await rows(END_RESTS);
       await expect(email()).rejects.toThrow('mail server');
       expect(await account('email')).toEqual(first);
 
@@ -222,6 +225,7 @@ describe('how the accounts, the bells and the worker are doing', () => {
         await rows('alter table account_status_away rename to account_status');
       }
       expect(await rows('select status from digests where id = $1', [id])).toEqual([{ status: 'sent' }]);
+      expect(logged).toHaveBeenCalledWith(expect.stringMatching(/^Whether account .* rests could not be read/));
       expect(logged).toHaveBeenCalledWith(expect.stringMatching(/^That account .* works could not be saved/));
     });
   });
@@ -444,6 +448,59 @@ describe('how the accounts, the bells and the worker are doing', () => {
         last_failure_at: null,
         failure_code: null,
         failing_since: null,
+      });
+    });
+
+    describe('its rest', () => {
+      const MAX = { restAtMostSeconds: 900 };
+      const fail = (minute: number, limits = MAX) => status.failed(id, at(minute), 'mail-unreachable', limits);
+      const seconds = async () =>
+        (await rows('select extract(epoch from rest_until - last_failure_at)::int as s from account_status'))[0].s;
+
+      it.each([
+        ['at least 30 seconds', '1 second', 30],
+        ['as long as it has been failing', '5 minutes', 300],
+        ['at most the number given', '1 day', 900],
+      ])('is %s', async (_what, failingFor, expected) => {
+        await fail(1);
+        expect(await seconds()).toBe(30);
+        await rows('update account_status set failing_since = now() - $1::interval', [failingFor]);
+        await fail(1);
+        expect(Math.abs((await seconds()) - expected)).toBeLessThanOrEqual(5);
+      });
+
+      it('is only for the settings that failed', async () => {
+        await fail(2);
+        expect(await status.restReason(id, at(2))).toBe('mail-unreachable');
+        expect(await status.restReason(id, at(3))).toBeNull();
+        expect(await status.restReason(id, at(1))).toBeNull();
+      });
+
+      it('is never set or ended by a result of older settings', async () => {
+        await fail(2);
+        const resting = await row();
+        await status.worked(id, at(1));
+        await status.failed(id, at(1), 'mail-refused');
+        await fail(1);
+        expect(await row()).toEqual(resting);
+        await status.worked(id, at(2));
+        await fail(1);
+        expect(await row()).toMatchObject({ rest_until: null });
+      });
+
+      it('starts afresh with newer settings', async () => {
+        await fail(2);
+        await rows(`update account_status set failing_since = now() - interval '1 day'`);
+        await fail(3);
+        expect(await seconds()).toBe(30);
+        await status.worked(id, at(4));
+        expect(await row()).toMatchObject({ rest_until: null });
+      });
+
+      it('ends when the server answers, also with a refusal', async () => {
+        await fail(2);
+        await status.failed(id, at(2), 'mail-refused');
+        expect(await row()).toMatchObject({ failure_code: 'mail-refused', rest_until: null });
       });
     });
 

@@ -1,5 +1,5 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
-import { PgBoss } from 'pg-boss';
+import { PgBoss, type SendOptions } from 'pg-boss';
 import { type Config, works } from '../config.js';
 import { connectionOptions } from '../db/database.js';
 
@@ -22,11 +22,24 @@ export const COUNT_DAYS = 'count-days';
 // would keep it for a week).
 export const DONE_JOB_SECONDS = 3_600;
 
+// pg-boss for everybody else. A job that is sent names its customer, because
+// ONE_PER_CUSTOMER doesn't limit one without a group.
+export type Boss = Pick<PgBoss, 'work' | 'schedule' | 'findJobs'> & {
+  send(
+    queue: typeof FAN_OUT | typeof PUSH | typeof DIGEST | typeof CHANNEL_TEST,
+    job: object,
+    options: SendOptions & { group: { id: string } },
+  ): Promise<string | null>;
+};
+
 // How the worker takes jobs that people wait for.
-export const ONE_BY_ONE = {
+export const ONE_PER_CUSTOMER = {
   // One job at a time, so a failing one retries alone.
   batchSize: 1,
-  localConcurrency: 2,
+  // Four customers at once, but only one job of each, counted over all
+  // workers: whoever has trouble holds up only themselves.
+  localConcurrency: 4,
+  groupConcurrency: 1,
   // Sending a job wakes the worker (useListenNotify); after a job it
   // fetches again at once until the queue is empty, instead of waiting
   // for the next poll. The polls only back that up.
@@ -85,7 +98,7 @@ export class JobsModule {
               notify: true,
             });
             await boss.createQueue(PUSH_DEAD, { deleteAfterSeconds: DONE_JOB_SECONDS });
-            // About three minutes of retries: a push that comes much later
+            // Three to five minutes of retries: a push that comes much later
             // is only noise.
             await boss.createQueue(PUSH, {
               retryLimit: 5,

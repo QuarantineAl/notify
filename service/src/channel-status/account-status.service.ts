@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service.js';
+import { errorText } from '../common/error-text.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { accountStatus } from '../db/schema.js';
@@ -8,6 +9,8 @@ import { onFailure, onSuccess, orLog } from './results.js';
 
 // For a row without results: older than any account's settings.
 const NEVER = new Date(0);
+
+const REST_AT_LEAST_SECONDS = 30;
 
 const IS_NEWER = sql`excluded.settings_at > ${accountStatus.settingsAt}`;
 const NOT_OLDER = sql`excluded.settings_at >= ${accountStatus.settingsAt}`;
@@ -32,27 +35,69 @@ export class AccountStatus {
           .values({ accountId, settingsAt, lastSuccessAt: sql`now()` })
           .onConflictDoUpdate({
             target: accountStatus.accountId,
-            set: { ...set, settingsAt: sql`excluded.settings_at` },
+            set: { ...set, settingsAt: sql`excluded.settings_at`, restUntil: null },
             setWhere: and(NOT_OLDER, setWhere),
           }),
       ),
     );
   }
 
-  // Only for what stops the whole account: the caller decides that.
-  async failed(accountId: string, settingsAt: Date, code: string): Promise<void> {
+  // Only for what stops the whole account: the caller decides that. With
+  // `restAtMostSeconds` it then rests for as long as it has been failing, but
+  // not longer than that. Without, it answered, so a rest it had is over.
+  async failed(
+    accountId: string,
+    settingsAt: Date,
+    code: string,
+    { restAtMostSeconds }: { restAtMostSeconds?: number } = {},
+  ): Promise<void> {
+    const restUntil = (failingSince: SQL) =>
+      restAtMostSeconds === undefined
+        ? null
+        : sql`now() + least(make_interval(secs => ${restAtMostSeconds}),
+            greatest(make_interval(secs => ${REST_AT_LEAST_SECONDS}), now() - ${failingSince}))`;
+    const set = onFailure(accountStatus, IS_NEWER);
     await orLog(this.logger, `That account ${accountId} fails`, () =>
       this.ifKept(accountId, (db) =>
         db
           .insert(accountStatus)
-          .values({ accountId, settingsAt, lastFailureAt: sql`now()`, failureCode: code, failingSince: sql`now()` })
+          .values({
+            accountId,
+            settingsAt,
+            lastFailureAt: sql`now()`,
+            failureCode: code,
+            failingSince: sql`now()`,
+            restUntil: restUntil(sql`now()`),
+          })
           .onConflictDoUpdate({
             target: accountStatus.accountId,
-            set: { ...onFailure(accountStatus, IS_NEWER), settingsAt: sql`excluded.settings_at` },
+            set: { ...set, settingsAt: sql`excluded.settings_at`, restUntil: restUntil(set.failingSince) },
             setWhere: NOT_OLDER,
           }),
       ),
     );
+  }
+
+  // Why the account rests now, or null when it can be asked. A rest is only
+  // for the settings that failed. Null also when that can't be read: it is
+  // never worth failing what is sent.
+  async restReason(accountId: string, settingsAt: Date): Promise<string | null> {
+    try {
+      const [resting] = await this.database.db
+        .select({ code: accountStatus.failureCode })
+        .from(accountStatus)
+        .where(
+          and(
+            eq(accountStatus.accountId, accountId),
+            eq(accountStatus.settingsAt, settingsAt),
+            gt(accountStatus.restUntil, sql`now()`),
+          ),
+        );
+      return resting?.code ?? null;
+    } catch (error) {
+      this.logger.error(`Whether account ${accountId} rests could not be read: ${errorText(error)}`);
+      return null;
+    }
   }
 
   // Says which secrets the worker can't open, and takes it back once it can:

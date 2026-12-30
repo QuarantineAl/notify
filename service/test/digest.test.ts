@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type AddressInfo, createServer, type Socket } from 'node:net';
+import { type AddressInfo, createServer } from 'node:net';
 import { Logger } from '@nestjs/common';
 import pg from 'pg';
 import type { PgBoss } from 'pg-boss';
@@ -13,6 +13,7 @@ import {
   accountsOf,
   AppKey,
   call,
+  END_RESTS,
   eventually,
   FakeSmtp,
   type Harness,
@@ -653,6 +654,7 @@ describe('while emails are off', () => {
       smtp.login = MAIL_LOGIN;
     }
     expect(await digests()).toEqual([{ id, status: 'pending', error: 'mail-refused' }]);
+    await rows(END_RESTS);
     await worker.send(id);
     expect(await digests()).toEqual([{ id, status: 'sent', error: null }]);
   });
@@ -670,6 +672,7 @@ describe('while emails are off', () => {
 });
 
 describe('the mail server’s answers', () => {
+  const TIMES = { answerMs: 5_000, totalMs: 10_000 };
   let server: FakeSmtp;
   const mail = { id: 'm1', fromName: 'notify', to: 'ana@example.test', subject: 'S', text: 'T', html: '<p>T</p>' };
   const config = (port: number): EmailConfig => ({
@@ -700,12 +703,12 @@ describe('the mail server’s answers', () => {
     ['451 try later', 'mail-refused'],
   ])('"%s" is %s', async (answer, code) => {
     server.refusals.push(answer);
-    expect(await failure(new Smtp(config(server.port), PUBLIC_URL).send(mail))).toMatchObject({ code });
+    expect(await failure(new Smtp(config(server.port), PUBLIC_URL, TIMES).send(mail))).toMatchObject({ code });
   });
 
   it('a wrong password is mail-login-refused', async () => {
     server.login = { ...MAIL_LOGIN, password: 'another' };
-    const error = await failure(new Smtp(config(server.port), PUBLIC_URL).send(mail));
+    const error = await failure(new Smtp(config(server.port), PUBLIC_URL, TIMES).send(mail));
     expect(error).toMatchObject({ code: 'mail-login-refused' });
     expect(error.message).toContain('EAUTH, 535');
   });
@@ -713,7 +716,9 @@ describe('the mail server’s answers', () => {
   it('nobody there is mail-unreachable', async () => {
     const { port } = server;
     await server.stop();
-    expect(await failure(new Smtp(config(port), PUBLIC_URL).send(mail))).toMatchObject({ code: 'mail-unreachable' });
+    expect(await failure(new Smtp(config(port), PUBLIC_URL, TIMES).send(mail))).toMatchObject({
+      code: 'mail-unreachable',
+    });
   });
 
   it.each([
@@ -723,7 +728,7 @@ describe('the mail server’s answers', () => {
     const other = createServer((socket) => socket.on('error', () => {}).end(greeting));
     await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
     try {
-      const smtp = new Smtp(config((other.address() as AddressInfo).port), PUBLIC_URL);
+      const smtp = new Smtp(config((other.address() as AddressInfo).port), PUBLIC_URL, TIMES);
       expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });
     } finally {
       other.close();
@@ -731,32 +736,24 @@ describe('the mail server’s answers', () => {
   });
 
   it('a server without the encryption asked for is mail-unreachable', async () => {
-    const smtp = new Smtp({ ...config(server.port), security: 'starttls' }, PUBLIC_URL);
+    const smtp = new Smtp({ ...config(server.port), security: 'starttls' }, PUBLIC_URL, TIMES);
     expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });
     expect(server.mails).toEqual([]);
   });
 
-  it('silence is mail-unreachable once the time to answer is over', async () => {
-    const sockets: Socket[] = [];
-    const silent = createServer((socket) => {
-      sockets.push(socket);
-      socket.on('error', () => {}).write('220 fake\r\n');
-      socket.on('data', (chunk) => {
-        if (!chunk.toString().startsWith('MAIL')) socket.write('250 ok\r\n');
-      });
-    });
-    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
-    try {
-      const smtp = new Smtp(config((silent.address() as AddressInfo).port), PUBLIC_URL, 200);
-      expect(await failure(smtp.send(mail))).toMatchObject({ code: 'mail-unreachable' });
-    } finally {
-      for (const socket of sockets) socket.destroy();
-      silent.close();
-    }
+  it.each([
+    ['is given up after the time to answer', { ...TIMES, answerMs: 200 }],
+    ['is given up after the total time', { ...TIMES, totalMs: 200 }],
+  ])('a mail server that never answers %s, and the connection is closed', async (_when, times) => {
+    server.silent = true;
+    const sending = failure(new Smtp(config(server.port), PUBLIC_URL, times).send(mail));
+    await eventually(async () => server.open === 1);
+    expect(await sending).toMatchObject({ code: 'mail-unreachable' });
+    await eventually(async () => server.open === 0);
   });
 
   it('a mail without an unsubscribe link has no headers for one', async () => {
-    await new Smtp(config(server.port), PUBLIC_URL).send(mail);
+    await new Smtp(config(server.port), PUBLIC_URL, TIMES).send(mail);
     expect(server.mails[0]!.source).toContain('Subject: S');
     expect(server.mails[0]!.source).not.toContain('List-Unsubscribe');
   });

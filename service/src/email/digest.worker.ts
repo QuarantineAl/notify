@@ -1,20 +1,29 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { and, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
-import type { Job, PgBoss } from 'pg-boss';
+import type { Job } from 'pg-boss';
 import { AccountsService } from '../accounts/accounts.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { pickLocale, render } from '../apps/templates.js';
 import { AccountStatus } from '../channel-status/account-status.service.js';
+import { AccountResting } from '../channel-status/rest.js';
 import type { Config } from '../config.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { digests, emailAddresses, notifications } from '../db/schema.js';
-import { BOSS, DIGEST, DIGEST_DEAD, DIGEST_SWEEP, DONE_JOB_SECONDS, ONE_BY_ONE } from '../jobs/jobs.module.js';
+import {
+  BOSS,
+  type Boss,
+  DIGEST,
+  DIGEST_DEAD,
+  DIGEST_SWEEP,
+  DONE_JOB_SECONDS,
+  ONE_PER_CUSTOMER,
+} from '../jobs/jobs.module.js';
 import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
 import { type DigestLine, digestTexts, writeDigest } from './digest.js';
-import { Smtp, SmtpError } from './smtp.js';
+import { type MailTimes, Smtp, SmtpError } from './smtp.js';
 import { unsubscribeToken } from './unsubscribe-token.js';
 
 // Tuned with real use (design, Decided 4).
@@ -24,6 +33,7 @@ const EVERY_HOURS = 24;
 const STALE_DAYS = 7;
 const MAX_LINES = 20;
 const BATCH = 500;
+const MAIL_TIMES: MailTimes = { answerMs: 45_000, totalMs: 60_000 };
 
 interface DigestJob {
   digestId: string;
@@ -42,7 +52,7 @@ export class DigestWorker implements OnApplicationBootstrap {
   constructor(
     @Inject(CONFIG) config: Config,
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly apps: AppsService,
     private readonly accounts: AccountsService,
     private readonly status: AccountStatus,
@@ -55,7 +65,7 @@ export class DigestWorker implements OnApplicationBootstrap {
     await this.boss.work<DigestJob>(DIGEST_DEAD, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await this.giveUp(data.digestId);
     });
-    await this.boss.work<DigestJob>(DIGEST, ONE_BY_ONE, async (jobs: Job<DigestJob>[]) => {
+    await this.boss.work<DigestJob>(DIGEST, ONE_PER_CUSTOMER, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await orWarn(this.logger, `Digest ${data.digestId}`, () => this.send(data.digestId));
     });
     await this.boss.schedule(DIGEST_SWEEP, '*/15 * * * *', null, { tz: 'UTC' });
@@ -71,14 +81,15 @@ export class DigestWorker implements OnApplicationBootstrap {
       await this.apps.list(),
       ({ app }) => `Looking for digests of ${app}`,
       async ({ app }) => {
-        if ((await this.accounts.mailFor(app)).state === 'on') await this.sweepApp(app);
+        const mail = await this.accounts.mailFor(app);
+        if (mail.state === 'on') await this.sweepApp(app, mail.sender.customerId);
       },
     );
   }
 
   // Marking a person and queueing are one transaction, and the mark is
   // checked again under the row's lock: two sweeps make one digest.
-  private async sweepApp(app: string): Promise<void> {
+  private async sweepApp(app: string, customerId: string): Promise<void> {
     for (;;) {
       const made = await this.database.transaction(async ({ db, sql: executor }) => {
         const { rows } = (await db.execute(sql`
@@ -108,7 +119,11 @@ export class DigestWorker implements OnApplicationBootstrap {
           returning id`)) as unknown as { rows: { id: string }[] };
         for (const { id } of rows) {
           const job: DigestJob = { digestId: id };
-          await this.boss.send(DIGEST, job, { db: executor, deleteAfterSeconds: DONE_JOB_SECONDS });
+          await this.boss.send(DIGEST, job, {
+            db: executor,
+            group: { id: customerId },
+            deleteAfterSeconds: DONE_JOB_SECONDS,
+          });
         }
         return rows.length;
       });
@@ -132,6 +147,11 @@ export class DigestWorker implements OnApplicationBootstrap {
     // Switched off since the sweep.
     if (mail.state !== 'on') return this.endUnsaid(digestId, 'skipped');
     const { accountId, settingsAt, value: account } = mail.sender;
+    const restReason = await this.status.restReason(accountId, settingsAt);
+    if (restReason) {
+      await this.saveReason(digestId, restReason);
+      throw new AccountResting(accountId, restReason);
+    }
     const [address] = await db
       .select({ email: emailAddresses.email, locale: emailAddresses.locale })
       .from(emailAddresses)
@@ -146,7 +166,7 @@ export class DigestWorker implements OnApplicationBootstrap {
     const token = unsubscribeToken({ app, tenant, sub: recipient }, this.unsubscribeSecret);
     const unsubscribeUrl = `${this.publicUrl}/v1/unsubscribe?t=${token}`;
     try {
-      await new Smtp(account, this.publicUrl).send({
+      await new Smtp(account, this.publicUrl, MAIL_TIMES).send({
         id: digestId,
         fromName: email.name,
         to: address.email,
@@ -156,13 +176,8 @@ export class DigestWorker implements OnApplicationBootstrap {
     } catch (error) {
       if (!(error instanceof SmtpError)) throw error;
       if (error.channelDown) {
-        // It is tried again. Until then, and if it never works, the first
-        // reason is why.
-        await db
-          .update(digests)
-          .set({ error: sql`coalesce(${digests.error}, ${error.code})`, updatedAt: sql`now()` })
-          .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
-        await this.status.failed(accountId, settingsAt, error.code);
+        await this.saveReason(digestId, error.code);
+        await this.status.failed(accountId, settingsAt, error.code, error);
         throw error;
       }
       // Writing to it every day would make us look like spam. It is learned
@@ -182,6 +197,15 @@ export class DigestWorker implements OnApplicationBootstrap {
     }
     await this.save(digestId, 'sent');
     await this.status.worked(accountId, settingsAt);
+  }
+
+  // Why it did not go out. It is tried again. Until then, and if it never
+  // works, the first reason is why.
+  private async saveReason(id: string, code: string): Promise<void> {
+    await this.database.db
+      .update(digests)
+      .set({ error: code, updatedAt: sql`now()` })
+      .where(and(eq(digests.id, id), eq(digests.status, 'pending'), isNull(digests.error)));
   }
 
   // The newest unread ones of this digest, as the bell shows them.

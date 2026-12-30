@@ -11,6 +11,7 @@ import {
   accountsOf,
   AppKey,
   call,
+  END_RESTS,
   eventually,
   FakeExpo,
   type Harness,
@@ -85,8 +86,9 @@ describe('phone push', () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     expo.failures.length = 0;
+    await database.query(END_RESTS);
   });
 
   afterAll(async () => {
@@ -237,6 +239,7 @@ describe('phone push', () => {
     expo.failures.push({ status, code: 'TRY_LATER' });
     await expect(worker().send(job)).rejects.toThrow(/Expo/);
     expect((await delivery(name)).status).toBe('pending');
+    await database.query(END_RESTS);
     await worker().send(job);
     await worker().send(job);
     expect(await delivery(name)).toMatchObject({ status: 'sent' });
@@ -314,6 +317,7 @@ describe('phone push', () => {
     }
     // Meanwhile this one has no phone any more: it isn't a failure.
     await database.query(`delete from devices where recipient = 'trying-2'`);
+    await database.query(END_RESTS);
     await worker().send(job);
     expect(await delivery('trying-1')).toMatchObject({ status: 'sent', error: null });
     expect(await delivery('trying-2')).toMatchObject({ status: 'skipped', error: null });
@@ -324,6 +328,7 @@ describe('phone push', () => {
     const job = await waiting(['first-reason']);
     expo.failures.push({ status: 503, code: 'DOWN' }, { status: 429, code: 'TOO_MANY_REQUESTS' });
     await expect(worker().send(job)).rejects.toThrow('DOWN');
+    await database.query(END_RESTS);
     const logged = [vi.spyOn(Logger.prototype, 'error'), vi.spyOn(Logger.prototype, 'warn')];
     for (const spy of logged) spy.mockImplementation(() => {});
     await service.app.get<PgBoss>(BOSS).send(PUSH, job, { retryLimit: 0 });
@@ -509,6 +514,7 @@ describe('while pushes are off', () => {
 
   beforeEach(async () => {
     await rows('truncate deliveries');
+    await rows(END_RESTS);
     expo.requests.length = 0;
     expo.failures.length = 0;
     await turnOn();
@@ -539,6 +545,7 @@ describe('while pushes are off', () => {
     await worker().send(job);
     expect(await deliveries()).toEqual([{ status: 'skipped', error: null }]);
     await turnOn();
+    await rows(END_RESTS);
     await worker().send(job);
     expect(expo.requests).toHaveLength(1);
   });

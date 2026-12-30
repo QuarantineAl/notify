@@ -4,6 +4,26 @@
   "rules": {
     "typescript/no-floating-promises": "error"
   },
+  "overrides": [
+    {
+      "files": ["service/src/**/*.ts"],
+      "excludeFiles": ["service/src/jobs/jobs.module.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "pg-boss",
+                "importNames": ["PgBoss"],
+                "message": "Use Boss from jobs.module.ts: it sends no job without its customer."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
   "env": {
     "node": true
   }

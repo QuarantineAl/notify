@@ -138,7 +138,7 @@ describe('the tests an admin can start', () => {
     expect(await account('email')).toMatchObject({ state: 'untested', failure: null });
   });
 
-  it('stops waiting for a mail server that is slow at every step, whatever it says later', async () => {
+  it('hangs up on a mail server that is slow at every step', async () => {
     const { id: logId } = await new AdminLog(database).add(database.db, {
       customerId: accounts.customerId,
       subject: 'Mail server',
@@ -150,17 +150,16 @@ describe('the tests an admin can start', () => {
     const logs = captureLogs();
     smtp.slowMs = 60;
     const tests = worker.app.get(ChannelTestWorker);
-    expect(await tests.test({ logId, customerId: accounts.customerId, accountId: ids.email }, 150)).toBe(
-      'mail-unreachable',
-    );
+    expect(
+      await tests.test(
+        { logId, customerId: accounts.customerId, accountId: ids.email },
+        { answerMs: 5_000, totalMs: 150 },
+      ),
+    ).toBe('mail-unreachable');
     expect(logs()).toContain(`Test ${logId} of account ${ids.email} failed`);
-    const failing = await account('email');
-    expect(failing).toMatchObject({ state: 'failing', failure: { code: 'mail-unreachable' } });
-
-    // It takes the mail after all. Give that the time to arrive here.
-    await eventually(async () => smtp.mails.length === 1);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await account('email')).toEqual(failing);
+    expect(await account('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-unreachable' } });
+    await eventually(async () => smtp.open === 0);
+    expect(smtp.mails).toEqual([]);
   });
 
   it('checks the Expo token without sending anything, also for an admin without an address', async () => {

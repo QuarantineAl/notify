@@ -1,6 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import type { PgBoss } from 'pg-boss';
 import { AccountsService, noSuchAccount } from '../accounts/accounts.service.js';
 import type { TestAsked, TestView } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
@@ -9,7 +8,7 @@ import { failureMeaning } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
-import { BOSS, CHANNEL_TEST } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, CHANNEL_TEST } from '../jobs/jobs.module.js';
 
 const MAX_TESTS = 5;
 const PER_MINUTES = 10;
@@ -32,7 +31,7 @@ export interface TestResult {
 export class ChannelTests {
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly log: AdminLog,
     private readonly accounts: AccountsService,
   ) {}
@@ -64,7 +63,7 @@ export class ChannelTests {
         object: 'account',
       });
       const job: TestJob = { logId: id, customerId, accountId };
-      await this.boss.send(CHANNEL_TEST, job, { id, db: executor });
+      await this.boss.send(CHANNEL_TEST, job, { id, db: executor, group: { id: customerId } });
       return { id };
     });
   }

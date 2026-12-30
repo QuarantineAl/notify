@@ -1,4 +1,5 @@
 import { createTransport, type Transporter } from 'nodemailer';
+import { MAIL_REST_SECONDS } from '../channel-status/rest.js';
 import { failureOf } from '../common/failures.js';
 import type { EmailConfig } from '../config.js';
 
@@ -29,11 +30,23 @@ export class SmtpError extends Error {
   get channelDown(): boolean {
     return failureOf(this.code).channelDown;
   }
+
+  // Undefined when the server only refused this one mail.
+  get restAtMostSeconds(): number | undefined {
+    return ['mail-unreachable', 'mail-login-refused'].includes(this.code) ? MAIL_REST_SECONDS : undefined;
+  }
 }
 
 // nodemailer's codes for a server that isn't there, breaks off, can't encrypt
-// or doesn't greet like a mail server.
-const UNREACHABLE = ['EPROTOCOL', 'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS'];
+// or doesn't greet like a mail server, and for our own time that is over.
+const UNREACHABLE = ['EPROTOCOL', 'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS', 'EABORT'];
+
+// How long the mail server may be silent, and how long one mail may take in
+// all, also when the server is only slow at every step.
+export interface MailTimes {
+  answerMs: number;
+  totalMs: number;
+}
 
 // The only file that knows how emails are sent. Another provider is a change
 // of settings (design, Email in detail).
@@ -44,9 +57,10 @@ export class Smtp {
     private readonly config: EmailConfig,
     // notify's own address; its host name ends each Message-ID.
     private readonly publicUrl: string,
-    // A server may take minutes to answer once it has the mail (RFC 5321);
-    // giving up sooner sends it again. Less than a job may take (15 min).
-    answerTimeoutMs = 600_000,
+    // A server may take minutes to answer once it has the mail (RFC 5321).
+    // We give up sooner, since its customer's other mails wait. If the server
+    // took the mail after all, it goes out again with the next try.
+    private readonly times: MailTimes,
   ) {
     this.transport = createTransport({
       host: config.host,
@@ -58,13 +72,15 @@ export class Smtp {
       auth: { user: config.login.user, pass: config.login.password },
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
-      socketTimeout: answerTimeoutMs,
+      socketTimeout: times.answerMs,
     });
   }
 
   async send(email: Email): Promise<void> {
     try {
       await this.transport.sendMail({
+        // nodemailer closes the connection then.
+        signal: AbortSignal.timeout(this.times.totalMs),
         messageId: `<${email.id}@${new URL(this.publicUrl).hostname}>`,
         from: { name: email.fromName, address: this.config.from },
         // As an object: a string would be read as a list of addresses.
