@@ -4,7 +4,7 @@ import type { Admin } from '../auth/access.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { adminLog } from '../db/schema.js';
-import type { HistoryPage } from './admin.contract.js';
+import type { HistoryEntry, HistoryPage } from './admin.contract.js';
 
 export type AdminAction = 'saved' | 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed';
 
@@ -23,6 +23,12 @@ export interface AdminLogEntry {
 
 // Who does it: what every change on the page is given.
 export type By = Pick<AdminLogEntry, 'admin' | 'requestId'>;
+
+// As the page shows it, but with only the customer's id (HistoryService).
+interface LogPage {
+  entries: (Omit<HistoryEntry, 'customer'> & Pick<AdminLogEntry, 'customerId'>)[];
+  next: HistoryPage['next'];
+}
 
 const PAGE = 20;
 
@@ -53,7 +59,7 @@ export class AdminLog {
 
   // Newest first; `before` is the `next` of the page before. `customer`:
   // only what was done to that one; null for everything.
-  async list({ before, customer }: { before: number | null; customer: string | null }): Promise<HistoryPage> {
+  async list({ before, customer }: { before: number | null; customer: string | null }): Promise<LogPage> {
     const rows = await this.database.db
       .select({
         seq: adminLog.seq,
@@ -61,6 +67,8 @@ export class AdminLog {
         email: adminLog.adminEmail,
         action: adminLog.action,
         object: adminLog.object,
+        customerId: adminLog.customerId,
+        subject: adminLog.subject,
         fields: adminLog.fields,
       })
       .from(adminLog)

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
 import { Logger } from '@nestjs/common';
-import type { NestExpressApplication } from '@nestjs/platform-express';
 import { eq, is, sql } from 'drizzle-orm';
 import { PgTable } from 'drizzle-orm/pg-core';
 import type { PgBoss } from 'pg-boss';
@@ -12,10 +11,11 @@ import { ChannelTestWorker } from '../src/channel-tests/channel-tests.worker.js'
 import type { Config } from '../src/config.js';
 import type { Database, Db } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
-import { adminLog, channelStatus, mailSettings, pushSettings, schema } from '../src/db/schema.js';
+import { accounts, adminLog, channelStatus, mailSettings, pushSettings, schema } from '../src/db/schema.js';
 import { BOSS } from '../src/jobs/jobs.module.js';
 import { SettingsService } from '../src/settings/settings.service.js';
 import {
+  adminRoutes,
   call,
   eventually,
   FakeExpo,
@@ -882,18 +882,6 @@ describe('all answers of /admin/api', () => {
     await expo?.stop();
   });
 
-  // From Nest's own router, so that a new route can't be forgotten.
-  const routes = () =>
-    (service.app as NestExpressApplication)
-      .getHttpAdapter()
-      .getInstance()
-      .router.stack.flatMap(({ route }: any) =>
-        route?.path.startsWith(PATH)
-          ? Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${route.path}`)
-          : [],
-      )
-      .sort() as string[];
-
   async function fillTables(): Promise<void> {
     const { db } = database;
     const app = 'wishora';
@@ -970,6 +958,8 @@ describe('all answers of /admin/api', () => {
       route: string,
       {
         id = '',
+        app = '',
+        accountId = '',
         query = '',
         body = {},
         bearer = owner,
@@ -978,22 +968,27 @@ describe('all answers of /admin/api', () => {
       }: Request = {},
     ) => {
       const [method, path] = route.split(' ') as [string, string];
-      const response = await fetch(`${service.url}${path.replace(':id', id)}${query}`, {
-        method,
-        headers: {
-          ...(bearer && { authorization: `Bearer ${bearer}` }),
-          origin,
-          'content-type': 'application/json',
-          'x-request-id': requestId,
+      const response = await fetch(
+        `${service.url}${path.replace(':id', id).replace(':app', app).replace(':accountId', accountId)}${query}`,
+        {
+          method,
+          headers: {
+            ...(bearer && { authorization: `Bearer ${bearer}` }),
+            origin,
+            'content-type': 'application/json',
+            'x-request-id': requestId,
+          },
+          ...(method !== 'GET' && { body: JSON.stringify(body) }),
         },
-        ...(method !== 'GET' && { body: JSON.stringify(body) }),
-      });
+      );
       const text = await response.text();
       answers.push(text);
       return { status: response.status, body: text ? JSON.parse(text) : null };
     };
     interface Request {
       id?: string;
+      app?: string;
+      accountId?: string;
       query?: string;
       body?: unknown;
       bearer?: string;
@@ -1012,6 +1007,12 @@ describe('all answers of /admin/api', () => {
       });
       expect(done).toEqual({ state: 'done', code });
     };
+
+    const CUSTOMER = `${PATH}/customers/:id`;
+    let customer = '';
+    const accountIds: string[] = [];
+    // The last account added is the one in use.
+    const accountId = () => accountIds.at(-1)!;
 
     // Each route's own requests: what it does, and what it refuses.
     const requests: Record<string, () => Promise<void>> = {
@@ -1049,6 +1050,63 @@ describe('all answers of /admin/api', () => {
       [`GET ${PATH}/channels`]: async () => {
         expect((await send(`GET ${PATH}/channels`)).body.channels).toHaveLength(3);
       },
+      [`POST ${PATH}/customers`]: async () => {
+        const added = await send(`POST ${PATH}/customers`, { body: { name: 'New' } });
+        expect(added).toEqual({ status: 201, body: { id: expect.any(String) } });
+        customer = added.body.id;
+        expect((await send(`POST ${PATH}/customers`, { body: { name: 'new' } })).status).toBe(422);
+        expect((await send(`POST ${PATH}/customers`, { body: { name: '', field: 'SECRET-value' } })).status).toBe(400);
+      },
+      [`PATCH ${CUSTOMER}`]: async () => {
+        expect((await send(`PATCH ${CUSTOMER}`, { id: customer, body: { paused: true } })).status).toBe(204);
+        expect((await send(`PATCH ${CUSTOMER}`, { id: 'SECRET-id' })).status).toBe(400);
+      },
+      [`POST ${CUSTOMER}/apps`]: async () => {
+        const route = `POST ${CUSTOMER}/apps`;
+        const body = { app: 'new', publisherId: '314159' };
+        expect((await send(route, { id: customer, body })).status).toBe(204);
+        expect((await send(route, { id: customer, body })).status).toBe(422);
+        expect((await send(route, { id: customer, body: { app: 'SECRET-app' } })).status).toBe(400);
+      },
+      [`POST ${CUSTOMER}/accounts`]: async () => {
+        const route = `POST ${CUSTOMER}/accounts`;
+        const expoAccount = { provider: 'expo', name: 'Expo', accessToken: 'SECRET-token' };
+        for (const body of [{ ...mail, provider: 'smtp', name: 'Mail' }, expoAccount]) {
+          const added = await send(route, { id: customer, body });
+          expect(added.status).toBe(201);
+          accountIds.push(added.body.id);
+        }
+        expect((await send(route, { id: customer, body: expoAccount })).status).toBe(422);
+        expect((await send(route, { id: customer, body: { provider: 'SECRET-provider' } })).status).toBe(400);
+        const wrongPlaces = { ...mail, provider: 'smtp', name: 'Mail', host: 'SECRET host', from: 'SECRET-from' };
+        expect((await send(route, { id: customer, body: wrongPlaces })).status).toBe(400);
+      },
+      [`PUT ${CUSTOMER}/accounts/:accountId`]: async () => {
+        const route = `PUT ${CUSTOMER}/accounts/:accountId`;
+        const at = { id: customer, accountId: accountIds[0]! };
+        const body = { ...mail, provider: 'smtp', name: 'Mail' };
+        expect((await send(route, { ...at, body })).status).toBe(204);
+        expect((await send(route, { ...at, body: { ...body, user: 'other', password: '' } })).status).toBe(422);
+      },
+      [`PATCH ${CUSTOMER}/apps/:app`]: async () => {
+        const route = `PATCH ${CUSTOMER}/apps/:app`;
+        const at = { id: customer, app: 'new' };
+        expect((await send(route, { ...at, body: { accounts: { push: accountId() } } })).status).toBe(204);
+        expect((await send(route, { ...at, body: { accounts: { email: accountId() } } })).status).toBe(422);
+        expect((await send(route, { ...at, body: { accounts: { sms: 'SECRET-id' } } })).status).toBe(400);
+        // Something of the worker's to leak.
+        await database.db
+          .insert(schema.accountStatus)
+          .values({ accountId: accountId(), settingsAt: new Date(0), failureCode: 'mail-refused' });
+      },
+      [`GET ${PATH}/customers`]: async () => {
+        expect((await send(`GET ${PATH}/customers`)).body.customers).toHaveLength(2);
+      },
+      [`DELETE ${CUSTOMER}/accounts/:accountId`]: async () => {
+        const route = `DELETE ${CUSTOMER}/accounts/:accountId`;
+        expect((await send(route, { id: customer, accountId: accountId() })).status).toBe(422);
+        expect((await send(route, { id: customer, accountId: accountIds[0]! })).status).toBe(204);
+      },
       [`GET ${PATH}/me`]: async () => {
         expect((await send(`GET ${PATH}/me`)).body).toEqual({ email: 'o@example.test' });
       },
@@ -1059,19 +1117,19 @@ describe('all answers of /admin/api', () => {
         expect((await send(`DELETE ${PATH}/settings/push`)).status).toBe(204);
       },
       [`GET ${PATH}/history`]: async () => {
-        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(7);
+        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(14);
         expect((await send(`GET ${PATH}/history`, { query: '?before=SECRET-page' })).status).toBe(400);
       },
     };
-    expect(routes()).toEqual(Object.keys(requests).sort());
+    expect(adminRoutes(service)).toEqual(Object.keys(requests).sort());
 
     await fillTables();
     // Deleting comes last, so that there is something left to leak.
     const deletes = Object.keys(requests).filter((route) => route.startsWith('DELETE'));
     for (const route of Object.keys(requests)) if (!deletes.includes(route)) await requests[route]!();
-    for (const route of routes()) {
+    for (const route of adminRoutes(service)) {
       // A refusal names who and which request in the log, so none marked.
-      const refused = { id: testId, body: mail, requestId: 'request-1' };
+      const refused = { id: testId, app: 'new', accountId: testId, body: mail, requestId: 'request-1' };
       expect((await send(route, { ...refused, bearer: '' })).status).toBe(401);
       expect((await send(route, { ...refused, bearer: person })).status).toBe(403);
       if (route.startsWith('GET')) continue;
@@ -1080,6 +1138,8 @@ describe('all answers of /admin/api', () => {
 
     const [{ passwordSealed } = {}] = await database.db.select().from(mailSettings);
     const [{ tokenSealed } = {}] = await database.db.select().from(pushSettings);
+    const sealed = await database.db.select({ sealed: accounts.secretSealed }).from(accounts);
+    expect(sealed).toHaveLength(2);
     for (const route of deletes) await requests[route]!();
 
     // A new table must be filled above.
@@ -1092,7 +1152,8 @@ describe('all answers of /admin/api', () => {
     expect(logs()).not.toMatch(/secret[- ]/i);
     // What the variables hold, and what is encrypted, can't be marked.
     const { settingsKeys, unsubscribeSecret } = service.app.get<Config>(CONFIG);
-    for (const secret of [expo.accessToken, settingsKeys!.current, unsubscribeSecret!, passwordSealed, tokenSealed]) {
+    const variables = [expo.accessToken, settingsKeys!.current, unsubscribeSecret];
+    for (const secret of [...variables, passwordSealed, tokenSealed, ...sealed.map((row) => row.sealed)]) {
       expect(secret).toEqual(expect.any(String));
       expect(answers.join('\n')).not.toContain(secret);
       expect(logs()).not.toContain(secret);

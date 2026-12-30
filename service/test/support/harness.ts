@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { type AddressInfo, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
 import { createApp } from '../../src/app.setup.js';
@@ -457,6 +458,20 @@ export async function settingsPage(service: Harness) {
     savePush: (accessToken: string) => send('PUT', 'push', { accessToken }),
     removePush: () => send('DELETE', 'push'),
   };
+}
+
+// Every route of the admin page, as "GET /admin/api/me". From Nest's own
+// router, so that a test can't forget a new one.
+export function adminRoutes({ app }: Harness): string[] {
+  return (app as NestExpressApplication)
+    .getHttpAdapter()
+    .getInstance()
+    .router.stack.flatMap(({ route }: any) =>
+      route?.path.startsWith('/admin/api')
+        ? Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${route.path}`)
+        : [],
+    )
+    .sort() as string[];
 }
 
 // JSON over HTTP, with the machine user or the person's token.

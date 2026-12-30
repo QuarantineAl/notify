@@ -8,7 +8,7 @@ import { type Config, type EmailConfig, type PushConfig, savedMailSecurity, work
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { mailSettings, pushSettings } from '../db/schema.js';
-import { type Secret, SecretBox } from './secret-box.js';
+import { type Secret, SecretBox } from '../accounts/secret-box.js';
 
 // What a channel sends with now. `settingsAt` is when the page last changed
 // it, or 1970 when it never did.

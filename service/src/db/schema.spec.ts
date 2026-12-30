@@ -19,6 +19,7 @@ describe('tables that name an app', () => {
     // r: restrict.
     expect(rows).toEqual(
       [
+        'app_accounts',
         'daily_counts',
         'deliveries',
         'devices',

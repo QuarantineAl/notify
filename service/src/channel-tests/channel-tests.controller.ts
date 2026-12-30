@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
-import { type PostTest, postTestSchema, type TestAsked, testIdSchema, type TestView } from '../admin/admin.contract.js';
+import { idSchema, type PostTest, postTestSchema, type TestAsked, type TestView } from '../admin/admin.contract.js';
 import { type Admin, Allow, CurrentAdmin } from '../auth/access.js';
 import { RequestId } from '../common/request-id.js';
 import { ChannelTests } from './channel-tests.service.js';
@@ -20,7 +20,7 @@ export class ChannelTestsController {
   }
 
   @Get(':id')
-  result(@CurrentAdmin() admin: Admin, @Param('id', { schema: testIdSchema }) id: string): Promise<TestView> {
+  result(@CurrentAdmin() admin: Admin, @Param('id', { schema: idSchema }) id: string): Promise<TestView> {
     return this.tests.result(admin, id);
   }
 }

@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -12,6 +13,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -68,6 +70,83 @@ export const apps = pgTable(
     uniqueIndex('apps_customer_app').on(t.customerId, t.app),
   ],
 );
+
+// Compared exactly with JavaScript's dates, which have no microseconds.
+const inMilliseconds = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
+
+// What a customer sends with: a mail server, or an account at Expo. The
+// secret is kept encrypted (secret-box.ts).
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'restrict' }),
+    channel: text('channel', { enum: ['email', 'push'] }).notNull(),
+    provider: text('provider', { enum: ['smtp', 'expo'] }).notNull(),
+    name: text('name').notNull(),
+    // Differs by provider, so providers.ts checks it on every write and read.
+    settings: jsonb('settings').$type<Record<string, unknown>>().notNull(),
+    secretSealed: text('secret_sealed').notNull(),
+    // Says which key sealed the secret.
+    keyMark: text('key_mark').notNull(),
+    // Says which settings a result is of. Always later than the one before.
+    changedAt: inMilliseconds('changed_at').notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // For app_accounts. A constraint and not an index: migrations make those
+    // too late for a foreign key.
+    unique('accounts_customer_channel_id').on(t.customerId, t.channel, t.id),
+    uniqueIndex('accounts_name').on(t.customerId, sql`lower(${t.name})`),
+    check('accounts_provider', sql`(${t.channel}, ${t.provider}) in (('email', 'smtp'), ('push', 'expo'))`),
+  ],
+);
+
+// Which account an app sends with. No row: the channel is off. It names the
+// customer and channel too, so that the database refuses another customer's
+// account, or a mail account for push.
+export const appAccounts = pgTable(
+  'app_accounts',
+  {
+    app: text('app').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    channel: text('channel', { enum: ['email', 'push'] }).notNull(),
+    accountId: uuid('account_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.app, t.channel] }),
+    foreignKey({
+      name: 'app_accounts_app',
+      columns: [t.customerId, t.app],
+      foreignColumns: [apps.customerId, apps.app],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'app_accounts_account',
+      columns: [t.customerId, t.channel, t.accountId],
+      foreignColumns: [accounts.customerId, accounts.channel, accounts.id],
+    }).onDelete('restrict'),
+    index('app_accounts_account_id').on(t.accountId),
+  ],
+);
+
+// How each account is doing, as the worker last saw it.
+export const accountStatus = pgTable('account_status', {
+  accountId: uuid('account_id')
+    .primaryKey()
+    .references(() => accounts.id, { onDelete: 'cascade' }),
+  // The account's changed_at when these results were made.
+  settingsAt: inMilliseconds('settings_at').notNull(),
+  // The changed_at whose secret the worker could not open.
+  unreadableOf: inMilliseconds('unreadable_of'),
+  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+  lastFailureAt: timestamp('last_failure_at', { withTimezone: true }),
+  failureCode: text('failure_code'),
+  failingSince: timestamp('failing_since', { withTimezone: true }),
+  // Not asked again before this.
+  restUntil: timestamp('rest_until', { withTimezone: true }),
+});
 
 // The app a row belongs to. Such a row has no customer of its own: an app
 // belongs to one for good.
@@ -395,6 +474,9 @@ export const dailyCounts = pgTable(
 export const schema = {
   customers,
   apps,
+  accounts,
+  appAccounts,
+  accountStatus,
   eventTypes,
   idempotencyKeys,
   notificationSeq,

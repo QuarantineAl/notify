@@ -67,8 +67,15 @@ describe('AdminLog', () => {
     const at = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(await log.list({ before: null, customer: null })).toStrictEqual({
       entries: [
-        { at, email: null, action: 'removed', object: 'push', fields: [] },
-        { at, email: 'owner@example.test', action: 'saved', object: 'email', fields: ['host', 'password'] },
+        { at, email: null, action: 'removed', object: 'push', fields: [], ...noCustomer },
+        {
+          at,
+          email: 'owner@example.test',
+          action: 'saved',
+          object: 'email',
+          fields: ['host', 'password'],
+          ...noCustomer,
+        },
       ],
       next: null,
     });
@@ -102,6 +109,7 @@ describe('AdminLog', () => {
     }
     const first = await log.list({ before: null, customer: one });
     expect(first.entries.map((entry) => entry.fields[0])).toEqual(numbers(21, 2));
+    expect(first.entries[0]).toMatchObject({ customerId: one, subject: 'One' });
     const second = await log.list({ before: first.next, customer: one });
     expect(second.entries.map((entry) => entry.fields[0])).toEqual(['1']);
     expect(second.next).toBeNull();

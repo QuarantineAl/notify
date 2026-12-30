@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { AccountsModule } from './accounts/accounts.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { AppsModule } from './apps/apps.module.js';
 import { AppsService } from './apps/apps.service.js';
@@ -40,6 +41,7 @@ export class AppModule {
         ...(servesAdmin(config.role) ? [AdminModule, CustomersModule] : []),
         ...(servesAdmin(config.role) || works(config.role)
           ? [
+              AccountsModule,
               SettingsModule.forRole(config.role),
               ChannelStatusModule.forRole(config.role),
               ChannelTestsModule.forRole(config.role),

@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DrizzleQueryError, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { AdminLog, type By } from '../admin/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db, Tx } from '../db/database.js';
+import { refusing } from '../db/refusals.js';
 import { customers } from '../db/schema.js';
 
 export interface Customer {
@@ -15,9 +16,7 @@ export interface Customer {
 
 const CUSTOMER = { id: customers.id, name: customers.name, pausedAt: customers.pausedAt };
 
-// What must be unique, by the name of its rule in the database. The database
-// decides, so two admins at once can't both get the same name.
-const TAKEN: Record<string, { code: string; path: string; message: string }> = {
+const REFUSALS = {
   customers_name: { code: 'name-taken', path: 'name', message: 'There is a customer with this name' },
   apps_pkey: { code: 'app-taken', path: 'app', message: 'There is an app with this name' },
   apps_publisher: { code: 'publisher-taken', path: 'publisherId', message: 'Another app has this machine user' },
@@ -84,35 +83,19 @@ export class CustomersService {
   }
 
   // The old machine user is let in for up to a minute more (Publishers).
-  async changePublisher(by: By, id: string, app: string, publisherId: string): Promise<void> {
-    await this.save(async ({ db }) => {
-      if (!(await this.apps.changePublisher(db, id, app, publisherId))) return;
-      const fields = ['publisherId'];
-      await this.log.add(db, { ...by, customerId: id, subject: app, action: 'changed', object: 'app', fields });
-    });
+  // Takes the caller's `db`: the app's accounts may change with it.
+  async changePublisher(db: Db, by: By, id: string, app: string, publisherId: string): Promise<void> {
+    if (!(await refusing(REFUSALS, () => this.apps.changePublisher(db, id, app, publisherId)))) return;
+    const fields = ['publisherId'];
+    await this.log.add(db, { ...by, customerId: id, subject: app, action: 'changed', object: 'app', fields });
   }
 
-  // One transaction, with a refusal for what is taken.
-  private async save<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
-    try {
-      return await this.database.transaction(work);
-    } catch (error) {
-      throw takenError(error) ?? error;
-    }
+  private save<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+    return refusing(REFUSALS, () => this.database.transaction(work));
   }
 }
 
 function found(customer: Customer | undefined): Customer {
   if (!customer) throw new NotifyError('not-found', 'not-found', 'There is no such customer');
   return customer;
-}
-
-// Drizzle's error names the query; the database's own is its cause.
-function takenError(error: unknown): NotifyError | null {
-  const cause = error instanceof DrizzleQueryError ? error.cause : undefined;
-  const constraint = cause && 'constraint' in cause ? cause.constraint : undefined;
-  const taken = typeof constraint === 'string' ? TAKEN[constraint] : undefined;
-  if (!taken) return null;
-  const { code, path, message } = taken;
-  return new NotifyError('invalid', code, message, [{ path, message }]);
 }

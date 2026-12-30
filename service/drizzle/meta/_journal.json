@@ -36,6 +36,13 @@
       "when": 1798624330775,
       "tag": "0004_customers",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798624942861,
+      "tag": "0005_accounts",
+      "breakpoints": true
     }
   ]
 }

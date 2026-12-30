@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { APP_NAME } from '../admin/admin.contract.js';
 import { channelsSchema, TYPE_NAME } from '../apps/apps.contract.js';
 import { isAppPath } from '../common/app-path.js';
-import { APP_NAME } from '../config.js';
 import { LOCALE } from '../apps/templates.js';
 
 export const MAX_RECIPIENTS = 10_000;

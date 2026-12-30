@@ -30,6 +30,8 @@ describe('CustomersService', () => {
   });
 
   const add = async (name: string) => (await service.create(by, { name })).id;
+  const changePublisher = (id: string, app: string, publisherId: string) =>
+    database.transaction(({ db }) => service.changePublisher(db, by, id, app, publisherId));
   const history = () =>
     database.db
       .select({
@@ -80,7 +82,7 @@ describe('CustomersService', () => {
         code: 'publisher-taken',
       });
     }
-    await expect(service.changePublisher(by, first, 'termini', '111')).rejects.toMatchObject({
+    await expect(changePublisher(first, 'termini', '111')).rejects.toMatchObject({
       code: 'publisher-taken',
     });
     expect(await appsService.appOfPublisher('111')).toBe('wishora');
@@ -91,7 +93,7 @@ describe('CustomersService', () => {
   it('gives an app another machine user, and the old one publishes no more', async () => {
     const id = await add('Qualitech');
     await service.addApp(by, id, { app: 'wishora', publisherId: '111' });
-    await service.changePublisher(by, id, 'wishora', '222');
+    await changePublisher(id, 'wishora', '222');
     expect(await appsService.appOfPublisher('222')).toBe('wishora');
     expect(await appsService.appOfPublisher('111')).toBeNull();
   });
@@ -103,8 +105,8 @@ describe('CustomersService', () => {
     await expect(service.require(NOBODY)).rejects.toMatchObject(missing);
     await expect(service.change(by, NOBODY, { paused: true })).rejects.toMatchObject(missing);
     await expect(service.addApp(by, NOBODY, { app: 'menuqr', publisherId: '222' })).rejects.toMatchObject(missing);
-    await expect(service.changePublisher(by, second, 'wishora', '222')).rejects.toMatchObject(missing);
-    await expect(service.changePublisher(by, first, 'menuqr', '222')).rejects.toMatchObject(missing);
+    await expect(changePublisher(second, 'wishora', '222')).rejects.toMatchObject(missing);
+    await expect(changePublisher(first, 'menuqr', '222')).rejects.toMatchObject(missing);
     await expect(appsService.customerIdOf('menuqr')).rejects.toMatchObject(missing);
     expect(await appsService.appOfPublisher('111')).toBe('wishora');
   });
@@ -128,7 +130,7 @@ describe('CustomersService', () => {
     await service.change(by, id, { name: 'Qualitech Ltd', paused: true });
     await service.change(by, id, { paused: false });
     await service.addApp(by, id, { app: 'wishora', publisherId: '111222333' });
-    await service.changePublisher(by, id, 'wishora', '444555666');
+    await changePublisher(id, 'wishora', '444555666');
 
     const customer = { customerId: id, object: 'customer', fields: [] };
     const app = { customerId: id, object: 'app', subject: 'wishora' };
@@ -149,7 +151,7 @@ describe('CustomersService', () => {
     const before = await history();
     await service.change(by, id, { name: 'Qualitech', paused: false });
     await service.change(by, id, {});
-    await service.changePublisher(by, id, 'wishora', '111');
+    await changePublisher(id, 'wishora', '111');
     await expect(service.addApp(by, id, { app: 'wishora', publisherId: '222' })).rejects.toThrow();
     expect(await history()).toEqual(before);
   });

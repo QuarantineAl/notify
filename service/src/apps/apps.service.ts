@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, notInArray, sql } from 'drizzle-orm';
 import { importJWK, type JWK } from 'jose';
 import { NotifyError, type ErrorDetail } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
@@ -50,6 +50,26 @@ export class AppsService {
     const [row] = await db.select({ customerId: apps.customerId }).from(apps).where(eq(apps.app, app));
     if (!row) throw noSuchApp();
     return row.customerId;
+  }
+
+  // Refuses an app of another customer like one that doesn't exist.
+  async requireOf(customerId: string, app: string, db: Db): Promise<void> {
+    if ((await this.customerIdOf(app, db)) !== customerId) throw noSuchApp();
+  }
+
+  // Every app, by name. `registered`: it has sent its types.
+  async list(): Promise<{ app: string; customerId: string; publisherId: string; registered: boolean }[]> {
+    const { db } = this.database;
+    const types = db.select({ type: eventTypes.type }).from(eventTypes).where(eq(eventTypes.app, apps.app));
+    return db
+      .select({
+        app: apps.app,
+        customerId: apps.customerId,
+        publisherId: apps.publisherId,
+        registered: sql<boolean>`${exists(types)}`,
+      })
+      .from(apps)
+      .orderBy(apps.app);
   }
 
   // Replaces the app's types with the list it sent. A type left out is

@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { and, eq, getTableColumns, sql } from 'drizzle-orm';
+import type { AccountChannel, AccountView, PatchApp, PostAccount, PutAccount } from '../admin/admin.contract.js';
+import { AdminLog, type By } from '../admin/admin-log.service.js';
+import { AppsService } from '../apps/apps.service.js';
+import { errorText } from '../common/error-text.js';
+import { NotifyError } from '../common/notify-error.js';
+import { type Config, type EmailConfig, type PushConfig, savedMailSecurity, works } from '../config.js';
+import { CustomersService } from '../customers/customers.service.js';
+import { CONFIG, DATABASE } from '../db/db.module.js';
+import type { Database, Db, Tx } from '../db/database.js';
+import { refusing } from '../db/refusals.js';
+import { accounts, accountStatus, appAccounts } from '../db/schema.js';
+import { type AccountRow, toView } from './account-view.js';
+import { PROVIDERS, smtpSettings } from './providers.js';
+import { SecretBox } from './secret-box.js';
+
+// What to send with. `settingsAt`: the account's changed_at, to say which
+// settings a result is of.
+export type Sender<T> = { accountId: string; customerId: string; settingsAt: Date; value: T };
+
+// off: no account is chosen. paused: its customer is. unreadable: no key
+// opens the secret. None of them ever falls back to another account.
+export type SenderState<T> = { state: 'on'; sender: Sender<T> } | { state: 'off' | 'paused' | 'unreadable' };
+
+const OFF = { state: 'off' } as const;
+
+const REFUSALS = {
+  accounts_name: { code: 'name-taken', path: 'name', message: 'This customer has an account with this name' },
+  app_accounts_account: { code: 'account-in-use', message: 'An app still uses this account' },
+};
+
+// What customers send with: their mail servers and Expo accounts, and which
+// of them each app uses. Every change is in the history.
+@Injectable()
+export class AccountsService implements OnModuleInit {
+  private readonly logger = new Logger('Accounts');
+  private readonly box: SecretBox;
+
+  constructor(
+    @Inject(CONFIG) private readonly config: Config,
+    @Inject(DATABASE) private readonly database: Database,
+    private readonly customers: CustomersService,
+    private readonly apps: AppsService,
+    private readonly log: AdminLog,
+  ) {
+    this.box = new SecretBox(config.settingsKeys);
+  }
+
+  // Before any job is worked. A failure to encrypt again is no reason to
+  // stop: the previous key still opens what wasn't.
+  async onModuleInit(): Promise<void> {
+    if (!works(this.config.role)) return;
+    try {
+      await this.resealAll();
+    } catch (error) {
+      this.logger.error(`Secrets of accounts could not be encrypted with the new key: ${errorText(error)}`);
+    }
+  }
+
+  // ---- What to send with ----
+
+  // `db`: inside a transaction, that transaction's.
+  async mailFor(app: string, db: Db = this.database.db): Promise<SenderState<EmailConfig>> {
+    return (await this.isPaused(app, db)) ? { state: 'paused' } : this.mail(await this.usedBy(app, 'email', db));
+  }
+
+  async pushFor(app: string, db: Db = this.database.db): Promise<SenderState<PushConfig>> {
+    return (await this.isPaused(app, db)) ? { state: 'paused' } : this.push(await this.usedBy(app, 'push', db));
+  }
+
+  // For what isn't sent for an app: tests, and the receipts of what was sent
+  // already. So a paused customer doesn't matter here.
+  async mailOf(accountId: string): Promise<SenderState<EmailConfig>> {
+    return this.mail(await this.byId(accountId));
+  }
+
+  async pushOf(accountId: string): Promise<SenderState<PushConfig>> {
+    return this.push(await this.byId(accountId));
+  }
+
+  private mail(account: AccountRow | undefined): SenderState<EmailConfig> {
+    if (account?.provider !== 'smtp') return OFF;
+    const { host, port, user, from } = smtpSettings.parse(account.settings);
+    const security = savedMailSecurity(host, port, this.config.smtpSecurity);
+    return this.sender(account, (password) => ({ host, port, security, login: { user, password }, from }));
+  }
+
+  private push(account: AccountRow | undefined): SenderState<PushConfig> {
+    if (account?.provider !== 'expo') return OFF;
+    return this.sender(account, (accessToken) => ({ accessToken, ...this.config.expo }));
+  }
+
+  private sender<T>(account: AccountRow, valueWith: (secret: string) => T): SenderState<T> {
+    const secret = this.open(account);
+    if (secret === null) return { state: 'unreadable' };
+    const { id: accountId, customerId, changedAt: settingsAt } = account;
+    return { state: 'on', sender: { accountId, customerId, settingsAt, value: valueWith(secret) } };
+  }
+
+  private async isPaused(app: string, db: Db): Promise<boolean> {
+    const customer = await this.customers.require(await this.apps.customerIdOf(app, db), db);
+    return customer.pausedAt !== null;
+  }
+
+  private async usedBy(app: string, channel: AccountChannel, db: Db): Promise<AccountRow | undefined> {
+    const [account] = await db
+      .select(getTableColumns(accounts))
+      .from(appAccounts)
+      .innerJoin(accounts, eq(accounts.id, appAccounts.accountId))
+      .where(and(eq(appAccounts.app, app), eq(appAccounts.channel, channel)));
+    return account;
+  }
+
+  private async byId(id: string): Promise<AccountRow | undefined> {
+    const [account] = await this.database.db.select().from(accounts).where(eq(accounts.id, id));
+    return account;
+  }
+
+  // ---- For the page ----
+
+  // Every customer's accounts, by name.
+  async list(): Promise<(AccountView & { customerId: string })[]> {
+    const { db } = this.database;
+    const rows = await db
+      .select({ account: accounts, status: accountStatus })
+      .from(accounts)
+      .leftJoin(accountStatus, eq(accountStatus.accountId, accounts.id))
+      .orderBy(sql`lower(${accounts.name})`);
+    const uses = await db.select().from(appAccounts).orderBy(appAccounts.app);
+    return rows.map(({ account, status }) => {
+      const usedBy = uses.filter(({ accountId }) => accountId === account.id).map(({ app }) => app);
+      return { customerId: account.customerId, ...toView(account, status, usedBy) };
+    });
+  }
+
+  async add(by: By, customerId: string, body: PostAccount): Promise<{ id: string }> {
+    return this.save(async ({ db }) => {
+      await this.customers.require(customerId, db);
+      const { name, provider } = body;
+      const { channel, settings: schema, secretOf } = PROVIDERS[provider];
+      const settings = schema.parse(body);
+      // Made here and not by the database: the secret is bound to it.
+      const id = randomUUID();
+      const secret = this.seal(secretOf(id, settings), secretIn(body));
+      await db.insert(accounts).values({ id, customerId, channel, provider, name, settings, ...secret });
+      await this.log.add(db, { ...by, customerId, subject: name, action: 'added', object: 'account' });
+      return { id };
+    });
+  }
+
+  // The secret stays when none is given and it still fits.
+  async change(by: By, customerId: string, id: string, body: PutAccount): Promise<void> {
+    await this.save(async ({ db }) => {
+      const account = await this.lock(db, customerId, id);
+      if (account.provider !== body.provider) throw wrongChannel('provider');
+      const { settings: schema, secretField, loginFields, secretNeeded, secretOf } = PROVIDERS[body.provider];
+      const before = schema.parse(account.settings);
+      const settings = schema.parse(body);
+      const savedSecret = this.open(account);
+      const sameLogin = loginFields.every((field) => before[field] === settings[field]);
+      const secret = secretIn(body) || (sameLogin ? savedSecret : null);
+      if (!secret) {
+        throw new NotifyError('invalid', 'password-needed', 'The password or token is needed', [
+          { path: secretField, message: secretNeeded },
+        ]);
+      }
+      await db
+        .update(accounts)
+        .set({
+          name: body.name,
+          settings,
+          ...this.seal(secretOf(id, settings), secret),
+          // By the database's clock, and always after the last change, since
+          // what is newer is told by it.
+          changedAt: sql`greatest(now(), ${accounts.changedAt} + interval '1 millisecond')`,
+        })
+        .where(eq(accounts.id, id));
+      const fields = [
+        ...(account.name === body.name ? [] : ['name']),
+        ...Object.keys(settings).filter((field) => before[field] !== settings[field]),
+        ...(savedSecret === secret ? [] : [secretField]),
+      ];
+      await this.log.add(db, { ...by, customerId, subject: body.name, action: 'changed', object: 'account', fields });
+    });
+  }
+
+  async remove(by: By, customerId: string, id: string): Promise<void> {
+    await this.save(async ({ db }) => {
+      const { name } = await this.lock(db, customerId, id);
+      await db.delete(accounts).where(eq(accounts.id, id));
+      await this.log.add(db, { ...by, customerId, subject: name, action: 'removed', object: 'account' });
+    });
+  }
+
+  // Null switches the channel off.
+  async use(by: By, customerId: string, app: string, channel: AccountChannel, accountId: string | null): Promise<void> {
+    await this.changeApp(by, customerId, app, { accounts: { [channel]: accountId } });
+  }
+
+  // All of it or nothing. What is left out stays as it is.
+  async changeApp(by: By, customerId: string, app: string, { publisherId, accounts = {} }: PatchApp): Promise<void> {
+    await this.save(async ({ db }) => {
+      await this.apps.requireOf(customerId, app, db);
+      if (publisherId !== undefined) await this.customers.changePublisher(db, by, customerId, app, publisherId);
+      for (const channel of ['email', 'push'] as const) {
+        const accountId = accounts[channel];
+        if (accountId === undefined) continue;
+        const changed = accountId
+          ? await this.choose(db, customerId, app, channel, accountId)
+          : await this.switchOff(db, app, channel);
+        if (!changed) continue;
+        const fields = [channel];
+        await this.log.add(db, { ...by, customerId, subject: app, action: 'changed', object: 'app', fields });
+      }
+    });
+  }
+
+  // Both say whether that was a change.
+  private async choose(
+    db: Db,
+    customerId: string,
+    app: string,
+    channel: AccountChannel,
+    accountId: string,
+  ): Promise<boolean> {
+    // Locked, so that nobody removes it meanwhile.
+    const account = await this.lock(db, customerId, accountId, 'key share');
+    if (account.channel !== channel) throw wrongChannel(`accounts.${channel}`);
+    const changed = await db
+      .insert(appAccounts)
+      .values({ app, customerId, channel, accountId })
+      .onConflictDoUpdate({
+        target: [appAccounts.app, appAccounts.channel],
+        set: { accountId },
+        setWhere: sql`${appAccounts.accountId} <> excluded.account_id`,
+      })
+      .returning({ app: appAccounts.app });
+    return changed.length > 0;
+  }
+
+  private async switchOff(db: Db, app: string, channel: AccountChannel): Promise<boolean> {
+    const removed = await db
+      .delete(appAccounts)
+      .where(and(eq(appAccounts.app, app), eq(appAccounts.channel, channel)))
+      .returning({ app: appAccounts.app });
+    return removed.length > 0;
+  }
+
+  // An account of this customer. Another one's is as unknown as none at all.
+  private async lock(
+    db: Db,
+    customerId: string,
+    id: string,
+    strength: 'update' | 'key share' = 'update',
+  ): Promise<AccountRow> {
+    const [account] = await db
+      .select()
+      .from(accounts)
+      .where(and(eq(accounts.id, id), eq(accounts.customerId, customerId)))
+      .for(strength);
+    if (!account) throw new NotifyError('not-found', 'not-found', 'There is no such account');
+    return account;
+  }
+
+  private save<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+    return refusing(REFUSALS, () => this.database.transaction(work));
+  }
+
+  // ---- Secrets ----
+
+  // After the key changed: encrypts what the previous key still opens with
+  // the current one, so that the previous can go. The settings themselves
+  // stay the same, so their time does too.
+  async resealAll(): Promise<void> {
+    const resealed = await this.database.transaction(async ({ db }) => {
+      let count = 0;
+      for (const account of await db.select().from(accounts).orderBy(accounts.id).for('update')) {
+        if (this.box.isCurrent(account.keyMark)) continue;
+        const plain = this.open(account);
+        if (plain === null) continue;
+        const secret = PROVIDERS[account.provider].secretOf(account.id, account.settings);
+        await db.update(accounts).set(this.seal(secret, plain)).where(eq(accounts.id, account.id));
+        count++;
+      }
+      return count;
+    });
+    if (resealed) this.logger.log(`Encrypted ${resealed} secret(s) of accounts again, with the current key`);
+  }
+
+  // Null when no key opens it.
+  private open({ id, provider, settings, secretSealed, keyMark }: AccountRow): string | null {
+    return this.box.open(PROVIDERS[provider].secretOf(id, settings), secretSealed, keyMark);
+  }
+
+  private seal(...secret: Parameters<SecretBox['seal']>): { secretSealed: string; keyMark: string } {
+    const { sealed, keyMark } = this.box.seal(...secret);
+    return { secretSealed: sealed, keyMark };
+  }
+}
+
+function secretIn(body: PostAccount): string;
+function secretIn(body: PutAccount): string | undefined;
+function secretIn(body: PutAccount): string | undefined {
+  return body.provider === 'smtp' ? body.password : body.accessToken;
+}
+
+function wrongChannel(path: string): NotifyError {
+  const message = 'This account is for another channel';
+  return new NotifyError('invalid', 'wrong-channel', message, [{ path, message }]);
+}

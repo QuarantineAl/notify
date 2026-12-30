@@ -115,8 +115,6 @@ const envSchema = z.object({
 });
 type Env = z.infer<typeof envSchema>;
 
-export const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/;
-
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // An empty variable means "not set", as in a compose file with `KEY=`.
   const present = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
