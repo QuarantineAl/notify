@@ -1,6 +1,7 @@
 # notify for several customers: design
 
-Status: **waits for the owner's approval.** Nothing of it is built.
+Status: **approved by the owner on 2026-12-30.** Part 1 is planned in
+[2026-12-30-customers-part-1.md](2026-12-30-customers-part-1.md).
 
 It changes two decisions of the
 [service's design](https://github.com/QuarantineAl/platform/blob/main/docs/superpowers/specs/2026-12-26-notify-design.md)
