@@ -88,20 +88,24 @@ Everything here is done on the owner's page, by someone with the role
 `notify:admin`. The page needs [a login proxy](#the-login-proxy-it-needs) first.
 
 1. **Add a customer**: the organization the apps belong to.
-2. Open it and choose **Add an app**. Do this before the app starts for the
-   first time.
+2. Open it and choose **Add an app**. Best before the app starts for the first
+   time.
    - *App* is the name the app itself uses. It can't be changed later.
    - *Machine user* is the id of the login the app sends with. On the platform,
      `quarantine machine list --json` shows it. That login needs the role
      `notify:publish` in notify's project in Zitadel.
-3. **Add an account**: a *Mail server* for emails, or *Expo* for pushes to
+3. Start the app's back end, or restart it if it runs already. It then sends
+   its types and keys, and *Not connected yet* goes away. Events it sent earlier
+   have [waited](packages/client/README.md#what-notify-answers).
+4. **Add an account**: a *Mail server* for emails, or *Expo* for pushes to
    apps built with Expo. Each customer has its own.
-4. Test it with **Send me a test** or **Check it**. The test email goes only to
+5. Test it with **Send me a test** or **Check it**. The test email goes only to
    the confirmed address in your own login.
-5. **Edit** the app and choose the account under *Push* and *Email*. *Off*
+6. **Edit** the app and choose the account under *Push* and *Email*. *Off*
    means that nothing is sent there.
-6. Start the app, or restart it if it runs already. It then sends its types and
-   keys, and *Not connected yet* goes away.
+
+The accounts come last for a reason: events that have waited are then only put
+in the bell, and don't make phones ring for old news. Any other order works too.
 
 Without accounts an app still has its bell. notify never sends with another
 customer's account instead.
@@ -114,13 +118,20 @@ doesn't start. The job queues have new settings too, and one that exists
 doesn't get them. So the database has to be emptied:
 
 1. Stop all of notify's containers.
-2. Empty its database: create it anew, or drop its three schemas `public`,
-   `pgboss` and `drizzle` and create `public` again.
+2. Empty its database. Run this in it as an administrator, with notify's own
+   database user (`DATABASE_USER`) in the last line. Without `authorization`
+   notify may not create its tables:
+
+   ```sql
+   drop schema if exists public, pgboss, drizzle cascade;
+   create schema public authorization <notify's user>;
+   ```
+
 3. Start 0.6.0, with [the variables](#running-it) the worker needs now. Remove
    `NOTIFY_PUBLISHERS`, `NOTIFY_EXPO_ACCESS_TOKEN` and the `NOTIFY_SMTP_*` ones:
    nobody reads them, and another value than `none` in `NOTIFY_SMTP_SECURITY`
    stops notify.
-4. [Set it up](#setting-it-up) again, and restart each app's back end.
+4. [Set it up](#setting-it-up) again, with every app that was there before.
 
 **What is lost:** all notifications in the bell, what was waiting to be sent,
 who turned push or email off, the mail account and the Expo token, the numbers
@@ -128,9 +139,10 @@ per day and the history. Phones and email addresses are lost too, but come back
 by themselves when people open the app. Going back to 0.5.0 needs an empty
 database again.
 
-What apps send while notify is away waits in the outbox of
-`@quarantineal/notify-client`. An app that calls the API directly must send it
-again itself.
+What apps send meanwhile waits in the outbox of `@quarantineal/notify-client`,
+until notify is back, the app is added and it has sent its types. Then it goes
+out by itself, within about ten minutes. An app that calls the API directly must
+[send it again](packages/client/README.md#what-notify-answers) itself.
 
 ## The owner's page
 
@@ -178,15 +190,17 @@ could send one.
 
 1. Make a new key, for example with `openssl rand -hex 32`. For both `admin`
    and `worker`, put it in `NOTIFY_SETTINGS_KEY` and the old one in
-   `NOTIFY_SETTINGS_KEY_PREVIOUS`.
+   `NOTIFY_SETTINGS_KEY_PREVIOUS`. Keep a copy of the old key until you are done.
 2. Start both again with the new values. Only restarting a container keeps its
    old variables: it has to be made anew. The worker then encrypts every
    password and token again, with the new key.
 3. If something was saved on the page in between, restart the worker once
    more. Not sure? Do it, it does no harm.
-4. Look at what the worker logged at its last starts. `Encrypted 3 secret(s) of
-   accounts again, with the current key` is good, and so is no line at all: then
-   there was nothing left to do. Two others mean that the old key must stay:
+4. Look at what the worker logged at its starts since step 2. If an account has
+   a password or token, one start must say `Encrypted 3 secret(s) of accounts
+   again, with the current key`. If none does, the worker doesn't have the new
+   key: go back to step 2. A later start without a line is fine: nothing was
+   left to do. Two others mean that the old key must stay:
    - `Account <id> can not be read`: no key opens it, and the page shows it as
      *Unreadable*. If it worked before, `PREVIOUS` is wrong or missing: correct
      it and go back to step 2. Otherwise enter its password or token again.
@@ -194,7 +208,7 @@ could send one.
      start the worker again.
 5. Only when the last start logged neither of the two, and no account is
    *Unreadable*, remove `NOTIFY_SETTINGS_KEY_PREVIOUS`. Start both again with
-   the new values.
+   the new values. If no account is *Unreadable* a minute later, delete the copy.
 
 If the old key goes too early, the accounts that still need it become
 *Unreadable* and stop sending. Put it back as `PREVIOUS` and start again at

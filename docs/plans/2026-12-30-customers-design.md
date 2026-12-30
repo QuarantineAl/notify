@@ -209,6 +209,9 @@ Changed:
 - `apps` gets `customer_id` (never empty, never changed) and the machine user
   that publishes for it. An app is created on the page, before its first
   deploy. This replaces `NOTIFY_PUBLISHERS`.
+- `POST /v1/events` answers 503 `no-types-yet` while an app has sent no types,
+  in place of 422 `unknown-type`. An app is now added before it sends them, and
+  a client gives up for good after a 422: its waiting events would be lost.
 - `admin_log` gets the customer.
 - `deliveries` gets the account it went out with. After an app changes its
   account, the old one's results are still asked for with the old token.
@@ -295,7 +298,8 @@ notify runs only on dev, and the owner allowed recreating its database there
 
 - The steps, in this order: stop notify's containers; empty notify's database,
   with pg-boss's tables; deploy; create the customer and the app `wishora` on
-  the page; restart Wishora's backend, which sends its types and keys again.
+  the page; restart Wishora's backend, which sends its types and keys again;
+  its accounts last.
   In general: the README's
   [Coming from 0.5.0](../../README.md#coming-from-050).
   Wishora's database stays as it is.

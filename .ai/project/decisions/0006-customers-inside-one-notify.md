@@ -36,5 +36,6 @@ We will serve several organizations, called customers, with one notify. Every ap
 
 - An id of another customer answers 404, like one that doesn't exist (AUTHZ-02).
 - A job for one of these queues must name its customer. The type of `send` in `service/src/jobs/jobs.module.ts` demands it, and a lint rule forbids the way around it.
+- An account that fails rests before it is asked again. How long, and why: [the design](../../../docs/plans/2026-12-30-customers-design.md#one-customer-cant-slow-down-another).
 - Who may see which customer comes with people and roles. Until then only the owner may open the page.
 - An organization that wants its own copy can still run one.
