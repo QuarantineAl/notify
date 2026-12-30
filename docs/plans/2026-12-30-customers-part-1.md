@@ -31,7 +31,8 @@
 4. **`/` shows Customers** until the dashboard exists (part 3). What is broken is on top of it.
 5. **The check for private mail servers comes with part 2**, with the first people it applies to. In part 1 only the owner can add an account.
 6. **An app can't be removed or renamed** in part 1. The page says so before it is added.
-7. **`notify:member` comes with part 2**, not in this platform change: until then it would let people past the login to a page that refuses them.
+7. **Between PR 2 and PR 3 the page is only a frame.** The old Settings page can't work once accounts send, and the new one is a change of its own. Nothing is released in between.
+8. **`notify:member` comes with part 2**, not in this platform change: until then it would let people past the login to a page that refuses them.
 
 ## Review Focus
 
@@ -51,6 +52,8 @@
 | 4, in QuarantineAl/platform | 7 | `main`, a draft until notify 0.6.0 is released |
 
 ## Shared types
+
+`bell` and `workerSeenAt` are added in Task 3, with the tables they come from. So are the two routes for tests.
 
 In `service/src/admin/admin.contract.ts` (no imports of ours, as today). Each input has a strict zod schema beside it.
 
@@ -160,7 +163,7 @@ class AccountsService {
 - `Secret` becomes `{ name: 'mail-password'; account: string; host: string; user: string } | { name: 'expo-token'; account: string }`.
 - `changed_at` is whole milliseconds and always later than the one before, so a `Date` compares exactly.
 
-- [ ] **Step 1: Write the failing tests.** Unit: `'a secret copied to another account does not open'`, `'keeps the password only for the same server, port and user'` (carry over every case of today's settings tests), `'a new Expo token needs no old one'`, `'the previous key still opens, and resealAll uses the new one'`, `'no account: off'`, `'a paused customer: paused, but a test still works'`. Database: `'refuses an app with another customer’s account, also with plain SQL'`, `'refuses a mail account for push, also with plain SQL'`, `'an account in use can not be removed'`, `'every route answers 404 for an account, app or test of another customer'` (loop over a table of routes), `'no answer holds a secret'` (search the bodies of all GET routes for the password and the token), `'refuses every route without notify:admin and every change from another origin'`.
+- [ ] **Step 1: Write the failing tests.** Unit: `'a secret copied to another account does not open'`, `'keeps the password only for the same server, port and user'` (carry over every case of today's settings tests), `'a new Expo token needs no old one'`, `'the previous key still opens, and resealAll uses the new one'`, `'no account: off'`, `'a paused customer: paused, but a test still works'`. Database: `'refuses an app with another customer’s account, also with plain SQL'`, `'refuses a mail account for push, also with plain SQL'`, `'an account in use can not be removed'`, `'every route answers 404 for an account or app of another customer'` (loop over a table of routes; Task 3 adds those for tests), `'no answer holds a secret'` (search the bodies of all GET routes for the password and the token), `'refuses every route without notify:admin and every change from another origin'`.
 - [ ] **Step 2: Run them, see them fail.**
 - [ ] **Step 3: Implement** service, routes and history filter. State of an account: `unreadable` when `unreadable_of = changed_at`; results older than `changed_at` don't count (keep `resultsCount`'s rule).
 - [ ] **Step 4: Run all checks. Commit** `Accounts that belong to a customer`.
@@ -170,6 +173,7 @@ class AccountsService {
 **Files:**
 - Modify: `channels/push-queue.ts`, `channels/push.worker.ts`, `email/digest.worker.ts`, `events/fan-out.worker.ts`, `channel-tests/*`, `statistics/count.ts`, `count.worker.ts`, `schema.ts` (`deliveries.account_id` uuid null → `accounts` `set null`; `bell_status`: `app` primary key → `apps` `restrict`, the result columns; `worker_status`: `id` = 1, `seen_at`), harness
 - Create: `service/src/channel-status/account-status.service.ts`, `bell-status.service.ts`, `worker-status.service.ts` (with the shared upsert in one place)
+- Remove: `service/src/settings/`, `channel-status/channel-status.service.ts`, `channels.controller.ts`, `POST /admin/api/tests` and what only they use; tables `mail_settings`, `push_settings`, `channel_status`; `Config.push`, `Config.email`; the variables `NOTIFY_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` and `NOTIFY_EXPO_ACCESS_TOKEN`. `NOTIFY_SMTP_SECURITY` accepts only `none`. In `admin/`: `overview/`, `settings/` and their browser tests; `App` keeps the header, the login handling and an empty Customers page
 - Generated: `service/drizzle/0006_send_per_account.sql`
 - Test: `push.test.ts`, `digest.test.ts`, `channel-status.test.ts`, `count.spec.ts`, `accounts.test.ts`
 
@@ -178,10 +182,10 @@ class AccountsService {
 - `TestJob` becomes `{ logId: string; customerId: string; accountId: string }`. The worker looks the account up again and answers `channel-off` when it is gone or not that customer's.
 - `startService(role, shared, expo, smtp, …)` keeps its parameters: with a fake Expo or mail server it adds an account to customer `Test` and both apps use it.
 
-- [ ] **Step 1: Write the failing tests:** `'two customers: each one’s push goes out with its own token, and each email through its own server'`; `'no account: nothing goes out through the other customer’s'`; `'a push sent before the app changed its account has its receipt asked for with the old token'`; `'one account with a refused token does not stop the other accounts’ receipts'`; `'the sweep marks nobody in an app without a working mail account, and they get their news once there is one'`; `'a paused customer: the bell fills, nothing is sent, and after resuming a digest still says it'`; `'counts each app by itself: one that fails does not stop the others'`; `'an old job’s result does not speak for a changed account'` (from today's tests).
+- [ ] **Step 1: Write the failing tests:** `'two customers: each one’s push goes out with its own token, and each email through its own server'`; `'no account: nothing goes out through the other customer’s'`; `'a push sent before the app changed its account has its receipt asked for with the old token'`; `'one account with a refused token does not stop the other accounts’ receipts'`; `'the sweep marks nobody in an app without a working mail account, and they get their news once there is one'`; `'a paused customer: the bell fills, nothing is sent, and after resuming a digest still says it'`; `'counts each app by itself: one that fails does not stop the others'`; `'an old job’s result does not speak for a changed account'` (from today's tests); `'every test route answers 404 for another customer’s test'`; in `config.spec.ts` `'the worker does not start without its key, its address or the unsubscribe secret'`, naming all that are missing at once.
 - [ ] **Step 2: Run them, see them fail.**
 - [ ] **Step 3: Implement.** The account id is saved with each push when it is sent, and receipts are read per account. An account whose secret can't be opened is left out, and its receipts are asked again next time. `sweep()` goes app by app over those with email on. `countDays(db, today, app)` runs per app in its own transaction. Each of the three loops catches, logs and goes on, and fails its job at the end if any part failed.
-- [ ] **Step 4: Move the tests of today's settings** that say what a channel sends with to accounts. Keep what they check.
+- [ ] **Step 4: Remove the old way.** Move the tests that say what a channel sends with to accounts, and keep what they check. Then search the repository for every removed name: only plans, ADRs, old migrations and texts that Task 6 changes may still have them.
 - [ ] **Step 5: Run all checks. Commit** `Each app sends with its customer's account`.
 
 ### Task 4: One customer can't slow down another
@@ -209,7 +213,7 @@ Look and layout: [mockup.html](customers/mockup.html), views `#customers`, `#cus
 **Files:**
 - Create: `admin/src/customers/customers.tsx` (list, with what is broken on top), `customer.tsx` (accounts, apps, history), `account-form.tsx`, `smtp-fields.tsx`, `expo-fields.tsx`, `app-form.tsx`, `name-form.tsx`
 - Modify: `admin/src/app.tsx`, `address.ts` (`/`, `/customers/<id>`, `/history`), `api.ts`, `words.ts`, `service/src/admin/page.ts` if it lists paths, `service/test/browser/admin-page.test.ts`
-- Remove: `admin/src/overview/`, `admin/src/settings/` (after moving what is reused)
+- Task 3 removed `admin/src/overview/`, `admin/src/settings/` and their browser tests. Take what is reused from `git show docs/customers-design:<path>`.
 
 - [ ] **Step 1: Write the failing browser tests:** `'add a customer, an app and a mail account, send a test, and choose the account for the app'`; `'a failing account is on top of the list, with its customer and what to do'`; `'a wrong field is marked and gets the focus, and what was typed stays'`; `'the login ends while a form is open: it stays, and signing in is offered'`; `'an account in use can not be removed, and the page says which apps use it'`; `'pausing asks first and says what stops'`; `'the worker does not answer a test: said after 30 seconds'`; `'the back button and a bookmarked customer work'`; `'no customers yet: says what to do first'`; axe and no sideways scrolling on every view at 390 and 1280 px, light and dark; everything by keyboard.
 - [ ] **Step 2: Run them, see them fail.**
@@ -217,18 +221,15 @@ Look and layout: [mockup.html](customers/mockup.html), views `#customers`, `#cus
 - [ ] **Step 4: Compare each view with the mockup** at both widths with screenshots, and fix what differs without a reason.
 - [ ] **Step 5: Run all checks. Commit** `The Customers page`.
 
-### Task 6: Remove the old way, version 0.6.0
+### Task 6: Documents and version 0.6.0
 
 **Files:**
-- Remove: `service/src/settings/`, `channel-status/channels.controller.ts` and what only they use; tables `mail_settings`, `push_settings`, `channel_status`; `Config.push`, `Config.email`; the variables `NOTIFY_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` and `NOTIFY_EXPO_ACCESS_TOKEN`
-- Modify: `config.ts` (`NOTIFY_SMTP_SECURITY` accepts only `none`; decision 2), `.env.example`, `README.md`, `docs/ROADMAP.md`, `.ai/project/profile.md` (sections 2, 3, 4 and 8), the version in the four `package.json` files and the lock file
-- Create: ADRs `0006-customers-inside-one-notify.md`, `0007-no-customer-column.md`, `0008-accounts-only-on-the-page.md` (replaces that part of 0005)
-- Generated: `service/drizzle/0007_remove_settings.sql`
+- Modify: `README.md`, `docs/ROADMAP.md` (the parts of the design replace A-4 to A-6), `.ai/project/profile.md` (sections 2, 3, 4 and 8), `service/.env.example`, the version in the four `package.json` files and the lock file
+- Create: ADRs `0006-customers-inside-one-notify.md`, `0007-no-customer-column.md`, `0008-accounts-only-on-the-page.md` (replaces that part of 0005, which gets a line that says so)
 
-- [ ] **Step 1: Write the failing test** `'the worker does not start without its key, its address or the unsubscribe secret'` in `config.spec.ts`, naming all that are missing at once.
-- [ ] **Step 2: Remove, then search** the repository for every removed name; only plans, ADRs and old migrations may still have them.
-- [ ] **Step 3: The published client.** Build `packages/client` from tag `v0.5.0` in a folder outside the repository and run it against the new service: register types and keys, publish, publish again with the same key, delete a recipient. Write the commands and the answers in the report.
-- [ ] **Step 4: Run all checks and build the image. Commit** `Version 0.6.0: accounts live on the page only`.
+- [ ] **Step 1: Write them.** The README's set-up steps start with adding a customer.
+- [ ] **Step 2: The published client.** Build `packages/client` from tag `v0.5.0` in a folder outside the repository and run it against the new service: register types and keys, publish, publish again with the same key, delete a recipient. Write the commands and the answers in the report.
+- [ ] **Step 3: Run all checks and build the image. Commit** `Version 0.6.0`.
 
 ### Task 7: The platform
 
