@@ -1,6 +1,6 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { MeView } from '../../service/src/admin/admin.contract.js';
-import { address, type Address } from './address.js';
+import { address, goTo, listFor, type Path, type Place } from './address.js';
 import { access } from './api.js';
 import { AnswerProblem } from './components/answer-problem.js';
 import { Button } from './components/button.js';
@@ -10,6 +10,7 @@ import { Icon, type IconName } from './components/icon.js';
 import { Link } from './components/link.js';
 import { PageTitle } from './components/page-title.js';
 import { Customers } from './customers/customers.js';
+import { DashboardPage } from './dashboard/dashboard.js';
 import { HistoryPage } from './history/history.js';
 import { me, useMe } from './me.js';
 import { rightsKey } from './rights.js';
@@ -17,13 +18,17 @@ import type { Answer } from './use-answer.js';
 import { useValue } from './value.js';
 
 interface PageLink {
-  href: '/' | '/history';
+  href: Path;
   name: string;
   icon: IconName;
 }
 const HISTORY: PageLink = { href: '/history', name: 'History', icon: 'history' };
-const OWNER_PAGES: PageLink[] = [{ href: '/', name: 'Customers', icon: 'customers' }, HISTORY];
-const MEMBER_PAGES: PageLink[] = [{ href: '/', name: 'Settings', icon: 'settings' }, HISTORY];
+const DASHBOARD: PageLink = { href: '/', name: 'Dashboard', icon: 'dashboard' };
+// Activity (failed events, Find a person) comes after the dashboard, in both.
+const OWNER_PAGES: PageLink[] = [DASHBOARD, { href: '/customers', name: 'Customers', icon: 'customers' }, HISTORY];
+const MEMBER_PAGES: PageLink[] = [DASHBOARD, { href: '/settings', name: 'Settings', icon: 'settings' }, HISTORY];
+
+const LISTS: Path[] = ['/customers', '/settings'];
 
 export function App() {
   const place = useValue(address);
@@ -32,6 +37,12 @@ export function App() {
   const answer = useMe();
   const mine = state === 'role-needed' ? null : known;
   const isOnList = mine !== null && (mine.owner || mine.customers.length > 0);
+  // Each has one address for the list. The other may be in an old bookmark.
+  const list = mine && listFor(mine);
+  const isOtherList = list !== null && list !== place.path && LISTS.includes(place.path);
+  useEffect(() => {
+    if (list && isOtherList) goTo(list, { replace: true });
+  }, [list, isOtherList]);
   const top = mine && topOf(mine, place.customerId);
 
   return (
@@ -48,7 +59,7 @@ export function App() {
           {isOnList && (
             <nav aria-label="Pages">
               {(mine.owner ? OWNER_PAGES : MEMBER_PAGES).map(({ href, name, icon }) => (
-                <Link key={href} href={href} aria-current={currentOf(href, place.path)}>
+                <Link key={href} href={href} aria-current={currentOf(href, place)}>
                   <Icon name={icon} />
                   {name}
                 </Link>
@@ -67,21 +78,23 @@ export function App() {
         {state !== 'role-needed' && !mine && <NotKnownYet answer={answer} />}
         {mine && !isOnList && <OnNoList id={mine.id} />}
         {isOnList &&
-          (place.path === '/history' ? (
+          (place.path === '/' ? (
+            <DashboardPage key={rightsKey(mine)} me={mine} search={place.search} />
+          ) : place.path === '/history' ? (
             <HistoryPage key={rightsKey(mine)} me={mine} />
           ) : (
             <Customers key={rightsKey(mine)} me={mine} place={place} />
           ))}
       </main>
-      {state === 'login-ended' && <LoginEnded from={place.path} />}
+      {state === 'login-ended' && <LoginEnded from={`${place.path}${encodeURIComponent(place.search)}`} />}
     </>
   );
 }
 
-// A customer's page belongs to Customers, but isn't that page itself.
-function currentOf(href: Address, open: Address): 'page' | 'true' | undefined {
-  if (href === open) return 'page';
-  return href === '/' && open !== '/history' ? 'true' : undefined;
+// A customer's page belongs to the list, but isn't that page itself.
+function currentOf(href: Path, { path, customerId }: Place): 'page' | 'true' | undefined {
+  if (href === path) return 'page';
+  return customerId && LISTS.includes(href) ? 'true' : undefined;
 }
 
 // Who is signed in, and for which customer: the only one, or the open one.
@@ -138,7 +151,8 @@ function OnNoList({ id }: { id: string }) {
 }
 
 // Over the page, which stays as it was: what was typed can still be copied.
-function LoginEnded({ from }: { from: Address }) {
+// `from`: where to go on after it, for the login proxy's address.
+function LoginEnded({ from }: { from: string }) {
   const close = () => access.set('login-end-read');
   return (
     <Dialog title="Your login has ended" onClose={close}>

@@ -1,6 +1,6 @@
 import { type ReactNode, useRef, useState } from 'react';
 import type { AccountChannel, CustomerView, MeView } from '../../../service/src/admin/admin.contract.js';
-import { type Place, formOf, goTo, pathOf } from '../address.js';
+import { formOf, goTo, listFor, pathOf, type Place } from '../address.js';
 import { api, type Customers as View } from '../api.js';
 import { Alert } from '../components/alert.js';
 import { AnswerProblem } from '../components/answer-problem.js';
@@ -175,7 +175,7 @@ function NoCustomer({ me, id, answer, last }: NoCustomerProps) {
         : (theirs ?? 'Customer');
   return (
     <>
-      <Link className="crumb" href="/">
+      <Link className="crumb" href={listFor(me)}>
         {me.customers.length === 1 ? me.customers[0]!.name : listName(me)}
       </Link>
       {/* Another heading once it is known, so that it gets the focus. */}

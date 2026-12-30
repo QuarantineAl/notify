@@ -14,6 +14,9 @@
   --good: light-dark(#346538, #7cc47f);
   --bad: light-dark(#9f2f2d, #ec8580);
   --bad-soft: light-dark(#faeceb, #3a211f);
+  /* The bars of a chart. Checked for color blindness against --surface. */
+  --bar: light-dark(#255f9f, #5596dc);
+  --bar-bad: light-dark(#9f2f2d, #d9645f);
   --radius: 12px;
   --radius-small: 8px;
   --gutter: 1.25rem;
@@ -566,7 +569,7 @@ td[data-label=''] {
   }
 
   /* Four columns: the last two are states and stay beside each other. */
-  tbody tr:not(:has([data-label=''])):has(td:nth-child(4)) td:nth-child(2) {
+  table:not(.numbers) tbody tr:not(:has([data-label=''])):has(td:nth-child(4)) td:nth-child(2) {
     grid-column: 1 / -1;
   }
 
@@ -576,6 +579,305 @@ td[data-label=''] {
     color: var(--mute);
   }
 }
+
+table.numbers :is(th, td):not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A state is words, so it gets the room that numbers don't need. */
+table.numbers thead th:not(:first-child, :last-child) {
+  width: 14%;
+}
+
+/* As high with a link as without. */
+table.numbers tbody td {
+  height: 3.8125rem;
+}
+
+/* On one line with the numbers. */
+table.numbers .state {
+  vertical-align: middle;
+}
+
+.opens {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .opens:hover {
+    background: var(--soft);
+  }
+}
+
+@media (width < 720px) {
+  table.numbers tbody tr:not(:has([data-label=''])) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  table.numbers tbody td {
+    height: auto;
+  }
+
+  table.numbers tbody td:not(:first-child) {
+    text-align: left;
+  }
+
+  /* Its icon and word say enough, and it needs the whole line. */
+  table.numbers tbody td[data-label='State'] {
+    grid-column: 1 / -1;
+  }
+
+  table.numbers tbody td[data-label='State']::before {
+    content: none;
+  }
+}
+
+/* ---- The dashboard ---- */
+
+.problems,
+.stack.tight {
+  gap: 1rem;
+}
+
+.stack.tight {
+  gap: 0.75rem;
+}
+
+/* The old ones stay until the new ones are there. */
+.figures[aria-busy='true'] {
+  opacity: 0.45;
+  /* A quick answer doesn't make them blink. */
+  transition: opacity 0.15s 0.1s;
+}
+
+.filters,
+.filters .more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.filters select {
+  flex: 1 1 11rem;
+  max-width: 14rem;
+  font-size: 0.9375rem;
+}
+
+.filters .more {
+  flex: 1;
+}
+
+.period {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.period label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-small);
+  color: var(--mute);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.period input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.period label:has(:checked) {
+  background: light-dark(#ffffff, #45433e);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.period label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (width >= 720px) {
+  .filters .fold {
+    display: none;
+  }
+}
+
+@media (width < 720px) {
+  .filters,
+  .filters .fold,
+  .filters .more.open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filters .fold {
+    gap: 0.5rem;
+  }
+
+  .filters .more:not(.open) {
+    display: none;
+  }
+
+  .filters select {
+    max-width: none;
+    font-size: 1rem;
+  }
+
+  .period label {
+    flex: 1;
+  }
+
+  .fold .button {
+    gap: 0.5rem;
+  }
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 0.125rem;
+  padding: 1rem;
+}
+
+.tile dd {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.tile .value {
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (width >= 900px) {
+  .tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .tile {
+    padding: 1rem 1.25rem;
+  }
+
+  .charts:has(> :nth-child(2)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.chart .days {
+  font-size: 0.8125rem;
+  color: var(--mute);
+}
+
+.chart .days.open {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  font-size: 0.8125rem;
+  color: var(--mute);
+}
+
+.legend b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  margin-right: 0.125rem;
+  vertical-align: -1px;
+}
+
+.plot {
+  position: relative;
+}
+
+.plot:has(:focus-visible) {
+  border-radius: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+}
+
+.plot svg {
+  display: block;
+  max-width: 100%;
+}
+
+.plot text {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--mute);
+}
+
+.plot .grid {
+  stroke: var(--hairline);
+}
+
+.plot rect.open {
+  fill: var(--soft);
+}
+
+.chart .sent {
+  fill: var(--bar);
+}
+
+.chart .failed {
+  fill: var(--bar-bad);
+}
+
+.chart .stripe {
+  fill: var(--surface);
+  opacity: 0.5;
+}
+
+.plot input {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: default;
+}
+
+.notes {
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* ---- Forms and buttons ---- */
 
 /* ---- Forms and buttons ---- */
 

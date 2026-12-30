@@ -1,6 +1,7 @@
 import type {
   Added,
   CustomersView,
+  DashboardView,
   HistoryPage,
   MeView,
   PatchApp,
@@ -15,6 +16,7 @@ import type {
   TestAsked,
   TestView,
 } from '../../service/src/admin/admin.contract.js';
+import { type Filters, writeFilters } from './filters.js';
 import { createValue } from './value.js';
 
 // The only file that talks to the service. Its answers aren't checked at run
@@ -67,6 +69,8 @@ export type Customers = CustomersView & {
   answeredAt: Date;
 };
 
+export type Dashboard = DashboardView & { answeredAt: Date };
+
 // A failure code, null for a test that worked, or no answer in time.
 export type TestOutcome = { code: string | null } | 'no-answer';
 
@@ -80,6 +84,11 @@ export const api = {
   history: ({ customer, before }: { customer?: string; before?: number }, signal?: AbortSignal) => {
     const query = [customer && `customer=${customer}`, before && `before=${before}`].filter(Boolean).join('&');
     return read<HistoryPage>(`history${query && `?${query}`}`, signal);
+  },
+
+  dashboard: async (filters: Filters, signal?: AbortSignal, inBackground?: boolean): Promise<Dashboard> => {
+    const { body, date } = await request('GET', `dashboard${writeFilters(filters)}`, { signal, inBackground });
+    return { ...(body as DashboardView), answeredAt: date };
   },
 
   customers: async (signal?: AbortSignal, inBackground?: boolean): Promise<Customers> => {

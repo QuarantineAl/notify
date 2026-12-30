@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useRef, useState } from 'react';
 import type { CustomerView, MeView } from '../../../service/src/admin/admin.contract.js';
-import { address, formOf, goTo, pathOf, type Place } from '../address.js';
+import { address, formOf, goTo, listFor, pathOf, type Place } from '../address.js';
 import { api, type Customers as View } from '../api.js';
 import { AnswerProblem } from '../components/answer-problem.js';
 import { Button } from '../components/button.js';
@@ -157,7 +157,7 @@ export function Customer({ me, customer, view, answer, place }: CustomerProps) {
       ) : (
         // With only one there is no list to go back to.
         me.customers.length !== 1 && (
-          <Link className="crumb" href="/">
+          <Link className="crumb" href={listFor(me)}>
             {listName(me)}
           </Link>
         )

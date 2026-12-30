@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { failureMeaning } from '../../service/src/common/failures.js';
-import type { AccountView, CustomerView, HistoryEntry, MeView } from '../../service/src/admin/admin.contract.js';
+import type {
+  AccountView,
+  CustomerView,
+  HistoryEntry,
+  MeView,
+  Problem,
+} from '../../service/src/admin/admin.contract.js';
 import type { Customers } from './api.js';
 import {
   accountDetail,
@@ -9,6 +15,7 @@ import {
   channelState,
   failureText,
   historyText,
+  problemTrouble,
   time,
   troublesOf,
   when,
@@ -147,6 +154,90 @@ describe('what is broken', () => {
   it('is nothing of a customer that is being removed', () => {
     const removing = { ...bistro([failing('mail-refused')]), removing: true };
     expect(troublesOf(view(minutesAgo(1), [removing]), owner)).toEqual([]);
+  });
+});
+
+describe('a problem on the dashboard', () => {
+  const both: MeView = {
+    ...member('manager'),
+    customers: [...member('manager').customers, { id: 'customer-2', name: 'Salon Arta', role: 'viewer' }],
+  };
+  const mail = (changes: Partial<Problem & { kind: 'account' }> = {}): Problem => ({
+    kind: 'account',
+    customerId: 'customer-1',
+    customerName: 'Bistro Group',
+    accountId: 'account-1',
+    accountName: 'Mail server',
+    channel: 'email',
+    code: 'mail-login-refused',
+    since: minutesAgo(30),
+    apps: ['bookings', 'menuqr'],
+    ...changes,
+  });
+  const events = (number: number): Problem => ({
+    kind: 'events',
+    customerId: 'customer-1',
+    customerName: 'Bistro Group',
+    number,
+    since: minutesAgo(30),
+  });
+
+  it.each<[string, Partial<Problem & { kind: 'account' }>, string]>([
+    ['a refused password', {}, 'Enter the password again'],
+    ['an unreadable password', { code: 'unreadable' }, 'Enter the password again'],
+    ['a server that is gone', { code: 'mail-unreachable' }, 'Check the mail server'],
+    ['a refused token', { channel: 'push', code: 'UNAUTHORIZED' }, 'Enter a new token'],
+    ["Expo's own trouble", { channel: 'push', code: 'http-503' }, 'Open the account'],
+    ['a code nobody knows', { code: 'unknown' }, 'Check the mail server'],
+  ])('offers what helps against %s', (_what, changes, action) => {
+    expect(problemTrouble(mail(changes), owner, now).repair).toEqual({
+      action,
+      customerId: 'customer-1',
+      accountId: 'account-1',
+      whose: 'Mail server of Bistro Group',
+    });
+  });
+
+  it('says whose it is to who sees several customers, and which apps it is about', () => {
+    const text = expect.stringMatching(
+      /^Since .+\. The mail server refused the user or the password\. Enter them again\. The account Mail server sends the emails of bookings and menuqr\.$/,
+    );
+    expect(problemTrouble(mail(), owner, now)).toMatchObject({ title: 'Email is failing for Bistro Group', text });
+    expect(problemTrouble(mail(), both, now)).toMatchObject({ title: 'Email is failing for Bistro Group', text });
+    expect(problemTrouble(mail(), member('manager'), now)).toMatchObject({ title: 'Email is failing', text });
+  });
+
+  it('tells an account that no app uses, and one that can not send at all', () => {
+    const push = mail({ channel: 'push', accountName: 'Expo', code: 'unreadable', apps: [] });
+    const { title, text } = problemTrouble(push, owner, now);
+    expect(title).toBe("Push can't be sent for Bistro Group");
+    expect(text).toContain('No app uses the account Expo now.');
+  });
+
+  it('has no button for who may only look, and says who can do it', () => {
+    for (const me of [member('viewer'), { ...both, customers: both.customers.toReversed().slice(0, 1) }]) {
+      const { text, repair } = problemTrouble(mail(), me, now);
+      expect(repair).toBeNull();
+      expect(text).toContain('Someone who can change settings has to enter them again.');
+    }
+  });
+
+  it('counts the events that failed, and names our log only to our own people', () => {
+    expect(problemTrouble(events(1), owner, now)).toMatchObject({
+      title: '1 event failed for Bistro Group',
+      text: expect.stringContaining("Look in the worker's log."),
+      repair: null,
+    });
+    const theirs = problemTrouble(events(1240), member('manager'), now);
+    expect(theirs.title).toBe('1,240 events failed');
+    expect(theirs.text).toContain("Tell notify's team.");
+    expect(theirs.text).not.toContain('log');
+  });
+
+  it('is the worker too', () => {
+    const gone = { kind: 'worker', seenAt: minutesAgo(12) } as const;
+    expect(problemTrouble(gone, owner, now).title).toBe('The worker does not answer');
+    expect(problemTrouble(gone, member('viewer'), now).title).toBe('notify has stopped sending');
   });
 });
 

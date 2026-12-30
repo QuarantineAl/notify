@@ -1,28 +1,38 @@
+import type { MeView } from '../../service/src/admin/admin.contract.js';
 import { createValue } from './value.js';
 
 // Which page is open, in the browser's address and its history. After the #
 // is which of a customer's forms is open, so that the back button closes it.
-export type Path = '/' | '/history' | `/customers/${string}`;
+// `/`: the dashboard. `/customers`: the list, for notify's owner. `/settings`:
+// the same for a customer's own people.
+export type Path = '/' | '/history' | List | `/customers/${string}`;
+type List = '/customers' | '/settings';
 export type Form =
   'new-app' | 'new-account' | 'new-person' | `app/${string}` | `account/${string}` | `person/${string}`;
-export type Address = Path | `/customers/${string}#${Form}`;
+export type Address = Path | `/?${string}` | `/customers/${string}#${Form}`;
 
 export interface Place {
   path: Path;
   // Null for every page that isn't a customer's.
   customerId: string | null;
+  // The dashboard's filters (filters.ts), with the question mark. Anything:
+  // it may be typed by hand.
+  search: string;
   // Without its #. Anything: it may be typed by hand.
   form: string;
 }
 
+export const listFor = ({ owner }: MeView): List => (owner ? '/customers' : '/settings');
 export const pathOf = (customerId: string): `/customers/${string}` => `/customers/${customerId}`;
 export const formOf = (customerId: string, form: Form): Address => `${pathOf(customerId)}#${form}`;
 
+const PAGES = ['/history', '/customers', '/settings'] as const;
+
 function read(): Place {
-  const { pathname, hash } = window.location;
+  const { pathname, search, hash } = window.location;
   const customerId = /^\/customers\/([\w-]+)/.exec(pathname)?.[1] ?? null;
-  const path = customerId ? pathOf(customerId) : pathname.startsWith('/history') ? '/history' : '/';
-  return { path, customerId, form: hash.slice(1) };
+  const path = customerId ? pathOf(customerId) : (PAGES.find((page) => pathname.startsWith(page)) ?? '/');
+  return { path, customerId, search: path === '/' ? search : '', form: hash.slice(1) };
 }
 
 export const address = createValue<Place>(read());
@@ -30,9 +40,11 @@ export const address = createValue<Place>(read());
 window.addEventListener('popstate', () => address.set(read()));
 
 // `replace`: instead of the page that is open, for a form that is done.
-export function goTo(next: Address, { replace = false } = {}): void {
+// `stay`: it is still the same page, so it doesn't scroll to its top.
+export function goTo(next: Address, { replace = false, stay = false } = {}): void {
+  const { pathname, search, hash } = window.location;
   if (replace) window.history.replaceState(null, '', next);
-  else if (next !== `${window.location.pathname}${window.location.hash}`) window.history.pushState(null, '', next);
-  window.scrollTo(0, 0);
+  else if (next !== `${pathname}${search}${hash}`) window.history.pushState(null, '', next);
+  if (!stay) window.scrollTo(0, 0);
   address.set(read());
 }

@@ -7,6 +7,7 @@ import type {
   MemberRole,
   MeView,
   PersonView,
+  Problem,
 } from '../../service/src/admin/admin.contract.js';
 import { failureMeaning, type Reader } from '../../service/src/common/failures.js';
 import type { Customers } from './api.js';
@@ -78,7 +79,10 @@ export function troublesOf(view: Customers, me: MeView): Trouble[] {
 }
 
 // `forTeam`: a customer's people know no worker, and can't look in its log.
-export function workerGone({ workerSeenAt, answeredAt }: Customers, forTeam: boolean): Trouble {
+export function workerGone(
+  { workerSeenAt, answeredAt }: Pick<Customers, 'workerSeenAt' | 'answeredAt'>,
+  forTeam: boolean,
+): Trouble {
   const seen = workerSeenAt && ago(workerSeenAt, answeredAt);
   if (!forTeam) {
     return {
@@ -119,13 +123,46 @@ export function accountTrouble({ provider, state, smtp, failure }: AccountView, 
 
 const LOGIN_REFUSED = ['mail-login-refused', 'AUTHENTICATION_ERROR', 'UNAUTHORIZED'];
 
-function repairOf({ provider, state, smtp, failure }: AccountView): string {
+function repairOf({ provider, channel, state, smtp, failure }: AccountView): string {
   if (provider === 'smtp' && !smtp) return 'Enter everything again';
-  if (state === 'unreadable' || LOGIN_REFUSED.includes(failure?.code ?? '')) {
-    return provider === 'smtp' ? 'Enter the password again' : 'Enter a new token';
+  return repairFor(channel, state === 'unreadable' ? 'unreadable' : (failure?.code ?? ''));
+}
+
+function repairFor(channel: AccountChannel, code: string): string {
+  if (code === 'unreadable' || LOGIN_REFUSED.includes(code)) {
+    return channel === 'email' ? 'Enter the password again' : 'Enter a new token';
   }
   // Expo's other failures are its own or the app's, not the token's.
-  return provider === 'smtp' ? 'Check the mail server' : 'Open the account';
+  return channel === 'email' ? 'Check the mail server' : 'Open the account';
+}
+
+// The same for the dashboard, which knows less about each account.
+export function problemTrouble(problem: Problem, me: MeView, now: Date): Trouble {
+  if (problem.kind === 'worker') return workerGone({ workerSeenAt: problem.seenAt, answeredAt: now }, me.owner);
+  const { customerId, customerName, since } = problem;
+  const { manage, reader } = rightsOf(me, { id: customerId, removing: false });
+  const whose = me.owner || me.customers.length > 1 ? ` for ${customerName}` : '';
+  if (problem.kind === 'events') {
+    const { number } = problem;
+    return {
+      title: `${number.toLocaleString('en-US')} event${number === 1 ? '' : 's'} failed${whose}`,
+      text: `Since ${sinceWhen(since)}, ${number === 1 ? 'an event' : 'events'} could not be put in the bell, so people are missing news. It is kept for 7 days. ${reader === 'team' ? "Look in the worker's log." : "Tell notify's team."}`,
+      repair: null,
+    };
+  }
+  const { accountId, accountName, channel, code, apps } = problem;
+  const messages = channel === 'email' ? 'emails' : 'pushes';
+  return {
+    title: `${CHANNEL_NAMES[channel]} ${code === 'unreadable' ? "can't be sent" : 'is failing'}${whose}`,
+    text: `${failureText({ code, since }, reader)} ${
+      apps.length
+        ? `The account ${accountName} sends the ${messages} of ${inWords(apps)}.`
+        : `No app uses the account ${accountName} now.`
+    }`,
+    repair: manage
+      ? { customerId, accountId, action: repairFor(channel, code), whose: `${accountName} of ${customerName}` }
+      : null,
+  };
 }
 
 // The link back to the list. A customer's people don't see all of them.
@@ -273,18 +310,22 @@ export function when(iso: string, now = new Date()): string {
   return `${day} at ${time(at)}`;
 }
 
-export function ago(iso: string, now: Date): string {
+export const ago = (iso: string, now: Date): string => `${howLong(iso, now)} ago`;
+
+// "40 min", "2 days".
+export function howLong(iso: string, now: Date): string {
   const seconds = Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 1_000));
-  if (seconds < 60) return `${seconds} s ago`;
-  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h`;
   const days = Math.floor(seconds / 86_400);
-  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+  return `${days} ${days === 1 ? 'day' : 'days'}`;
 }
 
 // Since when it fails, and what that means.
 export function failureText(failure: AccountView['failure'], reader: Reader): string {
   if (!failure) return '';
-  const since = when(failure.since).replace('today at ', '');
-  return `Since ${since}. ${failureMeaning(failure.code, reader)}`;
+  return `Since ${sinceWhen(failure.since)}. ${failureMeaning(failure.code, reader)}`;
 }
+
+const sinceWhen = (iso: string): string => when(iso).replace('today at ', '');

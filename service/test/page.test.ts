@@ -39,7 +39,7 @@ describe("the page's files", () => {
 
   const get = (path: string) => fetch(`${service.url}${path}`);
 
-  it.each(['/', '/history', '/customers/8a0f4c1e-0000-4000-8000-000000000001'])(
+  it.each(['/', '/?days=7', '/history', '/customers', '/settings', '/customers/8a0f4c1e-0000-4000-8000-000000000001'])(
     'serves the page at %s, asked for again each time',
     async (path) => {
       const response = await get(path);
@@ -57,20 +57,14 @@ describe("the page's files", () => {
     expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
   });
 
-  it.each([
-    '/unknown',
-    '/index.html',
-    '/notes.txt',
-    '/assets',
-    '/assets/',
-    '/assets/gone.js',
-    '/settings',
-    '/customers',
-  ])('answers 404 in the normal form for %s', async (path) => {
-    const response = await get(path);
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ statusCode: 404, code: 'not-found' });
-  });
+  it.each(['/unknown', '/index.html', '/notes.txt', '/assets', '/assets/', '/assets/gone.js'])(
+    'answers 404 in the normal form for %s',
+    async (path) => {
+      const response = await get(path);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ statusCode: 404, code: 'not-found' });
+    },
+  );
 
   it.each([
     '/assets/../notes.txt',

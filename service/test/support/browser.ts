@@ -77,6 +77,13 @@ export async function visit(
   context.on('weberror', (error) => problems.push(String(error.error())));
   const page = await context.newPage();
 
+  // It learns that with the next frame, which a busy machine may put off for
+  // long. A screenshot asks for one now.
+  const drawn = async () => {
+    await page.screenshot();
+    await page.waitForFunction(DRAWN, undefined, { polling: 50 });
+  };
+
   return {
     page,
     login,
@@ -84,6 +91,7 @@ export async function visit(
     looksRight: async () => {
       for (const { size: viewport, colorScheme } of LOOKS) {
         await page.setViewportSize(viewport);
+        await drawn();
         await page.emulateMedia({ colorScheme });
         await page.evaluate(axe.source);
         const found = (await page.evaluate(AXE)) as string[];
@@ -95,6 +103,7 @@ export async function visit(
       }
       // Narrower than any phone sold today, but it is what zooming in gives.
       await page.setViewportSize({ width: 320, height: 640 });
+      await drawn();
       expect(await page.evaluate(CROOKED), '320 px').toEqual([]);
       expect(await page.evaluate(COVERED), '320 px').toEqual([]);
       await page.setViewportSize(size);
@@ -116,9 +125,33 @@ export async function visit(
 export const hasFocus = (control: Locator): Promise<boolean> =>
   control.evaluate((element: any) => element === element.ownerDocument.activeElement);
 
+export const heading = ({ page }: Visit, name: string) => page.getByRole('heading', { level: 1, name, exact: true });
+export const button = ({ page }: Visit, name: string) => page.getByRole('button', { name, exact: true });
+export const link = ({ page }: Visit, name: string) => page.getByRole('link', { name, exact: true });
+export const section = ({ page }: Visit, name: string) => page.getByRole('region', { name, exact: true });
+export const field = ({ page }: Visit, name: string) => page.getByLabel(name, { exact: true });
+export const said = ({ page }: Visit, text: string | RegExp) => page.getByRole('status').getByText(text);
+export const main = ({ page }: Visit) => page.getByRole('main');
+
+// Holds an answer back until the test has seen what is shown meanwhile.
+export const gate = () => {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { opened, release: () => open() };
+};
+
+export const OWNER = { roles: ['notify:admin'], email: 'owner@example.test' };
+
+// As a clock where the reader is shows it.
+export const clock = (at: Date) =>
+  new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: TIME_ZONE }).format(at);
+
 // Text, not functions: they run in the page, and this program has no types for it.
 const AXE = `axe.run().then(({ violations }) =>
   violations.map(({ id, nodes }) => id + ': ' + nodes.map(({ html, failureSummary }) => html + ' ' + failureSummary).join(', ')))`;
+// A chart draws itself again once it knows its new width.
+const DRAWN = `[...document.querySelectorAll('.plot')].every((plot) =>
+  plot.firstElementChild?.getAttribute('width') === String(plot.clientWidth))`;
 const CROOKED = `[
   ...(document.documentElement.scrollWidth > innerWidth ? ['scrolls sideways'] : []),
   ...[...document.querySelectorAll('a, button, input, select')]

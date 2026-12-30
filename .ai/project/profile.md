@@ -92,7 +92,7 @@ service/                 the notify service (npm workspace `notify-service`)
 ├── drizzle/             migrations; made by `db:generate`, never edited after release
 ├── test/                tests that start the whole service on Postgres (*.test.ts); browser/ opens the built page in Chromium; support/ has the fake Zitadel, Expo and keys
 └── Dockerfile           the one image; built from the repository root
-admin/                   the page, for the owner and customers' people (npm workspace `notify-admin`): src/customers/, history/, components/; api.ts is the only file that calls the service
+admin/                   the page, for the owner and customers' people (npm workspace `notify-admin`): src/dashboard/, customers/, history/, components/; api.ts is the only file that calls the service
 packages/
 ├── client/              @quarantineal/notify-client: src/outbox.ts, relay.ts, client.ts, contract.ts; test/ races on Postgres
 └── react/               @quarantineal/notify-react: src/sse.ts (stream over fetch), store.ts, hooks.tsx; src/testing/ a fake notify

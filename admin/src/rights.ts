@@ -12,7 +12,10 @@ export interface Rights {
   reader: Reader;
 }
 
-export function rightsOf({ owner, customers }: MeView, { id, removing }: CustomerView): Rights {
+export function rightsOf(
+  { owner, customers }: MeView,
+  { id, removing }: Pick<CustomerView, 'id' | 'removing'>,
+): Rights {
   const isManager = customers.some((one) => one.id === id && one.role === 'manager');
   const reader = owner ? 'team' : isManager ? 'manager' : 'viewer';
   if (removing) return { own: false, manage: false, reader };
