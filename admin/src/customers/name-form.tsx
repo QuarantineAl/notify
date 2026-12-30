@@ -34,7 +34,7 @@ export function NameForm({ title, action, initialName = '', save, onClose }: Nam
   );
 
   return (
-    <Dialog title={title} onClose={onClose}>
+    <Dialog title={title} onClose={onClose} locked={form.doing !== null}>
       <form ref={form.ref} className="form" noValidate onSubmit={submit}>
         <Field label="Name" error={form.errors.name} hint="Of the organization, as everyone here knows it.">
           {(control) => (
@@ -53,7 +53,9 @@ export function NameForm({ title, action, initialName = '', save, onClose }: Nam
           <Button type="submit" look="main" busy={form.doing && 'Saving…'}>
             {action}
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose} disabled={form.doing !== null}>
+            Cancel
+          </Button>
         </div>
       </form>
     </Dialog>

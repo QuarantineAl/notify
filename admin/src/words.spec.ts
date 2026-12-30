@@ -79,7 +79,23 @@ describe('what is broken', () => {
     ['an unreadable token', account({ ...expo, state: 'unreadable' }), 'Enter a new token'],
   ])('offers what helps against %s', (_what, broken, action) => {
     expect(troublesOf(view(minutesAgo(1), [bistro([account(), broken])]))).toEqual([
-      expect.objectContaining({ repair: { action, customerId: 'customer-1', accountId: 'account-1' } }),
+      expect.objectContaining({
+        repair: { action, customerId: 'customer-1', accountId: 'account-1', whose: `${broken.name} of Bistro Group` },
+      }),
+    ]);
+  });
+
+  it('names the customer of a bell that fails', () => {
+    const failure = { code: 'event-failed', since: minutesAgo(30) };
+    const app = {
+      app: 'menuqr',
+      publisherId: '1',
+      registered: true,
+      bell: { state: 'failing', failure } as const,
+      accounts: { push: null, email: null },
+    };
+    expect(troublesOf(view(minutesAgo(1), [{ ...bistro([]), apps: [app] }]))).toMatchObject([
+      { title: 'The bell of menuqr is failing for Bistro Group', repair: null },
     ]);
   });
 

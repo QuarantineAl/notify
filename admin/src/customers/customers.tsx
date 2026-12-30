@@ -73,7 +73,9 @@ function CustomerList({ answer }: { answer: Answer<View> }) {
             <p>{text}</p>
             {repair && (
               <Link className="button main" href={formOf(repair.customerId, `account/${repair.accountId}`)}>
-                {repair.action}
+                <span>
+                  {repair.action} <span className="unseen">for {repair.whose}</span>
+                </span>
               </Link>
             )}
           </Alert>

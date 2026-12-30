@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError } from './api.js';
+import { ApiError, loginHasEnded } from './api.js';
 
 export interface Answer<T> {
   // Stays when a later request fails.
@@ -7,7 +7,7 @@ export interface Answer<T> {
   // What went wrong with the last request, for the reader.
   problem: string | null;
   busy: boolean;
-  // Asks again. False when that failed.
+  // Asks again, and ends when the newest answer is there. False when that failed.
   reload: () => Promise<boolean>;
 }
 
@@ -19,33 +19,44 @@ export function useAnswer<T>(ask: (signal: AbortSignal) => Promise<T>, everyMs?:
     problem: null,
     busy: true,
   });
-  const running = useRef<AbortController>(null);
+  const newest = useRef<{ request: AbortController; done: Promise<boolean> }>(null);
 
-  const reload = useCallback(async () => {
-    running.current?.abort();
-    const mine = new AbortController();
-    running.current = mine;
+  const reload = useCallback(() => {
+    newest.current?.request.abort();
+    const request = new AbortController();
+    // Overtaken: whoever waits goes on with the newer one. Null: the page is left.
+    const overtaken = () => newest.current?.done ?? false;
+    const load = async () => {
+      try {
+        const data = await ask(request.signal);
+        if (request.signal.aborted) return overtaken();
+        setState({ data, problem: null, busy: false });
+        return true;
+      } catch (error) {
+        if (request.signal.aborted) return overtaken();
+        setState((old) => ({ ...old, problem: messageOf(error), busy: false }));
+        return false;
+      }
+    };
     setState((old) => ({ ...old, busy: true }));
-    try {
-      const data = await ask(mine.signal);
-      if (mine.signal.aborted) return false;
-      setState({ data, problem: null, busy: false });
-      return true;
-    } catch (error) {
-      if (!mine.signal.aborted) setState((old) => ({ ...old, problem: messageOf(error), busy: false }));
-      return false;
-    }
+    const done = load();
+    newest.current = { request, done };
+    return done;
   }, [ask]);
 
   useEffect(() => {
     void reload();
-    return () => running.current?.abort();
+    return () => {
+      newest.current?.request.abort();
+      newest.current = null;
+    };
   }, [reload]);
 
   useEffect(() => {
     if (!everyMs) return;
     const refresh = () => {
-      if (document.visibilityState === 'visible') void reload();
+      // Without a login the message would come back each time.
+      if (document.visibilityState === 'visible' && !loginHasEnded()) void reload();
     };
     const timer = setInterval(refresh, everyMs);
     document.addEventListener('visibilitychange', refresh);

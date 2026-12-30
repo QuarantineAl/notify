@@ -4,10 +4,10 @@ import { failureMeaning } from '../../../service/src/common/failures.js';
 import { pathOf } from '../address.js';
 import { api } from '../api.js';
 import { Button } from '../components/button.js';
+import { Cancel } from '../components/cancel.js';
 import { Dialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { FormResult } from '../components/form-result.js';
-import { Link } from '../components/link.js';
 import { Notice } from '../components/notice.js';
 import { PageTitle } from '../components/page-title.js';
 import { State } from '../components/state.js';
@@ -213,9 +213,7 @@ export function AccountForm(props: AccountFormProps) {
                 </Button>
               </>
             ) : (
-              <Link className="button quiet" href={pathOf(customerId)}>
-                Cancel
-              </Link>
+              <Cancel href={pathOf(customerId)} disabled={doing !== null} />
             )}
           </div>
           {noTest && <p className="small">{noTest}</p>}

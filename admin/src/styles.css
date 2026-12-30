@@ -49,7 +49,8 @@ body {
     'Segoe UI',
     Roboto,
     sans-serif;
-  overflow-wrap: break-word;
+  /* Not `break-word`: names may be long, and that lets them push a box wider. */
+  overflow-wrap: anywhere;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
@@ -302,9 +303,14 @@ main > :empty,
   display: contents;
 }
 
-@media (width >= 860px) {
+@media (width >= 1024px) {
   .split {
     grid-template-columns: minmax(0, 1fr) 20rem;
+  }
+
+  /* As high as with a button, so that titles side by side are on one line. */
+  .split .head {
+    min-height: 44px;
   }
 }
 
@@ -456,6 +462,8 @@ main > :empty,
 
 table {
   width: 100%;
+  /* Otherwise one long name takes the room of all other columns. */
+  table-layout: fixed;
   border-collapse: collapse;
 }
 
@@ -481,12 +489,16 @@ tbody td:first-child .small {
 }
 
 /* Only a column of buttons has no name. */
+thead td {
+  width: 7rem;
+}
+
 td[data-label=''] {
   text-align: right;
 }
 
 /* The columns don't fit on a phone: each row becomes a block. */
-@media (width < 640px) {
+@media (width < 720px) {
   table,
   tbody {
     display: block;
@@ -503,7 +515,7 @@ td[data-label=''] {
 
   tbody tr {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
     gap: 0.5rem;
     padding: 0.875rem 1rem;
   }

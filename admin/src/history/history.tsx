@@ -82,7 +82,8 @@ function Entries({ customerId, newest, title }: EntriesProps) {
       {entries.length > 0 && (
         <List ref={rows}>
           {entries.map((entry, index) => (
-            // Entries have no id, and a row holds no state that could get mixed up.
+            // Against RCOMP-10: entries have no id, and two can be the same in
+            // everything. A row holds no state that could get mixed up.
             <li key={index} tabIndex={-1}>
               <span className="whole">{historyText(entry)}</span>
               <span className="detail small">

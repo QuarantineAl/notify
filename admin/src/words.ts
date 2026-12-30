@@ -31,8 +31,8 @@ export interface Trouble {
   title: string;
   text: string;
   // The account whose form repairs it, and what to do there. Null: nothing on
-  // this page does.
-  repair: { customerId: string; accountId: string; action: string } | null;
+  // this page does. `whose` tells two such links apart.
+  repair: { customerId: string; accountId: string; action: string; whose: string } | null;
 }
 
 // Nothing before the first worker reported: until then nobody knows.
@@ -46,13 +46,24 @@ export function troublesOf(view: Customers): Trouble[] {
       return view.customers.flatMap((customer) => [
         ...customer.apps.flatMap(({ app, bell }) =>
           bell.failure
-            ? [{ title: `The bell is failing for ${app}`, text: failureText(bell.failure), repair: null }]
+            ? [
+                {
+                  title: `The bell of ${app} is failing for ${customer.name}`,
+                  text: failureText(bell.failure),
+                  repair: null,
+                },
+              ]
             : [],
         ),
         ...customer.accounts.filter(isBroken).map((account) => ({
           title: `${account.name} ${account.state === 'failing' ? 'is failing' : "can't send"} for ${customer.name}`,
           text: `${accountTrouble(account)} ${capital(useOf(account))}.`,
-          repair: { customerId: customer.id, accountId: account.id, action: repairOf(account) },
+          repair: {
+            customerId: customer.id,
+            accountId: account.id,
+            action: repairOf(account),
+            whose: `${account.name} of ${customer.name}`,
+          },
         })),
       ]);
   }

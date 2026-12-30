@@ -96,8 +96,8 @@ const send = async (method: string, path: string, body: unknown = {}) => {
 const MAIL = { name: 'Mail server', host: 'smtp.bistro.example', port: 587, from: 'hello@bistro.example' };
 const addMail = async (customer: string, changes: Partial<typeof MAIL> = {}) =>
   (await send('POST', `${customer}/accounts`, { provider: 'smtp', ...MAIL, ...MAIL_LOGIN, ...changes })).id;
-const addExpo = async (customer: string, accessToken = 'made-up-token') =>
-  (await send('POST', `${customer}/accounts`, { provider: 'expo', name: 'Expo', accessToken })).id;
+const addExpo = async (customer: string, accessToken = 'made-up-token', name = 'Expo') =>
+  (await send('POST', `${customer}/accounts`, { provider: 'expo', name, accessToken })).id;
 const use = (customer: string, app: string, chosen: { email?: string | null; push?: string | null }) =>
   send('PATCH', `${customer}/apps/${app}`, { accounts: chosen });
 
@@ -120,6 +120,24 @@ const failing = (failureCode: string, failingSince = minutesAgo(130)) => ({
   failingSince,
   lastFailureAt: new Date(),
 });
+
+// The longest that the contract allows, without a place to break.
+const LONGEST = { name: 'n'.repeat(79), app: 'a'.repeat(62) };
+const seedLongest = async () => {
+  const customer = await seedCustomer(database, {
+    name: `C${LONGEST.name}`,
+    apps: [
+      { app: `b${LONGEST.app}`, publisherId: '1001' },
+      { app: `c${LONGEST.app}`, publisherId: '1002' },
+    ],
+  });
+  const mail = await addMail(customer, { name: `M${LONGEST.name}` });
+  const expo = await addExpo(customer, undefined, `E${LONGEST.name}`);
+  for (const app of ['b', 'c']) await use(customer, `${app}${LONGEST.app}`, { email: mail, push: expo });
+  await report(mail, failing('mail-login-refused'));
+  await database.db.insert(bellStatus).values({ app: `b${LONGEST.app}`, ...failing('event-failed') });
+  return { customer, mail };
+};
 
 it('carries the licenses of what is built into it', async () => {
   const [packages, icons] = await Promise.all(
@@ -325,7 +343,9 @@ describe('Customers', () => {
     await section(visited, 'Second mail server is failing for Bistro Group')
       .getByText(FAILURES['mail-unconfirmed']!.meaning)
       .waitFor();
-    await section(visited, 'The bell is failing for bookings').getByText(FAILURES['event-failed']!.meaning).waitFor();
+    await section(visited, 'The bell of bookings is failing for Bistro Group')
+      .getByText(FAILURES['event-failed']!.meaning)
+      .waitFor();
     const row = visited.page.getByRole('row', { name: /Bistro Group/ });
     await row.getByText(/^Paused since/).waitFor();
     await row.getByText('Untested', { exact: true }).waitFor();
@@ -417,6 +437,82 @@ describe('Customers', () => {
     await visited.page.getByText('This may be out of date.').waitFor();
     expect(await link(visited, 'Bistro Group').isVisible()).toBe(true);
     await visited.looksRight();
+  });
+
+  it('names the customer and the account in the link that repairs it', async () => {
+    const [bistro, salon] = [await seedBistro(), await seedCustomer(database, { name: 'Salon Arta', apps: [] })];
+    for (const customer of [bistro, salon]) await report(await addMail(customer), failing('mail-login-refused'));
+    const visited = await start('/');
+    await link(visited, 'Enter the password again for Mail server of Bistro Group').waitFor();
+    await link(visited, 'Enter the password again for Mail server of Salon Arta').waitFor();
+  });
+
+  it('the longest names stay inside the page and cover nothing', async () => {
+    const { customer, mail } = await seedLongest();
+    const visited = await start('/');
+    for (const [form, title] of [
+      ['', `C${LONGEST.name}`],
+      [`#account/${mail}`, `M${LONGEST.name}`],
+      [`#app/b${LONGEST.app}`, `b${LONGEST.app}`],
+    ] as const) {
+      await visited.page.goto(`/customers/${customer}${form}`);
+      await heading(visited, title).waitFor();
+      await visited.looksRight();
+    }
+    await visited.page.goto(`/customers/${customer}`);
+    await button(visited, 'Pause sending').click();
+    await visited.looksRight();
+    await visited.page.goto(`/customers/${customer}#account/${mail}`);
+    await button(visited, 'Remove').click();
+    await visited.looksRight();
+    await visited.page.goto('/history');
+    await visited.page.getByRole('listitem').first().waitFor();
+    await visited.looksRight();
+    await visited.page.goto('/');
+    await visited.page.getByRole('table').waitFor();
+    await visited.looksRight();
+    // The other columns keep their room, so no short word is cut in two.
+    await visited.page.setViewportSize(DESKTOP);
+    const email = visited.page.getByRole('columnheader', { name: 'Email' });
+    expect((await email.boundingBox())!.width).toBeGreaterThan(200);
+  });
+
+  it('a long address as the name of an account does not run under a button', async () => {
+    const customer = await seedBistro();
+    const account = await addMail(customer, { name: 'notifications@bistrogroup-prishtina.example' });
+    await use(customer, 'menuqr', { email: account });
+    const visited = await start(`/customers/${customer}`);
+    await section(visited, 'Apps').getByRole('table').waitFor();
+    await visited.looksRight();
+  });
+
+  it('a double click adds one customer, and nothing cancels while it is saved', async () => {
+    const visited = await start('/');
+    const { page } = visited;
+    const answer = gate();
+    let asked = 0;
+    await page.route('**/admin/api/customers', async (route: Route) => {
+      if (route.request().method() === 'POST') {
+        asked++;
+        await answer.opened;
+      }
+      return route.fallback();
+    });
+    await button(visited, 'Add a customer').click();
+    const dialog = page.getByRole('dialog', { name: 'Add a customer' });
+    await dialog.getByLabel('Name').fill('Salon Arta');
+    await dialog.getByRole('button', { name: 'Add' }).dblclick();
+    await dialog.getByLabel('Name').press('Enter');
+    await dialog.getByRole('button', { name: 'Saving…' }).waitFor();
+    expect(await dialog.getByRole('button', { name: 'Cancel' }).isDisabled()).toBe(true);
+    // Twice: a browser lets a page refuse only the first.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    expect(await dialog.isVisible()).toBe(true);
+    answer.release();
+    await heading(visited, 'Salon Arta').waitFor();
+    expect(asked).toBe(1);
+    expect(await database.db.select().from(customers)).toHaveLength(1);
   });
 
   it('a name that is taken is said at its field', async () => {
@@ -557,6 +653,59 @@ describe('a customer', () => {
     await said(visited, 'The account Mail server was removed.').waitFor();
     await section(visited, 'Accounts that send').getByText('No accounts yet.').waitFor();
     await visited.looksRight();
+  });
+
+  it('what was typed for one app or account is not there for another', async () => {
+    const customer = await seedBistro();
+    const [first, second] = [await addMail(customer), await addMail(customer, { name: 'Second mail server' })];
+    const visited = await start(`/customers/${customer}#app/menuqr`);
+    const { page } = visited;
+    // Only the address changes, as with the back button.
+    const goTo = (form: string) => page.evaluate(`location.hash = ${JSON.stringify(form)}`);
+    await field(visited, 'Machine user').fill('777');
+    await goTo('app/bookings');
+    await heading(visited, 'bookings').waitFor();
+    expect(await field(visited, 'Machine user').inputValue()).toBe('1002');
+
+    await goTo(`account/${first}`);
+    await field(visited, 'Emails come from').fill('typed@bistro.example');
+    await goTo(`account/${second}`);
+    await heading(visited, 'Second mail server').waitFor();
+    expect(await field(visited, 'Emails come from').inputValue()).toBe(MAIL.from);
+  });
+
+  it('a chosen account that is removed meanwhile is no longer chosen', async () => {
+    const customer = await seedBistro();
+    const [kept, removed] = [await addMail(customer), await addMail(customer, { name: 'Second mail server' })];
+    await use(customer, 'menuqr', { email: kept });
+    const visited = await prepare();
+    await visited.page.clock.install();
+    await visited.page.goto(`/customers/${customer}#app/menuqr`);
+    const email = field(visited, 'Email');
+    await email.selectOption({ label: 'Second mail server' });
+    await send('DELETE', `${customer}/accounts/${removed}`);
+    await visited.page.clock.fastForward(30_000);
+    await email.getByText('Second mail server').waitFor({ state: 'detached' });
+    expect(await email.inputValue()).toBe(kept);
+    await button(visited, 'Save').click();
+    await said(visited, 'The app menuqr was saved.').waitFor();
+  });
+
+  it('says what comes next after the first app, and does not cancel while it is saved', async () => {
+    const visited = await start(`/customers/${await seedCustomer(database, { name: 'Salon Arta', apps: [] })}#new-app`);
+    const answer = gate();
+    await visited.page.route('**/apps', async (route: Route) => {
+      await answer.opened;
+      return route.fallback();
+    });
+    await field(visited, 'App').fill('salon');
+    await field(visited, 'Machine user').fill('1001');
+    await button(visited, 'Add').click();
+    await button(visited, 'Saving…').waitFor();
+    expect(await button(visited, 'Cancel').isDisabled()).toBe(true);
+    expect(await link(visited, 'Cancel').count()).toBe(0);
+    answer.release();
+    await said(visited, 'The app salon was added. Next, add an account for it to send with.').waitFor();
   });
 
   it('an app changes its machine user and switches a channel off, and what was typed is not lost', async () => {
@@ -713,6 +862,62 @@ describe('the form of an account', () => {
     await visited.looksRight();
   });
 
+  it('a second click asks for no second test, and leaving stops asking for its answer', async () => {
+    const customer = await seedBistro();
+    const visited = await prepare();
+    const { page } = visited;
+    await page.clock.install();
+    await page.goto(`/customers/${customer}#account/${await addMail(customer)}`);
+    const asked: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/tests')) asked.push(request.method());
+    });
+    const looked = page.waitForResponse(/\/tests\/.+/);
+    await button(visited, 'Send me a test').click();
+    // It has moved down by a line; `force`, as it says that it can't be pressed.
+    await button(visited, 'Sending…').click({ force: true });
+    await page.clock.runFor(1_000);
+    await looked;
+    expect(asked).toEqual(['POST', 'GET']);
+    await link(visited, 'Bistro Group').click();
+    await heading(visited, 'Bistro Group').waitFor();
+    await page.clock.runFor(5_000);
+    // Long enough for a request that was on its way.
+    await page.evaluate("fetch('/admin/api/me')");
+    expect(asked).toEqual(['POST', 'GET']);
+  });
+
+  it('knows the account it just added, also when the list is asked for twice', async () => {
+    const customer = await seedBistro();
+    const visited = await start(`/customers/${customer}#new-account`);
+    const { page } = visited;
+    await page.getByRole('radio', { name: /Expo/ }).check();
+    await field(visited, 'Expo access token').fill('made-up-token');
+    const [first, second] = [gate(), gate()];
+    const arrived = [gate(), gate()];
+    let lists = 0;
+    await page.route('**/admin/api/customers', async (route: Route) => {
+      const mine = lists++;
+      arrived[mine]?.release();
+      await [first, second][mine]?.opened;
+      // The overtaken one has nobody left to answer.
+      return route.fallback().catch(() => {});
+    });
+    await button(visited, 'Save').click();
+    await arrived[0]!.opened;
+    // As when the reader comes back to this tab.
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await arrived[1]!.opened;
+    first.release();
+    await page.evaluate("fetch('/admin/api/me')");
+    expect(await heading(visited, 'There is no such account').count()).toBe(0);
+    expect(await button(visited, 'Saving…').count()).toBe(1);
+    expect(await button(visited, 'Cancel').isDisabled()).toBe(true);
+    second.release();
+    await heading(visited, 'Expo').waitFor();
+    await said(visited, /^Saved\./).waitFor();
+  });
+
   it('has no test email without a confirmed address, and says why', async () => {
     const customer = await seedBistro();
     const visited = await start(
@@ -799,6 +1004,39 @@ describe('the login', () => {
     await dialog.getByRole('button', { name: 'Close' }).click();
     await dialog.waitFor({ state: 'detached' });
     expect(await heading(visited, 'Customers').isVisible()).toBe(true);
+  });
+
+  it('stays quiet once it was read, until something is asked for, and goes on when the login works', async () => {
+    const customer = await seedBistro();
+    const visited = await prepare();
+    const { page } = visited;
+    await page.clock.install();
+    await page.goto(`/customers/${customer}`);
+    await heading(visited, 'Bistro Group').waitFor();
+    visited.login.token = await admin.zitadel.loginToken('owner', { ...OWNER, expiresIn: -60 });
+    visited.expected.add('401');
+    await page.clock.runFor(30_000);
+    const dialog = page.getByRole('dialog', { name: 'Your login has ended' });
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    let asked = 0;
+    page.on('request', (request) => (asked += Number(request.url().endsWith('/customers'))));
+    await page.clock.runFor(90_000);
+    expect(asked).toBe(0);
+    expect(await dialog.count()).toBe(0);
+
+    await button(visited, 'Pause sending').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Pause sending' }).click();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
+
+    // Signed in again in another tab.
+    visited.login.token = owner;
+    await button(visited, 'Try again').click();
+    await page.getByText('This may be out of date.').waitFor({ state: 'detached' });
+    asked = 0;
+    await page.clock.runFor(30_000);
+    await expect.poll(() => asked).toBe(1);
   });
 
   it('says that the role is missing, and nothing else', async () => {

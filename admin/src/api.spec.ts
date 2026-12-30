@@ -91,6 +91,16 @@ describe('api', () => {
     expect(access.get()).toBe('login-ended');
   });
 
+  it.each(['login-ended', 'login-end-read'] as const)(
+    'knows from an answer that the login works again: %s',
+    async (old) => {
+      access.set(old);
+      fetched.mockResolvedValue(json(200, { email: null }));
+      await api.me();
+      expect(access.get()).toBe('ok');
+    },
+  );
+
   it('says that nothing was changed only of a change', async () => {
     fetched.mockImplementation(async () => html(200));
     expect((await problem(api.me())).message).not.toContain('Nothing was changed');

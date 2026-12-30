@@ -42,8 +42,11 @@ export class ApiError extends Error {
 }
 
 // Whether the service still lets this login in. The app shows it over
-// whatever is open, so no page has to care.
-export const access = createValue<'ok' | 'login-ended' | 'role-needed'>('ok');
+// whatever is open, so no page has to care. 'login-end-read': it has ended,
+// and the reader closed the message, for example to copy what they typed.
+export const access = createValue<'ok' | 'login-ended' | 'login-end-read' | 'role-needed'>('ok');
+
+export const loginHasEnded = (): boolean => access.get() === 'login-ended' || access.get() === 'login-end-read';
 
 export type Customers = CustomersView & {
   // By the server's clock: the device's can be wrong.
@@ -146,6 +149,7 @@ async function request(
       : new ApiError('failed', "notify can't be reached. Check your connection and try again.");
   }
   if (response.ok && (isJson || response.status === 204)) {
+    if (loginHasEnded()) access.set('ok');
     return { body: answer, date: new Date(response.headers.get('date') ?? Date.now()) };
   }
   throw problemOf(method, response, isJson ? answer : null);

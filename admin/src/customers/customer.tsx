@@ -82,7 +82,17 @@ export function Customer({ customer, view, answer, place, myAddress }: CustomerP
       );
     }
     if (app || kind === 'new-app') {
-      return <AppForm customer={customer} app={app ?? null} heading={heading} reload={reload} onDone={close} />;
+      return (
+        <AppForm
+          // What was typed belongs to one app.
+          key={app?.app ?? 'new'}
+          customer={customer}
+          app={app ?? null}
+          heading={heading}
+          reload={reload}
+          onDone={close}
+        />
+      );
     }
     if (kind === 'account' || kind === 'app') {
       // With an old answer nobody knows: it may just have been added.

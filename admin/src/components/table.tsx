@@ -6,6 +6,7 @@ interface TableProps {
   rows: { key: string; cells: ReactNode[] }[];
 }
 
+// The columns are equally wide, whatever is in them, but the one of buttons.
 // On a phone each row becomes a block that repeats the columns' names.
 export function Table({ heads, rows }: TableProps) {
   return (

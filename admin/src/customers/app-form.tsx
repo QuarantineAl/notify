@@ -3,9 +3,9 @@ import type { AccountChannel, AppView, CustomerView } from '../../../service/src
 import { pathOf } from '../address.js';
 import { api, type FieldErrors } from '../api.js';
 import { Button } from '../components/button.js';
+import { Cancel } from '../components/cancel.js';
 import { Field } from '../components/field.js';
 import { FormResult } from '../components/form-result.js';
-import { Link } from '../components/link.js';
 import { PageTitle } from '../components/page-title.js';
 import { useForm } from '../use-form.js';
 import { CHANNEL_NAMES, CHANNELS } from '../words.js';
@@ -23,7 +23,11 @@ export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps
   // Only what was typed or chosen here, and only that is sent.
   const [name, setName] = useState('');
   const [publisherId, setPublisherId] = useState<string>();
-  const [chosen, setChosen] = useState<Partial<Record<AccountChannel, string | null>>>({});
+  const [picked, setPicked] = useState<Partial<Record<AccountChannel, string | null>>>({});
+  // Without an account that was removed since: the list shows what is saved then.
+  const chosen: typeof picked = Object.fromEntries(
+    Object.entries(picked).filter(([, id]) => id === null || customer.accounts.some((account) => account.id === id)),
+  );
   const form = useForm<'save'>();
   const machineUser = publisherId ?? app?.publisherId ?? '';
 
@@ -40,7 +44,11 @@ export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps
       onDone(
         app
           ? `The app ${app.app} was saved.`
-          : `The app ${name.trim()} was added. Edit it to choose the accounts it sends with.`,
+          : `The app ${name.trim()} was added. ${
+              customer.accounts.length
+                ? 'Edit it to choose the accounts it sends with.'
+                : 'Next, add an account for it to send with.'
+            }`,
       );
     }
     return null;
@@ -115,7 +123,7 @@ export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps
                       {...control}
                       name={`accounts.${channel}`}
                       value={(channel in chosen ? chosen[channel] : app.accounts[channel]) ?? ''}
-                      onChange={(event) => setChosen((old) => ({ ...old, [channel]: event.target.value || null }))}
+                      onChange={(event) => setPicked((old) => ({ ...old, [channel]: event.target.value || null }))}
                     >
                       <option value="">Off</option>
                       {accounts.map(({ id, name: account }) => (
@@ -135,9 +143,7 @@ export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps
           <Button type="submit" look="main" busy={form.doing && 'Saving…'}>
             {app ? 'Save' : 'Add'}
           </Button>
-          <Link className="button quiet" href={pathOf(customer.id)}>
-            Cancel
-          </Link>
+          <Cancel href={pathOf(customer.id)} disabled={form.doing !== null} />
         </div>
       </form>
     </>

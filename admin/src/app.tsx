@@ -97,7 +97,7 @@ function RoleNeeded() {
 
 // Over the page, which stays as it was: what was typed can still be copied.
 function LoginEnded({ from }: { from: Address }) {
-  const close = () => access.set('ok');
+  const close = () => access.set('login-end-read');
   return (
     <Dialog title="Your login has ended" onClose={close}>
       <p>Sign in again to go on. What you typed and did not save is lost then. To copy it first, close this.</p>
