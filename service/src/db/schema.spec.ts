@@ -1,7 +1,38 @@
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pgliteDatabase } from '../testing/pglite.js';
 import type { Database } from './database.js';
 import { mailSettings, pushSettings } from './schema.js';
+
+// The rows of an app have no customer column: their app says whose they are.
+describe('tables that name an app', () => {
+  it('refuse an app that does not exist, and keep one that is still used', async () => {
+    const database = await pgliteDatabase();
+    const { rows } = (await database.db.execute(sql`
+      select c.table_name as "table", f.confdeltype as "onDelete"
+      from information_schema.columns c
+      left join pg_constraint f
+        on f.conrelid = c.table_name::regclass and f.confrelid = 'apps'::regclass and f.contype = 'f'
+      where c.table_schema = 'public' and c.column_name = 'app' and c.table_name <> 'apps'
+      order by 1`)) as { rows: unknown[] };
+    await database.close();
+    // r: restrict.
+    expect(rows).toEqual(
+      [
+        'app_accounts',
+        'daily_counts',
+        'deliveries',
+        'devices',
+        'digests',
+        'email_addresses',
+        'event_types',
+        'idempotency_keys',
+        'notifications',
+        'preferences',
+      ].map((table) => ({ table, onDelete: 'r' })),
+    );
+  });
+});
 
 // The rules the database itself keeps for the settings of the admin page.
 describe('settings tables', () => {

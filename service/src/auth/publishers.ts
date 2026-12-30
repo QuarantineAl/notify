@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { AppsService } from '../apps/apps.service.js';
 import type { Config } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
 import { hasRole } from './roles.js';
@@ -19,13 +20,17 @@ interface Introspection {
 
 // Which app a machine user's bearer token may publish as, or null. The token
 // is checked with Zitadel (token introspection with notify's own client), so
-// a revoked token stops working within a minute.
+// a revoked token stops working within a minute. Only a found app is kept, so
+// one that was just added works at its next request.
 @Injectable()
 export class Publishers {
   private readonly logger = new Logger('Publishers');
   private readonly cache = new Map<string, { app: string; until: number }>();
 
-  constructor(@Inject(CONFIG) private readonly config: Config) {}
+  constructor(
+    @Inject(CONFIG) private readonly config: Config,
+    private readonly apps: AppsService,
+  ) {}
 
   async appFor(token: string): Promise<string | null> {
     const key = createHash('sha256').update(token).digest('base64url');
@@ -36,10 +41,12 @@ export class Publishers {
     const claims = await this.introspect(token);
     const projectId = this.config.oidc?.projectId ?? '';
     if (!claims?.active || typeof claims.sub !== 'string' || !forProject(claims, projectId)) return null;
-    const app = this.config.publishers.get(claims.sub);
+    const app = await this.apps.appOfPublisher(claims.sub);
     if (!app) {
-      // An id, not personal data: the owner needs it for NOTIFY_PUBLISHERS.
-      this.logger.warn(`Machine user ${claims.sub} has ${PUBLISH_ROLE} but is not in NOTIFY_PUBLISHERS`);
+      // An id, not personal data: the owner needs it to add the app.
+      this.logger.warn(
+        `Machine user ${claims.sub} has ${PUBLISH_ROLE}, but no app here is its. Add the app on the admin page`,
+      );
       return null;
     }
     const expires = typeof claims.exp === 'number' ? claims.exp * 1000 : Date.now() + CACHE_MS;

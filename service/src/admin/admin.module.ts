@@ -1,11 +1,17 @@
 import { Module } from '@nestjs/common';
-import { AdminLog } from './admin-log.service.js';
+import { AccountsModule } from '../accounts/accounts.module.js';
+import { AdminLogModule } from '../admin-log/admin-log.module.js';
+import { AppsModule } from '../apps/apps.module.js';
+import { CustomersModule } from '../customers/customers.module.js';
+import { CustomersController } from './customers.controller.js';
 import { HistoryController } from './history.controller.js';
+import { HistoryService } from './history.service.js';
 import { MeController } from './me.controller.js';
 
 // What the owner's page asks for (ROLE=admin).
 @Module({
-  controllers: [MeController, HistoryController],
-  providers: [AdminLog],
+  imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule],
+  controllers: [MeController, HistoryController, CustomersController],
+  providers: [HistoryService],
 })
 export class AdminModule {}

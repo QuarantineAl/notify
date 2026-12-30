@@ -3,13 +3,15 @@ import { createServer, type Server } from 'node:http';
 import { type AddressInfo, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
 import { createApp } from '../../src/app.setup.js';
 import type { Config, Role } from '../../src/config.js';
 import type { Database } from '../../src/db/database.js';
 import { DATABASE } from '../../src/db/db.module.js';
-import { mailSettings } from '../../src/db/schema.js';
+import { customers, mailSettings } from '../../src/db/schema.js';
+import { seedCustomer } from './customers.js';
 
 // Tests that start the whole service need a real Postgres (pg-boss, LISTEN):
 // TEST_DATABASE_URL points at a server where the user may create databases.
@@ -384,7 +386,6 @@ export async function startService(
     port: 0,
     database: database.config,
     oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
-    publishers: new Map(Object.entries(PUBLISHERS).map(([app, user]) => [user, app])),
     push: expo ? { accessToken: expo.accessToken } : null,
     // Never the real Expo: without a fake one, nobody listens there.
     expo: { url: expo?.url ?? 'http://127.0.0.1:1', perSecond: 600 },
@@ -407,6 +408,12 @@ export async function startService(
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, { logLevels: ['warn', 'error'], pageFolder });
+  const tables = app.get<Database>(DATABASE);
+  // Once per database: several services may share one.
+  if ((await tables.db.$count(customers)) === 0) {
+    const apps = Object.entries(PUBLISHERS).map(([name, publisherId]) => ({ app: name, publisherId }));
+    await seedCustomer(tables, { name: 'Test', apps });
+  }
   await app.listen(config.port, '127.0.0.1');
   const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
   const tokens = new Map<string, string>();
@@ -451,6 +458,20 @@ export async function settingsPage(service: Harness) {
     savePush: (accessToken: string) => send('PUT', 'push', { accessToken }),
     removePush: () => send('DELETE', 'push'),
   };
+}
+
+// Every route of the admin page, as "GET /admin/api/me". From Nest's own
+// router, so that a test can't forget a new one.
+export function adminRoutes({ app }: Harness): string[] {
+  return (app as NestExpressApplication)
+    .getHttpAdapter()
+    .getInstance()
+    .router.stack.flatMap(({ route }: any) =>
+      route?.path.startsWith('/admin/api')
+        ? Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${route.path}`)
+        : [],
+    )
+    .sort() as string[];
 }
 
 // JSON over HTTP, with the machine user or the person's token.

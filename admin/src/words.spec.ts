@@ -94,7 +94,15 @@ describe('the first line of the Overview', () => {
 
 describe('the history', () => {
   const text = (action: string, object: string, fields: string[] = []) =>
-    historyText({ at: minutesAgo(1), email: null, action, object, fields } satisfies HistoryEntry);
+    historyText({
+      at: minutesAgo(1),
+      email: null,
+      action,
+      object,
+      customer: null,
+      subject: null,
+      fields,
+    } satisfies HistoryEntry);
 
   it.each([
     [text('saved', 'email', ['host', 'port', 'user', 'password', 'from']), 'Saved the mail account'],

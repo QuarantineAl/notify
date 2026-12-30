@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppsService } from '../apps/apps.service.js';
 import type { Database } from '../db/database.js';
 import { idempotencyKeys } from '../db/schema.js';
+import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { postEventSchema } from './events.contract.js';
 import { EventsService } from './events.service.js';
@@ -13,6 +14,7 @@ describe('EventsService', () => {
 
   beforeAll(async () => {
     database = await pgliteDatabase();
+    await seedCustomer(database, { name: 'Test', apps: [{ app: 'wishora', publisherId: '1' }] });
     const apps = new AppsService(database);
     // Jobs need a real Postgres; only what is saved next to the key matters here.
     const boss = { send: async () => null } as unknown as PgBoss;

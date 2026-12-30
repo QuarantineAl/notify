@@ -4,17 +4,39 @@ import type { Admin } from '../auth/access.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { adminLog } from '../db/schema.js';
-import type { HistoryPage } from './admin.contract.js';
 
-export type AdminAction = 'saved' | 'removed' | 'tested';
+export type AdminAction = 'saved' | 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed';
 
 export interface AdminLogEntry {
   admin: Admin;
   action: AdminAction;
-  object: 'email' | 'push';
+  object: 'email' | 'push' | 'customer' | 'app' | 'account';
+  // Null for what belongs to no customer.
+  customerId: string | null;
+  // The name of the customer, app or account it was done to.
+  subject: string | null;
   // Names of the changed fields, never their values.
   fields?: string[];
   requestId: string;
+}
+
+// Who does it: what every change on the page is given.
+export type By = Pick<AdminLogEntry, 'admin' | 'requestId'>;
+
+// For the page, which adds the customers' names (HistoryService).
+export interface LogPage {
+  entries: {
+    // In UTC.
+    at: string;
+    email: string | null;
+    action: string;
+    object: string;
+    customerId: string | null;
+    subject: string | null;
+    fields: string[];
+  }[];
+  // Null when there is nothing older.
+  next: number | null;
 }
 
 const PAGE = 20;
@@ -34,6 +56,8 @@ export class AdminLog {
         adminEmail: entry.admin.email,
         action: entry.action,
         object: entry.object,
+        customerId: entry.customerId,
+        subject: entry.subject,
         fields: entry.fields,
         result: 'ok',
         requestId: entry.requestId,
@@ -42,8 +66,9 @@ export class AdminLog {
     return row!;
   }
 
-  // Newest first; `before` is the `next` of the page before.
-  async list(before: number | null): Promise<HistoryPage> {
+  // Newest first; `before` is the `next` of the page before. `customer`:
+  // only what was done to that one; null for everything.
+  async list({ before, customer }: { before: number | null; customer: string | null }): Promise<LogPage> {
     const rows = await this.database.db
       .select({
         seq: adminLog.seq,
@@ -51,10 +76,17 @@ export class AdminLog {
         email: adminLog.adminEmail,
         action: adminLog.action,
         object: adminLog.object,
+        customerId: adminLog.customerId,
+        subject: adminLog.subject,
         fields: adminLog.fields,
       })
       .from(adminLog)
-      .where(before === null ? undefined : lt(adminLog.seq, before))
+      .where(
+        and(
+          before === null ? undefined : lt(adminLog.seq, before),
+          customer === null ? undefined : eq(adminLog.customerId, customer),
+        ),
+      )
       .orderBy(desc(adminLog.seq))
       // One more than a page, to know whether older ones are left.
       .limit(PAGE + 1);

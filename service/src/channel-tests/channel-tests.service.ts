@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { PostTest, TestAsked, TestView } from '../admin/admin.contract.js';
-import { AdminLog } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { Admin } from '../auth/access.js';
 import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import { failureMeaning } from '../common/failures.js';
@@ -10,7 +10,6 @@ import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { BOSS, CHANNEL_TEST } from '../jobs/jobs.module.js';
-import type { By } from '../settings/settings.service.js';
 
 const MAX_TESTS = 5;
 const PER_MINUTES = 10;
@@ -59,7 +58,14 @@ export class ChannelTests {
           `Only ${MAX_TESTS} tests in ${PER_MINUTES} minutes. Try again later`,
         );
       }
-      const { id } = await this.log.add(db, { admin, requestId, action: 'tested', object: channel });
+      const { id } = await this.log.add(db, {
+        admin,
+        requestId,
+        customerId: null,
+        subject: null,
+        action: 'tested',
+        object: channel,
+      });
       const job: TestJob = { logId: id, channel };
       await this.boss.send(CHANNEL_TEST, job, { id, db: executor });
       return { id };

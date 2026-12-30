@@ -5,6 +5,9 @@ const OLD = 'k'.repeat(32);
 const NEW = 'n'.repeat(32);
 const MAIL: Secret = { name: 'mail-password', host: 'smtp.example.test', user: 'mailer' };
 const PUSH: Secret = { name: 'expo-token' };
+const ACCOUNT = '00000000-0000-4000-8000-000000000001';
+const MAIL_OF: Secret = { ...MAIL, account: ACCOUNT };
+const PUSH_OF: Secret = { ...PUSH, account: ACCOUNT };
 const box = new SecretBox({ current: OLD, previous: null });
 
 describe('SecretBox', () => {
@@ -21,6 +24,22 @@ describe('SecretBox', () => {
     const sealed = 'AAECAwQFBgcICQoL9pKZrSFybcD1Dj7Qcao8kcI0n5p3NRoeeiQKNTo';
     expect(box.open(MAIL, sealed, '5e318f8c')).toBe('fake-password');
     expect(box.seal(MAIL, 'x').keyMark).toBe('5e318f8c');
+  });
+
+  // These too.
+  it.each<[Secret, string, string]>([
+    [MAIL_OF, 'AAECAwQFBgcICQoLhij_ERPRrVjyZ4qf_yXVKMI0n5p3NRoeeiQKNTo', 'fake-password'],
+    [PUSH_OF, 'AAECAwQFBgcICQoLoFcn7epllVxN2i7CjeBJUsI0n5p3MRQGbD0', 'fake-token'],
+  ])('opens the format of an account’s secret: $name', (secret, sealed, plain) => {
+    expect(box.open(secret, sealed, '5e318f8c')).toBe(plain);
+  });
+
+  it.each([MAIL_OF, PUSH_OF])('does not open an account’s $name for another account, or for none', (secret) => {
+    const { sealed, keyMark } = box.seal(secret, 'secret');
+    expect(box.open(secret, sealed, keyMark)).toBe('secret');
+    expect(box.open({ ...secret, account: ACCOUNT.replace('1', '2') }, sealed, keyMark)).toBeNull();
+    const { account: _account, ...withoutAccount } = secret as Extract<Secret, { account: string }>;
+    expect(box.open(withoutAccount, sealed, keyMark)).toBeNull();
   });
 
   it('seals the same text differently each time', () => {

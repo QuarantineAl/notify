@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -12,6 +13,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -28,16 +30,130 @@ const timestamps = {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 };
 
-// One row per app, created the first time it registers types or keys.
-export const apps = pgTable('apps', {
-  app: text('app').primaryKey(),
-  defaultLocale: text('default_locale').notNull().default('en'),
-  // Public keys of the app's ForwardAuth tokens (PUT /v1/keys).
-  publicKeys: jsonb('public_keys').$type<JWK[]>().notNull().default([]),
-  // Null for an app that sends no emails.
-  email: jsonb('email').$type<AppEmail>(),
-  ...timestamps,
+// An organization that uses notify. Not a tenant: that is a business inside
+// one app.
+export const customers = pgTable(
+  'customers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    // Since when nothing is sent for it. Null: not paused.
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('customers_name').on(sql`lower(${t.name})`)],
+);
+
+// One row per app, added on the admin page before the app's first deploy.
+export const apps = pgTable(
+  'apps',
+  {
+    app: text('app').primaryKey(),
+    // Whose app it is, for good. No default: every app has a customer.
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'restrict' }),
+    // The Zitadel id of the machine user that publishes for it, and for no
+    // other app.
+    publisherId: text('publisher_id').notNull(),
+    defaultLocale: text('default_locale').notNull().default('en'),
+    // Public keys of the app's ForwardAuth tokens (PUT /v1/keys).
+    publicKeys: jsonb('public_keys').$type<JWK[]>().notNull().default([]),
+    // Null for an app that sends no emails.
+    email: jsonb('email').$type<AppEmail>(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('apps_publisher').on(t.publisherId),
+    // Lets another table name an app together with its customer, so that the
+    // database refuses a mix-up.
+    uniqueIndex('apps_customer_app').on(t.customerId, t.app),
+  ],
+);
+
+// Compared exactly with JavaScript's dates, which have no microseconds.
+const inMilliseconds = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
+
+// What a customer sends with: a mail server, or an account at Expo. The
+// secret is kept encrypted (secret-box.ts).
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'restrict' }),
+    channel: text('channel', { enum: ['email', 'push'] }).notNull(),
+    provider: text('provider', { enum: ['smtp', 'expo'] }).notNull(),
+    name: text('name').notNull(),
+    // Differs by provider, so providers.ts checks it on every write and read.
+    settings: jsonb('settings').$type<Record<string, unknown>>().notNull(),
+    secretSealed: text('secret_sealed').notNull(),
+    // Says which key sealed the secret.
+    keyMark: text('key_mark').notNull(),
+    // Says which settings a result is of. Always later than the one before.
+    changedAt: inMilliseconds('changed_at').notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // For app_accounts. A constraint and not an index: migrations make those
+    // too late for a foreign key.
+    unique('accounts_customer_channel_id').on(t.customerId, t.channel, t.id),
+    uniqueIndex('accounts_name').on(t.customerId, sql`lower(${t.name})`),
+    check('accounts_provider', sql`(${t.channel}, ${t.provider}) in (('email', 'smtp'), ('push', 'expo'))`),
+  ],
+);
+
+// Which account an app sends with. No row: the channel is off. It names the
+// customer and channel too, so that the database refuses another customer's
+// account, or a mail account for push.
+export const appAccounts = pgTable(
+  'app_accounts',
+  {
+    app: text('app').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    channel: text('channel', { enum: ['email', 'push'] }).notNull(),
+    accountId: uuid('account_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.app, t.channel] }),
+    foreignKey({
+      name: 'app_accounts_app',
+      columns: [t.customerId, t.app],
+      foreignColumns: [apps.customerId, apps.app],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'app_accounts_account',
+      columns: [t.customerId, t.channel, t.accountId],
+      foreignColumns: [accounts.customerId, accounts.channel, accounts.id],
+    }).onDelete('restrict'),
+    index('app_accounts_account_id').on(t.accountId),
+  ],
+);
+
+// How each account is doing, as the worker last saw it.
+export const accountStatus = pgTable('account_status', {
+  accountId: uuid('account_id')
+    .primaryKey()
+    .references(() => accounts.id, { onDelete: 'cascade' }),
+  // The account's changed_at when these results were made.
+  settingsAt: inMilliseconds('settings_at').notNull(),
+  // The changed_at whose secret the worker could not open.
+  unreadableOf: inMilliseconds('unreadable_of'),
+  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+  lastFailureAt: timestamp('last_failure_at', { withTimezone: true }),
+  failureCode: text('failure_code'),
+  failingSince: timestamp('failing_since', { withTimezone: true }),
+  // Not asked again before this.
+  restUntil: timestamp('rest_until', { withTimezone: true }),
 });
+
+// The app a row belongs to. Such a row has no customer of its own: an app
+// belongs to one for good.
+const ofApp = () =>
+  text('app')
+    .notNull()
+    .references(() => apps.app, { onDelete: 'restrict' });
 
 export interface TypeChannels {
   inApp: boolean;
@@ -48,7 +164,7 @@ export interface TypeChannels {
 export const eventTypes = pgTable(
   'event_types',
   {
-    app: text('app').notNull(),
+    app: ofApp(),
     type: text('type').notNull(),
     paramsSchema: jsonb('params_schema').$type<ParamsSchema>().notNull(),
     templates: jsonb('templates').$type<TemplatesByLocale>().notNull(),
@@ -72,7 +188,7 @@ export const idempotencyKeys = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     seq: bigint('seq', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
-    app: text('app').notNull(),
+    app: ofApp(),
     key: text('key').notNull(),
     // The event's type, and how many people it is for. Null on keys saved
     // before the admin page.
@@ -101,7 +217,7 @@ export const notifications = pgTable(
     // The event's seq: a collapse key's line only ever moves to a newer
     // event, whatever order the jobs run in.
     eventSeq: bigint('event_seq', { mode: 'number' }).notNull(),
-    app: text('app').notNull(),
+    app: ofApp(),
     // '' for apps without tenants, so the unique keys below need no
     // expression for null.
     tenant: text('tenant').notNull().default(''),
@@ -144,7 +260,7 @@ export const notifications = pgTable(
 export const devices = pgTable(
   'devices',
   {
-    app: text('app').notNull(),
+    app: ofApp(),
     // Made by the app when it is installed.
     id: uuid('id').notNull(),
     recipient: text('recipient').notNull(),
@@ -171,7 +287,7 @@ export const deliveries = pgTable(
     eventId: uuid('event_id').notNull(),
     // Null when the event isn't in the bell.
     notificationId: uuid('notification_id'),
-    app: text('app').notNull(),
+    app: ofApp(),
     recipient: text('recipient').notNull(),
     channel: text('channel', { enum: ['push'] }).notNull(),
     token: text('token').notNull(),
@@ -204,7 +320,7 @@ export const deliveries = pgTable(
 export const emailAddresses = pgTable(
   'email_addresses',
   {
-    app: text('app').notNull(),
+    app: ofApp(),
     tenant: text('tenant').notNull().default(''),
     recipient: text('recipient').notNull(),
     email: text('email').notNull(),
@@ -223,7 +339,7 @@ export const emailAddresses = pgTable(
 export const preferences = pgTable(
   'preferences',
   {
-    app: text('app').notNull(),
+    app: ofApp(),
     tenant: text('tenant').notNull().default(''),
     recipient: text('recipient').notNull(),
     // '' for all types.
@@ -241,7 +357,7 @@ export const digests = pgTable(
   'digests',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    app: text('app').notNull(),
+    app: ofApp(),
     tenant: text('tenant').notNull().default(''),
     recipient: text('recipient').notNull(),
     afterSeq: bigint('after_seq', { mode: 'number' }).notNull(),
@@ -324,12 +440,16 @@ export const adminLog = pgTable(
     adminEmail: text('admin_email'),
     action: text('action').notNull(),
     object: text('object').notNull(),
+    // Null for what belongs to no customer.
+    customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'restrict' }),
+    // The name of the customer, app or account at that time.
+    subject: text('subject'),
     // Names of the changed fields, never their values.
     fields: text('fields').array().notNull().default([]),
     result: text('result').notNull(),
     requestId: text('request_id').notNull(),
   },
-  (t) => [index('admin_log_admin').on(t.adminId, t.at)],
+  (t) => [index('admin_log_admin').on(t.adminId, t.at), index('admin_log_customer').on(t.customerId, t.seq)],
 );
 
 // Numbers per day (UTC), with no people in them. Kept 13 months.
@@ -337,18 +457,26 @@ export const dailyCounts = pgTable(
   'daily_counts',
   {
     day: date('day').notNull(),
-    app: text('app').notNull(),
+    app: ofApp(),
     // '' for email: a digest holds several types.
     type: text('type').notNull(),
     channel: text('channel', { enum: ['event', 'bell', 'push', 'email'] }).notNull(),
     outcome: text('outcome').notNull(),
     number: integer('number').notNull(),
   },
-  (t) => [primaryKey({ columns: [t.day, t.app, t.type, t.channel, t.outcome] })],
+  (t) => [
+    primaryKey({ columns: [t.day, t.app, t.type, t.channel, t.outcome] }),
+    // The primary key starts with the day, so it doesn't help to find an app.
+    index('daily_counts_app').on(t.app, t.day),
+  ],
 );
 
 export const schema = {
+  customers,
   apps,
+  accounts,
+  appAccounts,
+  accountStatus,
   eventTypes,
   idempotencyKeys,
   notificationSeq,
