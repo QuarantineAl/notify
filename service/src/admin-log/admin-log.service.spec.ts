@@ -67,13 +67,22 @@ describe('AdminLog', () => {
     const at = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     expect(await log.list(Scope.everything, { before: null, customer: null })).toStrictEqual({
       entries: [
-        { at, by: { team: false, email: null }, action: 'removed', object: 'account', fields: [], ...noCustomer },
+        {
+          at,
+          by: { team: false, email: null },
+          action: 'removed',
+          object: 'account',
+          fields: [],
+          number: null,
+          ...noCustomer,
+        },
         {
           at,
           by: { team: true, email: 'owner@example.test' },
           action: 'changed',
           object: 'account',
           fields: ['host', 'password'],
+          number: null,
           ...noCustomer,
         },
       ],

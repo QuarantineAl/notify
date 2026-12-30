@@ -209,6 +209,8 @@ describe('the history', () => {
     ['Took access from Bistro', { action: 'removed', object: 'person' }],
     ['Removed the customer Bistro', { action: 'removed', object: 'customer' }],
     ['Refused PATCH /customers/:id', { action: 'refused', object: 'request', subject: 'PATCH /customers/:id' }],
+    ['Sent 1 failed event of Bistro again', { action: 'retried', object: 'event', number: 1 }],
+    ['Discarded 80 failed events of Bistro', { action: 'discarded', object: 'event', number: 80 }],
     // One from a later version, or from before the customers.
     ['exported key', { action: 'exported', object: 'key', subject: null }],
   ])('%s', (text, changes) => {
@@ -220,6 +222,7 @@ describe('the history', () => {
       customer: null,
       subject: 'Bistro',
       fields: [],
+      number: null,
     };
     expect(historyText({ ...entry, ...changes })).toBe(text);
   });

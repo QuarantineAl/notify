@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { AppView } from '../admin/admin.contract.js';
 import { DATABASE } from '../db/db.module.js';
-import type { Database } from '../db/database.js';
+import type { Database, Db } from '../db/database.js';
 import { bellStatus } from '../db/schema.js';
 import { onFailure, onSuccess, orLog } from './results.js';
 
@@ -29,6 +29,15 @@ export class BellStatus {
         .values({ app, lastFailureAt: sql`now()`, failureCode: code, failingSince: sql`now()` })
         .onConflictDoUpdate({ target: bellStatus.app, set: onFailure(bellStatus) }),
     );
+  }
+
+  // No failed event of the app is left, so nothing says any more that its
+  // bell fails. Takes the caller's `db`.
+  async nothingFailed(db: Db, app: string): Promise<void> {
+    await db
+      .update(bellStatus)
+      .set({ failingSince: null })
+      .where(and(eq(bellStatus.app, app), isNotNull(bellStatus.failingSince)));
   }
 
   // For the page: which of these apps have a bell that fails now. It doesn't

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { eq, is, sql } from 'drizzle-orm';
 import { PgTable } from 'drizzle-orm/pg-core';
+import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config.js';
 import type { Database } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
 import { accounts, schema } from '../src/db/schema.js';
+import { BOSS, FAN_OUT_DEAD } from '../src/jobs/jobs.module.js';
 import {
   adminRoutes,
   eventually,
@@ -78,7 +80,21 @@ describe('all answers of /admin/api', () => {
       templates: { en: { inApp: { title: 'SECRET-text' } } },
       channels: { inApp: true, email: false, push: true },
     });
-    await db.insert(schema.idempotencyKeys).values({ app, key: 'SECRET-key', type, recipients: 1 });
+    await db.insert(schema.idempotencyKeys).values({ id: eventId, app, key: 'SECRET-key', type, recipients: 1 });
+    // An event that failed for good, and the error that pg-boss keeps of it.
+    const event = {
+      eventId,
+      app,
+      type,
+      recipients: [recipient],
+      href: '/SECRET-link',
+      params: { event: 'SECRET-param' },
+      collapseKey: 'SECRET-collapse',
+      channels: { inApp: true, push: true, digest: false },
+    };
+    const [owner] = await db.select().from(schema.apps).where(eq(schema.apps.app, app));
+    const failed = await service.app.get<PgBoss>(BOSS).send(FAN_OUT_DEAD, event, { group: { id: owner!.customerId } });
+    await db.execute(sql`update pgboss.job set source_output = '{"message":"SECRET-error"}' where id = ${failed}`);
     await db.insert(schema.notifications).values({
       eventId,
       eventSeq: 1,
@@ -298,13 +314,27 @@ describe('all answers of /admin/api', () => {
       [`GET ${PATH}/dashboard`]: async () => {
         const route = `GET ${PATH}/dashboard`;
         const whole = await send(route);
-        expect(whole.body.problems).toMatchObject([{ kind: 'account' }, { kind: 'account' }]);
+        expect(whole.body.problems).toMatchObject([{ kind: 'account' }, { kind: 'account' }, { kind: 'events' }]);
         expect((await send(route, { query: `?customer=${customer}` })).body.table.rows).toMatchObject([
           { key: 'new', failing: ['push', 'bell'] },
         ]);
         expect((await send(route, { query: '?app=wishora&type=gift.reserved&days=90' })).status).toBe(200);
         expect((await send(route, { query: '?app=wishora&type=secret-type' })).status).toBe(404);
         expect((await send(route, { query: '?customer=SECRET-id&app=SECRET-app&type=SECRET-type' })).status).toBe(400);
+      },
+      [`GET ${PATH}/failed-events`]: async () => {
+        const route = `GET ${PATH}/failed-events`;
+        expect((await send(route)).body.events).toMatchObject([{ app: 'wishora', type: 'gift.reserved', people: 1 }]);
+        expect((await send(route, { query: '?app=wishora&type=gift.reserved' })).body.total).toBe(1);
+        expect((await send(route, { query: '?app=wishora&before=SECRET-page' })).status).toBe(400);
+      },
+      [`POST ${CUSTOMER}/failed-events`]: async () => {
+        const route = `POST ${CUSTOMER}/failed-events`;
+        const [event] = (await send(`GET ${PATH}/failed-events`)).body.events;
+        const at = { id: event.customerId };
+        const done = await send(route, { ...at, body: { action: 'discard', ids: [event.id] } });
+        expect(done).toEqual({ status: 200, body: { done: 1, gone: 0, tooOld: 0 } });
+        expect((await send(route, { ...at, body: { action: 'SECRET-action', ids: ['SECRET-id'] } })).status).toBe(400);
       },
       [`DELETE ${ACCOUNT}`]: async () => {
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.push })).status).toBe(422);

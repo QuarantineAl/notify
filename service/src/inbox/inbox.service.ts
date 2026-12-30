@@ -7,6 +7,7 @@ import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { deliveries, devices, digests, emailAddresses, notifications, preferences } from '../db/schema.js';
+import { BOSS, type Boss, forgetEvents, forgetRecipient } from '../jobs/jobs.module.js';
 import type { DeleteNotifications, ListQuery, MarkRead, NotificationPage, NotificationView } from './inbox.contract.js';
 
 type Row = typeof notifications.$inferSelect;
@@ -17,6 +18,7 @@ type Row = typeof notifications.$inferSelect;
 export class InboxService {
   constructor(
     @Inject(DATABASE) private readonly database: Database,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly apps: AppsService,
   ) {}
 
@@ -106,9 +108,11 @@ export class InboxService {
   }
 
   // An account was deleted in the app: everything notify holds about the
-  // person in that app goes, in every tenant.
+  // person in that app goes, in every tenant. First out of the events that are
+  // not done: what one of those has just written is then deleted below.
   async forget(app: string, sub: string): Promise<void> {
-    await this.database.transaction(async ({ db }) => {
+    await this.database.transaction(async ({ db, sql: executor }) => {
+      await forgetRecipient(this.boss, executor, app, sub);
       for (const table of [notifications, devices, deliveries, emailAddresses, preferences, digests]) {
         await db.delete(table).where(and(eq(table.app, app), eq(table.recipient, sub)));
       }
@@ -116,9 +120,11 @@ export class InboxService {
   }
 
   // In every tenant. Returns how many went; whoever had one hears that
-  // their count changed.
+  // their count changed. Events that are not in the bell yet go too, first as
+  // in `forget`, and aren't counted.
   async deleteMatching(app: string, { hrefPrefix, collapseKey, params }: DeleteNotifications): Promise<number> {
-    return this.database.transaction(async ({ db }) => {
+    return this.database.transaction(async ({ db, sql: executor }) => {
+      await forgetEvents(this.boss, executor, app, { hrefPrefix, collapseKey, params });
       const deleted = await db
         .delete(notifications)
         .where(

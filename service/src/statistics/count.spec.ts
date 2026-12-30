@@ -299,7 +299,7 @@ describe('countDays', () => {
     await count(TODAY);
     expect(await counted()).toContain('2026-12-28 wishora chat bell lines 2');
 
-    await new InboxService(database, new AppsService(database)).forget('wishora', 'ben');
+    await new InboxService(database, {} as Boss, new AppsService(database)).forget('wishora', 'ben');
     await count(TODAY);
 
     // The event itself was for two people and holds no names.

@@ -2,8 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, between, count, eq, inArray, lte, min, ne, sum } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service.js';
 import type { AccountView, Channel, Counts, DashboardQuery, DashboardView, Problem } from '../admin/admin.contract.js';
-import { AppsService, noSuchApp } from '../apps/apps.service.js';
-import { noSuchCustomer } from '../auth/refusals.js';
+import { AppsService } from '../apps/apps.service.js';
 import type { Scope } from '../auth/scope.js';
 import { BellStatus } from '../channel-status/bell-status.service.js';
 import { WorkerStatus } from '../channel-status/worker-status.service.js';
@@ -13,6 +12,7 @@ import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { dailyCounts, deliveries, digests, idempotencyKeys } from '../db/schema.js';
+import { FailedEvents } from '../events/failed-events.service.js';
 import { waitingEvents } from '../jobs/jobs.module.js';
 import { period } from './period.js';
 
@@ -59,18 +59,12 @@ export class DashboardService {
     private readonly accounts: AccountsService,
     private readonly bell: BellStatus,
     private readonly worker: WorkerStatus,
+    private readonly failedEvents: FailedEvents,
   ) {}
 
   async view(scope: Scope, query: DashboardQuery, now = new Date()): Promise<DashboardView> {
-    // One that is being removed appears nowhere, also not for the owner.
-    const customers = (await this.customers.list(scope)).filter(({ removingSince }) => removingSince === null);
+    const { customers, apps: allApps, chosen: apps } = await this.customers.withApps(scope, query);
     const names = new Map(customers.map(({ id, name }) => [id, name]));
-    const allApps = (await this.apps.list(scope)).filter(({ customerId }) => names.has(customerId));
-    if (query.customer && !names.has(query.customer)) throw noSuchCustomer();
-    const apps = allApps.filter(
-      ({ app, customerId }) => (!query.app || app === query.app) && (!query.customer || customerId === query.customer),
-    );
-    if (query.app && !apps.length) throw noSuchApp();
     const appNames = apps.map(({ app }) => app);
 
     // Read before the counts, so that it never says newer than they are.
@@ -111,6 +105,7 @@ export class DashboardService {
       problems: [
         ...(await this.workerProblem(now)),
         ...broken.map((account) => problemOf(account, names)).sort((a, b) => a.since.localeCompare(b.since)),
+        ...(await this.eventProblems(scope, query, names)),
       ],
       totals: {
         ...totals,
@@ -219,6 +214,23 @@ export class DashboardService {
         (!app || account.usedBy.includes(app)) &&
         (!channel || account.channel === channel),
     );
+  }
+
+  // Events that failed for good. They are missing in the bell and on phones, so
+  // whoever looks at email only doesn't see them.
+  private async eventProblems(
+    scope: Scope,
+    { customer, app, channel, type }: DashboardQuery,
+    names: Map<string, string>,
+  ): Promise<Problem[]> {
+    if (channel === 'email') return [];
+    const failed = await this.failedEvents.summary(scope, { customer, app, type });
+    return failed.flatMap(({ customerId, number, since }) => {
+      const customerName = names.get(customerId);
+      // One can have been added in between.
+      if (customerName === undefined) return [];
+      return [{ kind: 'events' as const, customerId, customerName, number, since: since.toISOString() }];
+    });
   }
 
   private async workerProblem(now: Date): Promise<Problem[]> {

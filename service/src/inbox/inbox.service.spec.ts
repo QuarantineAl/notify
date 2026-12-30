@@ -3,6 +3,7 @@ import { AppsService } from '../apps/apps.service.js';
 import type { Person } from '../auth/access.js';
 import type { Database } from '../db/database.js';
 import { notifications } from '../db/schema.js';
+import type { Boss } from '../jobs/jobs.module.js';
 import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { InboxService } from './inbox.service.js';
@@ -24,7 +25,8 @@ describe('InboxService', () => {
       ],
     });
     const apps = new AppsService(database);
-    inbox = new InboxService(database, apps);
+    // The queue is empty here, so nothing is asked of pg-boss.
+    inbox = new InboxService(database, {} as Boss, apps);
     await apps.putTypes('wishora', {
       defaultLocale: 'en',
       types: [

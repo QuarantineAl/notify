@@ -521,6 +521,7 @@ describe('removing a customer, without a worker', () => {
       customer: null,
       subject: gone.name,
       fields: [],
+      number: null,
     });
     for (const { managerId } of [gone, stays]) {
       const bearer = admin.zitadel.loginToken(managerId, { roles: ['notify:member'] });

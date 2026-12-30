@@ -55,6 +55,8 @@ export interface HistoryEntry {
   subject: string | null;
   // Names of the changed fields.
   fields: string[];
+  // How many events were sent again or discarded. Null for everything else.
+  number: number | null;
 }
 
 export interface HistoryPage {
@@ -238,7 +240,8 @@ export interface DashboardView {
     apps: { app: string; customerId: string }[];
     types: string[];
   };
-  // The worst first. They follow the filters, but not the type.
+  // The worst first. They follow the filters. An account has no type, so the
+  // type counts for events only.
   problems: Problem[];
   totals: {
     sent: number;
@@ -291,7 +294,68 @@ export type Problem =
       // Those that send with it.
       apps: string[];
     }
+  // Events that failed for good, and since when there is one.
   | { kind: 'events'; customerId: string; customerName: string; number: number; since: string };
+
+// GET /admin/api/failed-events: events that could not be put in the bell,
+// although it was tried for a while. The newest first, 50 at a time. They are
+// kept 7 days.
+export const failedEventsQuerySchema = z
+  .object({
+    customer: idSchema.optional(),
+    app: appNameSchema.optional(),
+    // Only together with its app, as on the dashboard.
+    type: typeNameSchema.optional(),
+    // The `next` of the page before.
+    before: z
+      .string()
+      .regex(/^[0-9]{1,18}_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+      .optional(),
+  })
+  .strict()
+  .refine(({ app, type }) => !type || app, { path: ['type'], message: 'A type needs its app' });
+
+export type FailedEventsQuery = z.infer<typeof failedEventsQuerySchema>;
+
+export interface FailedEvent {
+  // Of this failure. If it is sent again and fails again, it has another.
+  id: string;
+  customerId: string;
+  app: string;
+  type: string;
+  people: number;
+  publishedAt: string;
+  failedAt: string;
+  // One of common/failures.ts, never the saved error: that can hold names.
+  code: string;
+  // no-push: older than an hour, so phones stay quiet. no: push only and too
+  // old, so it can only be discarded.
+  retry: 'yes' | 'no-push' | 'no';
+}
+
+export interface FailedEventsPage {
+  events: FailedEvent[];
+  // With these filters, on all pages.
+  total: number;
+  // Null when there is nothing older.
+  next: string | null;
+}
+
+// POST /admin/api/customers/<id>/failed-events: sends them again, or deletes
+// them for good. They may be of several apps of the customer.
+export const postFailedEventsSchema = z
+  .object({ action: z.enum(['retry', 'discard']), ids: z.array(idSchema).min(1).max(500) })
+  .strict();
+
+export type PostFailedEvents = z.infer<typeof postFailedEventsSchema>;
+
+export interface FailedEventsDone {
+  done: number;
+  // Somebody else was faster, or there never was one.
+  gone: number;
+  // They could not be sent again (`retry: 'no'`), and are still there.
+  tooOld: number;
+}
 
 // POST /admin/api/customers/<id>/apps.
 export const postAppSchema = z.object({ app: appNameSchema, publisherId: publisherIdSchema }).strict();

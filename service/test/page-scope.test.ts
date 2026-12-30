@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
+import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service.js';
 import type { MeView, PostAccount } from '../src/admin/admin.contract.js';
@@ -12,6 +13,7 @@ import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { adminLog, members } from '../src/db/schema.js';
 import { MembersService } from '../src/members/members.service.js';
+import { BOSS, FAN_OUT_DEAD } from '../src/jobs/jobs.module.js';
 import { seedCustomer } from './support/customers.js';
 import { adminRoutes, call, type Harness, PUBLIC_URL, routesAllowing, startService } from './support/harness.js';
 
@@ -36,6 +38,8 @@ interface Ids {
   accountId: string;
   personId: string;
   testId: string;
+  // Only in a body.
+  failedId: string;
 }
 
 interface Route {
@@ -68,6 +72,18 @@ const ROUTES: Route[] = [
       '?customer=:id&app=:app&type=:type&channel=push&days=90',
       '?channel=email&days=7',
     ],
+  },
+  {
+    method: 'GET',
+    path: '/failed-events',
+    needs: 'see',
+    queries: ['?customer=:id', '?app=:app', '?customer=:id&app=:app&type=:type'],
+  },
+  {
+    method: 'POST',
+    path: '/customers/:id/failed-events',
+    needs: 'manage',
+    body: ({ failedId }) => ({ action: 'retry', ids: [failedId] }),
   },
   { method: 'GET', path: '/customers', needs: 'see' },
   { method: 'POST', path: '/customers', needs: 'own', body: () => ({ name: 'New' }) },
@@ -114,6 +130,7 @@ describe('who may see what on the page', () => {
     accountId: randomUUID(),
     personId: '404',
     testId: randomUUID(),
+    failedId: randomUUID(),
   };
 
   const loginOf = (id: string, email?: string, roles = ['notify:member']) =>
@@ -144,7 +161,9 @@ describe('who may see what on the page', () => {
     )) as { name: string }[];
     const found: Record<string, unknown[]> = {
       customers: await read(sql`select t::text from customers t where id = ${id}`),
-      jobs: await read(sql`select id, state from pgboss.job where data->>'customerId' = ${id} order by id`),
+      jobs: await read(
+        sql`select id, name, state from pgboss.job where data->>'customerId' = ${id} or group_id = ${id} order by id`,
+      ),
     };
     for (const { name } of tables) {
       found[name] = await read(sql`select t::text from ${sql.identifier(name)} t where customer_id = ${id} order by 1`);
@@ -177,6 +196,25 @@ describe('who may see what on the page', () => {
       values (${app}, now(), 'event-failed', now())`);
   }
 
+  // One that failed for good.
+  async function addFailedEvent(id: string, app: string, type: string): Promise<string> {
+    const { rows } = (await database.db.execute(sql`
+      insert into idempotency_keys (app, key, type, recipients) values (${app}, ${app}, ${type}, 1) returning id`)) as unknown as {
+      rows: { id: string }[];
+    };
+    const job = {
+      eventId: rows[0]!.id,
+      app,
+      type,
+      recipients: [`person of ${app}`],
+      href: `/${app}`,
+      params: { app },
+      channels: { inApp: true, push: true, digest: false },
+    };
+    const failedId = await service.app.get<PgBoss>(BOSS).send(FAN_OUT_DEAD, job, { group: { id } });
+    return failedId!;
+  }
+
   async function fillCustomer(word: string, publisherId: string): Promise<Ids> {
     const app = `app-${word}`;
     const id = await seedCustomer(database, { name: `${word} company`, apps: [{ app, publisherId }] });
@@ -199,7 +237,7 @@ describe('who may see what on the page', () => {
       .values({ customerId: id, userId: personId, role: 'viewer', email: `p@${word}.test` });
     const type = `type-${word}`;
     await fillDashboard(id, app, type, accountId, word === 'alpha' ? 100_000 : 700_000);
-    return { id, app, type, accountId, personId, testId: asked.body.id };
+    return { id, app, type, accountId, personId, testId: asked.body.id, failedId: await addFailedEvent(id, app, type) };
   }
 
   beforeAll(async () => {
@@ -301,6 +339,7 @@ describe('who may see what on the page', () => {
         beta.id,
         beta.accountId,
         beta.testId,
+        beta.failedId,
         '200"',
         `"${beta.personId}"`,
         '700000',
@@ -328,6 +367,31 @@ describe('who may see what on the page', () => {
     const { waiting } = (await send('GET', '/dashboard', await viewer())).body.totals;
     expect(waiting).toEqual({ number: 7, oldestSince: expect.stringContaining('1000-') });
   });
+
+  // POST: the answer is 200 also for one that isn't theirs, and nothing happens.
+  it('a failed event of Beta is gone for Alpha, like one that never was', async () => {
+    const before = await rowsOf(beta);
+    const bearer = await manager();
+    const act = (action: string, id: string) =>
+      send('POST', `/customers/${alpha.id}/failed-events`, bearer, { action, ids: [id] });
+    for (const action of ['retry', 'discard']) {
+      const answer = await act(action, beta.failedId);
+      expect(answer).toStrictEqual({ status: 200, body: { done: 0, gone: 1, tooOld: 0 } });
+      expect(answer).toStrictEqual(await act(action, nobody.failedId));
+    }
+    expect(await rowsOf(beta)).toEqual(before);
+  });
+
+  it.each(['app=:app', 'customer=:own&app=:app'])(
+    'the failed events with Beta’s %s are as unknown as with one that does not exist',
+    async (query) => {
+      const bearer = await viewer();
+      const path = `/failed-events?${query}`.replace(':own', alpha.id);
+      const answer = await send('GET', fill(path, beta), bearer);
+      expect(answer).toMatchObject({ status: 404, body: NOT_FOUND });
+      expect(answer).toStrictEqual(await send('GET', fill(path, nobody), bearer));
+    },
+  );
 
   it.each(['app=:app', 'app=:app&type=:type', 'customer=:own&app=:app', 'app=:mine&type=:type'])(
     'the dashboard with Beta’s %s is as unknown as with one that does not exist',
@@ -561,6 +625,7 @@ describe('who may see what on the page', () => {
         customer: { id: alpha.id, name: 'alpha company' },
         subject: alpha.app,
         by: { team: true, email: null },
+        number: null,
       });
       expect(JSON.stringify(seen)).not.toContain('team.test');
     }
@@ -573,13 +638,18 @@ describe('who may see what on the page', () => {
     await addMember(alpha.id, 'curious', 'viewer');
     const bearer = await loginOf('curious', 'curious@example.test');
     const mine = eq(adminLog.adminId, 'curious');
+    await send('GET', `/failed-events?app=${beta.app}`, bearer);
     for (const query of [`app=${alpha.app}`, `app=${beta.app}`, 'app=nothing', `customer=${beta.id}`]) {
       await send('GET', `/dashboard?${query}`, bearer);
     }
     const kept = await database.db.select().from(adminLog).where(mine);
-    expect(kept).toHaveLength(3);
+    expect(kept).toHaveLength(4);
     // Not which one, and nobody but the owner sees it.
-    for (const row of kept) expect(row).toMatchObject({ subject: 'GET /admin/api/dashboard', customerId: null });
+    for (const row of kept)
+      expect(row).toMatchObject({
+        subject: expect.stringMatching(/^GET \/admin\/api\/(dashboard|failed-events)$/),
+        customerId: null,
+      });
     expect(warned.mock.calls.map(String).join('\n')).not.toMatch(/app-beta|nothing/);
     await Promise.all(Array.from({ length: 12 }, () => send('GET', `/dashboard?app=${beta.app}`, bearer)));
     expect(await database.db.$count(adminLog, mine)).toBe(10);
@@ -615,6 +685,7 @@ describe('who may see what on the page', () => {
         customer: null,
         subject: expect.stringMatching(/^(PATCH \/admin\/api\/customers\/:id|GET \/admin\/api\/history)$/),
         fields: [],
+        number: null,
       }),
     );
     for (const login of [bearer, await manager(), await manager('beta')]) {

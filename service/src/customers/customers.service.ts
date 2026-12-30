@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
-import { AppsService } from '../apps/apps.service.js';
+import { AppsService, noSuchApp } from '../apps/apps.service.js';
 import { noSuchCustomer } from '../auth/refusals.js';
 import type { CustomerId, Scope } from '../auth/scope.js';
 import { NotifyError } from '../common/notify-error.js';
@@ -54,6 +54,20 @@ export class CustomersService {
       .from(customers)
       .where(scope.within(customers.id))
       .orderBy(sql`lower(${customers.name})`);
+  }
+
+  // The customers of the scope with their apps, by name, without those that are
+  // being removed: they appear nowhere, also not for the owner. `chosen`: what
+  // the filters leave of the apps. A filter that names something else is
+  // refused like one that names nothing.
+  async withApps(scope: Scope, { customer, app }: { customer?: string; app?: string }) {
+    const customers = (await this.list(scope)).filter(({ removingSince }) => removingSince === null);
+    const ids = new Set(customers.map(({ id }) => id));
+    if (customer && !ids.has(customer)) throw noSuchCustomer();
+    const apps = (await this.apps.list(scope)).filter(({ customerId }) => ids.has(customerId));
+    const chosen = apps.filter((one) => (!app || one.app === app) && (!customer || one.customerId === customer));
+    if (app && !chosen.length) throw noSuchApp();
+    return { customers, apps, chosen };
   }
 
   // Not for the page, as it takes any id: for the worker, and for services

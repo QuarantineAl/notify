@@ -49,6 +49,7 @@ describe('GET /admin/api/history', () => {
       customer: null,
       subject: null,
       fields: ['host'],
+      number: null,
     });
     const rest = await call(service.url, 'GET', `${HISTORY}?before=${first.body.next}`, { bearer: login });
     expect(rest.status).toBe(200);

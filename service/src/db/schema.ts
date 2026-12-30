@@ -455,10 +455,12 @@ export const adminLog = pgTable(
     // Null for what belongs to no customer.
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'restrict' }),
     // The name of the customer, app or account at that time; of a person, their
-    // address or id.
+    // address or id; of events, their app.
     subject: text('subject'),
     // Names of the changed fields, never their values.
     fields: text('fields').array().notNull().default([]),
+    // How many events were sent again or discarded. Null for everything else.
+    number: integer('number'),
     result: text('result', { enum: ['ok', 'refused'] }).notNull(),
     requestId: text('request_id').notNull(),
   },

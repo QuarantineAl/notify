@@ -3,10 +3,12 @@ import { AccountsModule } from '../accounts/accounts.module.js';
 import { AdminLogModule } from '../admin-log/admin-log.module.js';
 import { AppsModule } from '../apps/apps.module.js';
 import { CustomersModule } from '../customers/customers.module.js';
+import { FailedEventsModule } from '../events/failed-events.module.js';
 import { MembersModule } from '../members/members.module.js';
 import { StatisticsModule } from '../statistics/statistics.module.js';
 import { CustomersController } from './customers.controller.js';
 import { DashboardController } from './dashboard.controller.js';
+import { FailedEventsController } from './failed-events.controller.js';
 import { Filters } from './filters.js';
 import { HistoryController } from './history.controller.js';
 import { HistoryService } from './history.service.js';
@@ -16,8 +18,23 @@ import { PeopleService } from './people.service.js';
 
 // What the page asks for (ROLE=admin).
 @Module({
-  imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule, MembersModule, StatisticsModule],
-  controllers: [MeController, DashboardController, HistoryController, CustomersController, PeopleController],
+  imports: [
+    AccountsModule,
+    CustomersModule,
+    AppsModule,
+    AdminLogModule,
+    MembersModule,
+    StatisticsModule,
+    FailedEventsModule,
+  ],
+  controllers: [
+    MeController,
+    DashboardController,
+    FailedEventsController,
+    HistoryController,
+    CustomersController,
+    PeopleController,
+  ],
   providers: [Filters, HistoryService, PeopleService],
 })
 export class AdminModule {}

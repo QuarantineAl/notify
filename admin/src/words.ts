@@ -194,7 +194,7 @@ const FIELDS: Record<string, string> = {
   accessToken: 'token',
 };
 
-export function historyText({ action, object, subject, fields }: HistoryEntry): string {
+export function historyText({ action, object, subject, fields, number }: HistoryEntry): string {
   const what = `the ${object} ${subject}`;
   switch (`${action} ${object}`) {
     case 'added customer':
@@ -225,12 +225,18 @@ export function historyText({ action, object, subject, fields }: HistoryEntry): 
       return `Changed what ${subject} can do`;
     case 'removed person':
       return `Took access from ${subject}`;
+    case 'retried event':
+      return `Sent ${failedEvents(number)} of ${subject} again`;
+    case 'discarded event':
+      return `Discarded ${failedEvents(number)} of ${subject}`;
     case 'refused request':
       return `Refused ${subject}`;
     default:
       return [action, object, subject].filter(Boolean).join(' ');
   }
 }
+
+const failedEvents = (number: number | null) => `${number} failed event${number === 1 ? '' : 's'}`;
 
 // Who did it. A customer isn't told who of notify's team.
 export function whoDid({ by }: HistoryEntry): string {
