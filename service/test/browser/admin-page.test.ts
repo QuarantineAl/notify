@@ -1561,6 +1561,8 @@ describe('removing a customer', () => {
     await putOnList(customer, DRITA, 'manager');
     const visited = await start('/', await loginOf(DRITA));
     await heading(visited, 'Bistro Group').waitFor();
+    // On its own request: one that comes after the removal already takes the page away.
+    await section(visited, 'History').getByText('Nothing yet.').waitFor();
     await send('POST', `${customer}/removal`, { name: 'Bistro Group' });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     visited.expected.add('404');
