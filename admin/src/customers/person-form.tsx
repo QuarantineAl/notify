@@ -37,22 +37,23 @@ export function PersonForm({ me, customer, person, heading, reload, onDone }: Pe
   // The owner may be on a list too, and loses nothing with it.
   const isReader = !me.owner && person?.id === me.id;
 
-  const finish = async (said: string) => {
-    // Not waiting for what the reader may see now: maybe nothing here.
-    if (isReader) onDone(said);
+  // `closeFirst`: the new answer may have nothing for this form any more, and
+  // then it is gone before it can say anything.
+  const finish = async (said: string, closeFirst: boolean) => {
+    if (closeFirst && form.isOpen()) onDone(said);
     await reload();
-    if (!isReader && form.isOpen()) onDone(said);
+    if (!closeFirst && form.isOpen()) onDone(said);
     return null;
   };
   // Somebody else may have changed the people since: then the page says so.
-  const change = async (work: () => Promise<unknown>, said: string) => {
+  const change = async (work: () => Promise<unknown>, said: string, closeFirst = isReader) => {
     try {
       await work();
     } catch (error) {
       if (person) await reload();
       throw error;
     }
-    return finish(said);
+    return finish(said, closeFirst);
   };
 
   const save = () =>
@@ -65,7 +66,7 @@ export function PersonForm({ me, customer, person, heading, reload, onDone }: Pe
       await api.removePerson(customer.id, personId);
       if (isReader) leftCustomer.set({ id: customer.id, name: customer.name });
     };
-    void form.run('remove', () => change(work, `${title} was removed.`));
+    void form.run('remove', () => change(work, `${title} was removed.`, true));
   };
   const check = (): FieldErrors => (person || id.trim() ? {} : { id: 'Enter their id.' });
 

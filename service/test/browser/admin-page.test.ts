@@ -432,6 +432,7 @@ describe('Customers', () => {
     });
     visited.expected.add('500');
     await visited.page.goto('/');
+    await heading(visited, 'Customers').waitFor();
     await visited.page.getByText('Loading…').waitFor();
     await visited.looksRight();
     answer.release();
@@ -838,7 +839,10 @@ describe('the form of an account', () => {
 
   it('the login ends while a form is open: it stays, and signing in is offered', async () => {
     const customer = await seedBistro();
-    const visited = await start(`/customers/${customer}#new-account`);
+    const visited = await start(`/customers/${customer}`);
+    // Everything has arrived: a late answer would be refused too, and say it again.
+    await section(visited, 'History').getByText('Nothing yet.').waitFor();
+    await link(visited, 'Add an account').click();
     await field(visited, 'Server').fill('smtp.bistro.example');
     await field(visited, 'User').fill('mailer');
     await field(visited, 'Password').fill('typed-password');
@@ -1087,7 +1091,7 @@ describe("a customer's people", () => {
     await visited.looksRight();
     await dialog.getByRole('button', { name: 'Remove' }).click();
     await said(visited, 'besnik@bistro.example was removed.').waitFor();
-    expect(await person(visited, 'besnik@bistro.example').count()).toBe(0);
+    await person(visited, 'besnik@bistro.example').waitFor({ state: 'detached' });
 
     await link(visited, 'History').click();
     await heading(visited, 'History').waitFor();
@@ -1328,6 +1332,8 @@ describe("a customer's people", () => {
     await page.evaluate("history.pushState(null, '', '/history'); dispatchEvent(new PopStateEvent('popstate'))");
     await held[1]!.opened;
     await leave(DRITA);
+    // The page may still ask for the customer before it knows.
+    visited.expected.add('404');
     await page.goBack();
     await heading(visited, "You are not on any customer's list").waitFor();
     late.release();
@@ -1451,6 +1457,20 @@ describe("a customer's people", () => {
     await people.getByText('Nobody yet.').waitFor();
   });
 
+  it('says that a person was removed, also when the history takes longer than the people', async () => {
+    const customer = await seedBistro();
+    await putOnList(customer, BESNIK, 'viewer');
+    const visited = await start(`/customers/${customer}#person/${BESNIK}`);
+    await button(visited, 'Remove').click();
+    await visited.page.route('**/admin/api/history*', async (route: Route) => {
+      await new Promise((done) => setTimeout(done, 1_000));
+      return route.fallback();
+    });
+    await visited.page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await said(visited, /was removed\.$/).waitFor({ timeout: 5_000 });
+    await section(visited, 'People').getByText('Nobody yet.').waitFor();
+  });
+
   it('the longest address and id stay inside the page', async () => {
     const { customer } = await seedLongest();
     await database.db.insert(members).values([
@@ -1528,7 +1548,8 @@ describe('removing a customer', () => {
     await main(visited).getByText('Bistro Group is being removed.').waitFor();
     expect(await controls(visited)).toEqual([]);
 
-    // What the worker does. None runs here.
+    // What the worker does. None runs here. Its history may be asked for once more.
+    visited.expected.add('404');
     for (const table of [accounts, retiredApps, adminLog, apps, customers]) await database.db.delete(table);
     await page.clock.fastForward(5_000);
     await heading(visited, 'Bistro Group was removed').waitFor();
@@ -1561,6 +1582,8 @@ describe('removing a customer', () => {
     await putOnList(customer, DRITA, 'manager');
     const visited = await start('/', await loginOf(DRITA));
     await heading(visited, 'Bistro Group').waitFor();
+    // On its own request: one that comes after the removal already takes the page away.
+    await section(visited, 'History').getByText('Nothing yet.').waitFor();
     await send('POST', `${customer}/removal`, { name: 'Bistro Group' });
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     visited.expected.add('404');
