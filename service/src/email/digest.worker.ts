@@ -1,5 +1,4 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import { errorText } from '../common/error-text.js';
 import { and, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
@@ -10,6 +9,7 @@ import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { digests, emailAddresses, notifications } from '../db/schema.js';
 import { BOSS, DIGEST, DIGEST_DEAD, DIGEST_SWEEP, DONE_JOB_SECONDS, ONE_BY_ONE } from '../jobs/jobs.module.js';
+import { orWarn } from '../jobs/or-warn.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { type DigestLine, digestTexts, writeDigest } from './digest.js';
@@ -48,20 +48,10 @@ export class DigestWorker implements OnApplicationBootstrap {
       for (const { data } of jobs) await this.giveUp(data.digestId);
     });
     await this.boss.work<DigestJob>(DIGEST, ONE_BY_ONE, async (jobs: Job<DigestJob>[]) => {
-      for (const { data } of jobs) await this.orWarn(`Digest ${data.digestId}`, () => this.send(data.digestId));
+      for (const { data } of jobs) await orWarn(this.logger, `Digest ${data.digestId}`, () => this.send(data.digestId));
     });
     await this.boss.schedule(DIGEST_SWEEP, '*/15 * * * *', null, { tz: 'UTC' });
-    await this.boss.work(DIGEST_SWEEP, () => this.orWarn('Looking for digests to send', () => this.sweep()));
-  }
-
-  // pg-boss tries a failed job again without a word, so it is said here.
-  private async orWarn(what: string, work: () => Promise<void>): Promise<void> {
-    try {
-      await work();
-    } catch (error) {
-      this.logger.warn(`${what} failed: ${errorText(error)}`);
-      throw error;
-    }
+    await this.boss.work(DIGEST_SWEEP, () => orWarn(this.logger, 'Looking for digests to send', () => this.sweep()));
   }
 
   // What to send with now, or null while emails are off. A saved account that

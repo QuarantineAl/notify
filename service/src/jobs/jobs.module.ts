@@ -16,6 +16,7 @@ export const DIGEST_DEAD = 'digest-dead';
 export const DIGEST_SWEEP = 'digest-sweep';
 export const CHANNEL_TEST = 'channel-test';
 export const RETENTION = 'retention';
+export const COUNT_DAYS = 'count-days';
 
 // A job holds names and texts, so once done it goes after an hour (pg-boss
 // would keep it for a week).
@@ -117,6 +118,8 @@ export class JobsModule {
               notify: true,
             });
             await boss.createQueue(RETENTION, { retryLimit: 3, retryDelay: 600 });
+            // Runs every hour anyway, and counts the same days again.
+            await boss.createQueue(COUNT_DAYS, { retryLimit: 0 });
             return boss;
           },
         },

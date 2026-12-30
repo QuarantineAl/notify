@@ -1,6 +1,5 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { ChannelStatus } from '../channel-status/channel-status.service.js';
-import { errorText } from '../common/error-text.js';
 import { failureOf } from '../common/failures.js';
 import { and, eq, gt, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
@@ -11,6 +10,7 @@ import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { deliveries, devices, notifications } from '../db/schema.js';
 import { BOSS, ONE_BY_ONE, PUSH, PUSH_DEAD, PUSH_RECEIPTS } from '../jobs/jobs.module.js';
+import { orWarn } from '../jobs/or-warn.js';
 import { SettingsService } from '../settings/settings.service.js';
 import {
   ExpoError,
@@ -63,20 +63,10 @@ export class PushWorker implements OnApplicationBootstrap {
       for (const job of jobs) await this.giveUp(job.data);
     });
     await this.boss.work<PushJob>(PUSH, ONE_BY_ONE, async (jobs: Job<PushJob>[]) => {
-      for (const job of jobs) await this.orWarn(`Push job ${job.id}`, () => this.send(job.data));
+      for (const job of jobs) await orWarn(this.logger, `Push job ${job.id}`, () => this.send(job.data));
     });
     await this.boss.schedule(PUSH_RECEIPTS, '*/5 * * * *', null, { tz: 'UTC' });
-    await this.boss.work(PUSH_RECEIPTS, () => this.orWarn('Reading receipts', () => this.checkReceipts()));
-  }
-
-  // pg-boss tries a failed job again without a word, so it is said here.
-  private async orWarn(what: string, work: () => Promise<void>): Promise<void> {
-    try {
-      await work();
-    } catch (error) {
-      this.logger.warn(`${what} failed: ${errorText(error)}`);
-      throw error;
-    }
+    await this.boss.work(PUSH_RECEIPTS, () => orWarn(this.logger, 'Reading receipts', () => this.checkReceipts()));
   }
 
   // What to send with now, or null while pushes are off. A saved token that
