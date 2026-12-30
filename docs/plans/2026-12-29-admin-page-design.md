@@ -1,9 +1,12 @@
 # An admin page for notify: design
 
 Status: **approved by the owner on 2026-12-29.** Part 1 is built
-([its plan](2026-12-29-admin-page-part-1.md)), waits for its merge and runs
-nowhere yet. The service itself is designed in
-QuarantineAl/platform `docs/superpowers/specs/2026-12-26-notify-design.md`.
+([its plan](2026-12-29-admin-page-part-1.md)) and released as 0.5.0. Since
+2026-12-30 [notify for several customers](2026-12-30-customers-design.md)
+replaces parts of this text: one mail account for all, the variables beside
+the page, the Overview and Settings pages, and the order of what is left. The
+service itself is designed in QuarantineAl/platform
+`docs/superpowers/specs/2026-12-26-notify-design.md`.
 
 ## Why
 
@@ -255,7 +258,7 @@ This also means:
 id of the test's row in `admin_log` (the admin's address is in that row),
 because the worker is what
 really sends: its network, its key. The page asks for the result for up to
-30 seconds, and otherwise says that the worker doesn't answer. Five tests per
+60 seconds, and otherwise says that the worker doesn't answer. Five tests per
 admin in ten minutes. *Check it* for push must not send anything: it asks
 Expo about a ticket that doesn't exist. The builder first confirms that Expo
 refuses a wrong token there; if it doesn't, the button is left out.

@@ -22,9 +22,9 @@ Versions installed are read from `package-lock.json`.
 | ORM / data layer | Drizzle with `pg` | drizzle-orm 0.45.4, drizzle-kit 0.31.11, pg 8.23.1 | `service/src/db/`, migrations in `service/drizzle/` |
 | Jobs | pg-boss (schema `pgboss` in notify's database) | 12.43.0 | `service/src/jobs/` |
 | Tokens | `jose` (app tokens, and the ID tokens of admins); Zitadel token introspection (machine users) | jose 6.3.1 | `service/src/auth/` |
-| Email | nodemailer (planned in N-5, accepted with the design) | 10.6.1 | `service/src/email/smtp.ts` |
+| Email | nodemailer (accepted with the design) | 10.6.1 | `service/src/email/smtp.ts` |
 | Input checks | zod, through Nest's `StandardSchemaValidationPipe` (`@Body({ schema })`) | 4.6.7 | `service/src/**/*.contract.ts` |
-| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.5.0, one version with the service | `packages/client/`, `packages/react/` |
+| Client packages | `@quarantineal/notify-client` (outbox, relay, typed `enqueue()`, HTTP client; Drizzle as a peer), `@quarantineal/notify-react` (headless hooks; React as a peer only), on GitHub Packages (`npm.pkg.github.com`) | 0.6.0, one version with the service | `packages/client/`, `packages/react/` |
 | Admin page | React, built by Vite into plain files; only those are in the image ([0005](decisions/0005-admin-page-as-a-third-role.md)) | React 19.3.1, Vite 8.4.6 | `admin/`, served by `service/src/admin/page.ts` |
 | Admin page tests | Playwright (Chromium) with axe-core, run by Vitest against the whole service | Playwright 1.66.1, axe-core 4.14.1 | `service/test/browser/` |
 | React package tests | Testing Library, jsdom | @testing-library/react 16.3.3, jsdom 31.3.0 | `packages/react/` |
@@ -38,15 +38,20 @@ Versions installed are read from `package-lock.json`.
 
 - **Size:** medium. Real rules (idempotency, collapse keys, one-time types, preferences, retention), about eight feature areas by N-5 and four outside systems (Postgres, Zitadel, then Expo push and SMTP), one team, meant to last.
 - **Architecture:** modular monolith: one NestJS service, one image, run as `ROLE=api`, `ROLE=worker` or `ROLE=admin` (the owner's page, [0005](decisions/0005-admin-page-as-a-third-role.md)), with a Nest module per area. The two client packages live in the same repository and share its version ([0001](decisions/0001-one-service-modular-monolith.md)).
-- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `admin` (the owner's page and its history), `settings` (the mail account and Expo token saved there), `channel-status` (whether the bell, push and email work), `channel-tests` (the page's test buttons), `statistics` (the counts per day), `retention`, `health`. A module is created when its first code is written.
+- **Modules or feature areas:** `auth`, `apps` (types and keys), `events`, `inbox`, `devices`, `channels` (phone push), `email` (the digest), `preferences` (and the unsubscribe page), `stream`, `customers`, `accounts` (the mail servers and Expo tokens of each customer, and which app sends with which), `admin` (the owner's page and its routes), `admin-log` (its history), `channel-status` (whether each account and each app's bell work, and when the worker was last seen), `channel-tests` (the page's test buttons), `statistics` (the counts per day), `retention`, `health`. A module is created when its first code is written.
+- **Direction of modules:** `admin` > `accounts` > `customers` > `apps`: each may ask those to its right, never the other way round. `admin-log` asks none of them. From outside `admin/` only `admin.contract.ts` is imported, which imports nothing of ours; `app.module.ts` alone also imports the module. Each table is read and written by its own module only; `retention` prunes all.
+- **Customers:** an app and an account belong to one customer ([0006](decisions/0006-customers-inside-one-notify.md), [0007](decisions/0007-no-customer-column.md)). An id of another customer answers 404.
 - **Data access approach:** Drizzle used directly in services; no repositories ([0002](decisions/0002-postgres-for-data-jobs-and-signals.md)).
-- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP. The owner's page goes login proxy → notify-admin → the same guard, which checks the login's ID token on every request; its tests run as jobs in the worker.
+- **How a request flows:** Traefik → notify-api → `AuthGuard` (each route says who may call it with `@Allow`) → controller → service → Drizzle. Services throw `NotifyError` with a code; `ErrorFilter` turns it into the answer. An event's fan-out goes through a pg-boss job to the worker, which writes the rows and a `pg_notify` signal in one transaction, and for a push also one delivery per phone with the job that sends them. The push job calls Expo outside any transaction and saves each answer; every five minutes another job reads the receipts. Every 15 minutes a sweep makes one digest per person who is due, and a job each sends them over SMTP. Both ask `AccountsService` what the app sends with, and get the account of its own customer or none. Each of these jobs names its customer, and a worker takes one per customer at a time. The owner's page goes login proxy → notify-admin → the same guard, which checks the login's ID token on every request; its tests run as jobs in the worker.
 - **Decisions (ADRs):** kept in `.ai/project/decisions/`
   - `0001-one-service-modular-monolith.md` — Accepted
   - `0002-postgres-for-data-jobs-and-signals.md` — Accepted
   - `0003-packages-on-npmjs.md` — Superseded by 0004
   - `0004-packages-on-github-packages.md` — Accepted
-  - `0005-admin-page-as-a-third-role.md` — Accepted
+  - `0005-admin-page-as-a-third-role.md` — Accepted, one part replaced by 0008
+  - `0006-customers-inside-one-notify.md` — Accepted
+  - `0007-no-customer-column.md` — Accepted
+  - `0008-accounts-only-on-the-page.md` — Accepted
 - **Technical-debt register:** `.ai/project/technical-debt.md` (created when the first item is recorded)
 
 ## 4. Folder layout in use
@@ -69,10 +74,12 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), the sweep, its texts, people's addresses
 │   ├── preferences/     GET and PUT /v1/me/preferences; /v1/unsubscribe, the one public page
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
-│   ├── admin/           ROLE=admin: serves the built page; /admin/api/me and history; admin.contract.ts, whose types the page shares
-│   ├── settings/        /admin/api/settings: the mail account and Expo token, their secrets encrypted (secret-box.ts)
-│   ├── channel-status/  /admin/api/channels: what the worker last saw of the bell, push and email
-│   ├── channel-tests/   /admin/api/tests: asked on the page, run by the worker
+│   ├── admin/           ROLE=admin: serves the built page; /admin/api/me, customers and history; admin.contract.ts, whose types the page shares
+│   ├── admin-log/       who did what on the page
+│   ├── customers/       the customers, and the apps added to them
+│   ├── accounts/        what customers send with: providers.ts (one entry per provider), secrets encrypted (secret-box.ts)
+│   ├── channel-status/  what the worker last saw of each account and each app's bell; how long a failing account rests (rest.ts)
+│   ├── channel-tests/   the tests of an account: asked on the page, run by the worker
 │   ├── statistics/      counts the last eight days every hour, into daily_counts
 │   ├── retention/       nightly pruning
 │   ├── health/          GET /v1/health for the container's health check
@@ -81,7 +88,7 @@ service/                 the notify service (npm workspace `notify-service`)
 ├── drizzle/             migrations; made by `db:generate`, never edited after release
 ├── test/                tests that start the whole service on Postgres (*.test.ts); browser/ opens the built page in Chromium; support/ has the fake Zitadel, Expo and keys
 └── Dockerfile           the one image; built from the repository root
-admin/                   the owner's page (npm workspace `notify-admin`): src/overview/, settings/, components/; api.ts is the only file that calls the service
+admin/                   the owner's page (npm workspace `notify-admin`): src/customers/, history/, components/; api.ts is the only file that calls the service
 packages/
 ├── client/              @quarantineal/notify-client: src/outbox.ts, relay.ts, client.ts, contract.ts; test/ races on Postgres
 └── react/               @quarantineal/notify-react: src/sse.ts (stream over fetch), store.ts, hooks.tsx; src/testing/ a fake notify
@@ -123,7 +130,7 @@ None.
 
 | Rule ID | Where | What is wrong | Risk |
 | --- | --- | --- | --- |
-| `INSEC-06` | `service/src/settings/`, the mail server entered on the admin page | It may be a private address: an own mail server is often internal. Only the owner sets it, and only ports 465, 587 and 2525 are possible. Confirmed by the owner on 2026-12-30. | Someone with the owner's login could make the worker connect to those ports inside the network. |
+| `INSEC-06` | `service/src/accounts/`, the mail server of an account | It may be a private address: an own mail server is often internal. Only the owner can add an account, and only ports 465, 587 and 2525 are possible. Confirmed by the owner on 2026-12-30. Before customers' own people can add accounts, theirs must be public (roadmap, CU-4). | Someone with the owner's login could make the worker connect to those ports inside the network. |
 
 ## 9. Rule files loaded for this stack
 

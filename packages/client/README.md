@@ -67,6 +67,10 @@ await notify.putKeys([publicJwk]); // the keys your /api/auth/notify-token signs
 await startRelay(boss, { db, publish: (event) => notify.publish(event) });
 ```
 
+Add the app on notify's page before its first start
+([how](https://github.com/QuarantineAl/notify#setting-it-up)). Until then notify answers 401, and the
+events wait in the outbox.
+
 A type's name alone must never tell a secret: notify keeps the names in its counts, and its owner's
 page is going to show which types a person was sent, though never the text.
 

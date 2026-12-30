@@ -1,7 +1,8 @@
 # notify for several customers: design
 
-Status: **approved by the owner on 2026-12-30.** Part 1 is planned in
-[2026-12-30-customers-part-1.md](2026-12-30-customers-part-1.md).
+Status: **approved by the owner on 2026-12-30.** Part 1 is built, for 0.6.0
+([its plan](2026-12-30-customers-part-1.md)). Where building it changed
+something, this text says what was built.
 
 It changes two decisions of the
 [service's design](https://github.com/QuarantineAl/platform/blob/main/docs/superpowers/specs/2026-12-26-notify-design.md)
@@ -171,7 +172,8 @@ it work for email and SMS, with:
 - a new optional `phone` in `contact`, and `sms` in a type's channels and
   texts. Only additions, so today's apps don't change;
 - one row in `deliveries` per message. When an answer is lost, a push or an
-  email is tried again and can, rarely, arrive twice. An SMS isn't tried again;
+  email is tried again and can, rarely, arrive more than once. An SMS isn't
+  tried again;
 - a way to delete a guest: `deliveries` keeps the address or number as the
   recipient, and apps get a call to erase it. That adds to `/v1`, so the exact
   call is shown to the owner before it is built.
@@ -200,7 +202,7 @@ New tables:
 | `accounts` | id, customer, channel, provider, name, the provider's settings, the encrypted secret and its key's mark, when it was changed |
 | `app_accounts` | app, channel, account |
 | `account_status` | How each account is doing |
-| `channel_status` | Stays, only for the bell (one row per app) and the worker's "last seen" |
+| `bell_status`, `worker_status` | In place of `channel_status`: how each app's bell is doing, and when the worker was last seen |
 
 Changed:
 
@@ -249,14 +251,24 @@ with zod, and nothing is saved or read without that check.
 
 ### One customer can't slow down another
 
-- Each queue works **one job per customer at a time**, and has more places than
-  today's two. pg-boss has this built in. The number of places is set against
-  the database connections that are left.
+- Each queue works **one job per customer at a time**, and four customers side
+  by side. pg-boss has this built in. Four places in four queues still fit the
+  worker's database connections.
 - One customer's mail server that hangs may hold its place for a minute, not
-  ten as today. An account that keeps failing is asked less and less often.
-- Work that is one job for everybody today is split: push results are asked for
-  per account, daily emails are looked for only in apps whose email works, and
+  ten as before.
+- An account that keeps failing is asked less and less often. It rests for as
+  long as it has been failing, at least 30 seconds. **Mail rests 15 minutes at
+  most, push 60 seconds.** A digest is tried for about five hours, so it can
+  wait. A push is tried for three to five minutes only: a longer rest would
+  use up its tries, and it would be lost although Expo is back. A short rest
+  costs the others nothing, since a customer holds one place anyway.
+- A worker that is killed can't say so. A running job therefore reports every
+  5 seconds, and after 30 seconds of silence it is given to another worker.
+- Work that was one job for everybody is split: push results are asked for
+  per account, daily emails are looked for only in apps whose email is on, and
   the hourly count runs per app. If one fails, the others go on.
+- What this means for whoever runs notify, and its limits:
+  [When something fails](../../README.md#when-something-fails).
 - Provider limits count the way the provider does: Expo's 600 a second is per
   Expo project, so per app, as today.
 - A failing account stops only its own messages.
@@ -284,10 +296,9 @@ notify runs only on dev, and the owner allowed recreating its database there
 - The steps, in this order: stop notify's containers; empty notify's database,
   with pg-boss's tables; deploy; create the customer and the app `wishora` on
   the page; restart Wishora's backend, which sends its types and keys again.
+  In general: the README's
+  [Coming from 0.5.0](../../README.md#coming-from-050).
   Wishora's database stays as it is.
-- Gone with it: the mail account (the owner enters it again), the
-  notifications so far, the registered phones, and who turned emails or pushes
-  off. Phones register again by themselves when the app starts.
 - This leaves out the usual careful steps for changing a live database
   (MIGR-03, MIGR-04, MIGR-08). They protect data that must survive, and here
   none must.
@@ -324,9 +335,9 @@ real fault. It shows on the dashboard, for us and for them.
 - ADRs for: customers inside one notify; no customer column in the app's own
   tables; the class that adds the scope (an exception to ADR 0002); the page as
   the only place for accounts (replaces that part of ADR 0005).
-- In the platform, with part 1: the role `notify:member`, and
-  `NOTIFY_PUBLISHERS` and the other variables out of the compose file and the
-  guide.
+- In the platform, with part 1: `NOTIFY_PUBLISHERS` and the other variables out
+  of the compose file and the guide. With part 2: the role `notify:member`.
+  Before that it would let people past the login to a page that refuses them.
 
 ## In what order
 
