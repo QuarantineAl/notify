@@ -9,13 +9,18 @@ interface NoAppsProps {
   customerId: string | undefined;
 }
 
+export function noApps(customers: NoAppsProps['customers'], customerId: string | undefined): string {
+  const customer = customers.find(({ id }) => id === customerId);
+  return customer ? `${customer.name} has no apps yet` : 'No apps yet';
+}
+
 // Where nothing can have been sent yet, and what comes first.
 export function NoApps({ me, customers, customerId }: NoAppsProps) {
   const customer = customers.find(({ id }) => id === customerId);
   return (
     <div className="panel pad headline">
       <p>
-        <strong>{customer ? `${customer.name} has no apps yet.` : 'No apps yet.'}</strong>{' '}
+        <strong>{noApps(customers, customerId)}.</strong>{' '}
         {me.owner
           ? 'An app belongs to a customer. Once it sends its first news, the numbers are here.'
           : "notify's team adds them. Once an app sends its first news, the numbers are here."}

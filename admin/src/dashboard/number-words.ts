@@ -1,19 +1,20 @@
 import type { Dashboard } from '../api.js';
-import { ago, when } from '../words.js';
+import { ago, number, when } from '../words.js';
 
 // How the dashboard says its numbers.
 
 const COUNTED_LATE_MS = 2 * 60 * 60_000;
 
-const inFull = new Intl.NumberFormat('en-US');
 const oneDecimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const inUtc = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-
-export const number = (value: number): string => inFull.format(value);
 
 // "1 push", "2 pushes".
 export const counted = (value: number, one: string, several: string): string =>
   `${number(value)} ${value === 1 ? one : several}`;
+
+// "7 more pushes wait for Expo's answer".
+export const waitingFor = (pushes: number, more: 'more ' | '' = ''): string =>
+  `${number(pushes)} ${more}${pushes === 1 ? 'push waits' : 'pushes wait'} for Expo's answer`;
 
 // Of a `whole` that isn't 0. Never rounded to none or to all of them.
 export function share(part: number, whole: number): string {
@@ -60,8 +61,9 @@ const utcDay = (day: string) => new Date(`${day}T00:00:00Z`);
 
 export const dayName = (day: string): string => inUtc.format(utcDay(day));
 
-// "1 to 29 Dec", "2 Nov to 29 Dec".
+// "1 to 29 Dec", "2 Nov to 29 Dec", and one day alone.
 export function dayRange(from: string, to: string): string {
+  if (from === to) return dayName(to);
   const isOneMonth = from.slice(0, 7) === to.slice(0, 7);
   return `${isOneMonth ? utcDay(from).getUTCDate() : dayName(from)} to ${dayName(to)}`;
 }

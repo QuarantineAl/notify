@@ -8,10 +8,12 @@ import { Icon } from '../components/icon.js';
 import { PageTitle } from '../components/page-title.js';
 import { changeFilters, type Filters, type Gone, knownFilters, readFilters, writeFilters } from '../filters.js';
 import { useAnswer } from '../use-answer.js';
+import { useComeBack } from '../use-come-back.js';
+import { number } from '../words.js';
 import { Breakdown } from './breakdown.js';
 import { Charts } from './charts.js';
 import { FilterBar, namesOf } from './filter-bar.js';
-import { NoApps } from './no-apps.js';
+import { NoApps, noApps } from './no-apps.js';
 import { counted, countedText, isCounted } from './number-words.js';
 import { Problems, problemTitles } from './problems.js';
 import { Tiles } from './tiles.js';
@@ -62,10 +64,19 @@ export function DashboardPage({ me, search: typed }: DashboardPageProps) {
     useCallback((signal: AbortSignal, inBackground: boolean) => ask(search, signal, inBackground), [search]),
   );
   const { data: shown, problem, reload } = answer;
-  useLookAgain(shown?.loadedAt ?? 0, reload);
+  // The reader comes back to numbers that are old by now.
+  const loadedAt = shown?.loadedAt ?? 0;
+  useComeBack(
+    useCallback(() => {
+      if (Date.now() - loadedAt > OLD_AFTER_MS) void reload(true);
+    }, [loadedAt, reload]),
+  );
 
   const isCurrent = shown?.search === search;
-  const choices = shown?.view.choices ?? { customers: [], apps: [], types: [] };
+  const ofShown = shown ? readFilters(shown.search) : inAddress;
+  const known = shown?.view.choices ?? { customers: [], apps: [], types: [] };
+  // The types are those of one app, and the next app's come with its numbers.
+  const choices = ofShown.app === inAddress.app ? known : { ...known, types: [] };
   // What is gone can't be chosen, so the next choice goes on without it.
   const filters = isCurrent && shown.gone ? knownFilters(inAddress, choices).kept : inAddress;
   const choose = (change: Partial<Filters>) => goTo(addressOf(changeFilters(filters, change, choices)), { stay: true });
@@ -78,7 +89,6 @@ export function DashboardPage({ me, search: typed }: DashboardPageProps) {
   // Numbers of other filters stay only until the new ones are there or fail.
   const seen = shown && (isCurrent || !problem) ? shown : null;
   const view = seen && !seen.gone ? seen.view : null;
-  const ofShown = seen ? readFilters(seen.search) : filters;
 
   return (
     <>
@@ -90,7 +100,9 @@ export function DashboardPage({ me, search: typed }: DashboardPageProps) {
       </div>
       {/* Read out when something breaks or works again, and what a choice led to. */}
       <p role="status" className="unseen">
-        {view && isCurrent && [...problemTitles(view, me), summaryOf(view, filters)].join('. ')}
+        {seen &&
+          isCurrent &&
+          (seen.gone ? GONE[seen.gone] : [...problemTitles(seen.view, me), summaryOf(seen.view, filters)].join('. '))}
       </p>
       {view && <Problems view={view} me={me} />}
       <FilterBar filters={filters} choices={choices} onChoose={choose} onClear={showAll} />
@@ -100,23 +112,12 @@ export function DashboardPage({ me, search: typed }: DashboardPageProps) {
           {seen.gone ? (
             <NothingThere gone={seen.gone} isOwner={me.owner} onShowAll={showAll} />
           ) : (
-            <Numbers view={seen.view} filters={ofShown} me={me} onChoose={choose} />
+            <Numbers view={seen.view} filters={ofShown} days={filters.days} me={me} />
           )}
         </div>
       )}
     </>
   );
-}
-
-// When the reader comes back to numbers that are old by now.
-function useLookAgain(loadedAt: number, reload: (inBackground: boolean) => Promise<boolean>): void {
-  useEffect(() => {
-    const comeBack = () => {
-      if (document.visibilityState === 'visible' && Date.now() - loadedAt > OLD_AFTER_MS) void reload(true);
-    };
-    document.addEventListener('visibilitychange', comeBack);
-    return () => document.removeEventListener('visibilitychange', comeBack);
-  }, [loadedAt, reload]);
 }
 
 function CountedAt({ view: { countedAt, answeredAt } }: { view: Dashboard }) {
@@ -130,37 +131,47 @@ function CountedAt({ view: { countedAt, answeredAt } }: { view: Dashboard }) {
   );
 }
 
-function summaryOf({ totals, choices }: Dashboard, filters: Filters): string {
-  const names = namesOf(filters, choices);
-  return `${names.length ? names.join(', ') : 'Everything'}, ${filters.days} days: ${counted(totals.sent, 'message', 'messages')} sent, ${totals.failed} failed`;
+const hasApps = ({ choices }: Dashboard, { customer }: Filters): boolean =>
+  choices.apps.some(({ customerId }) => !customer || customerId === customer);
+
+const NOT_COUNTED = 'Nothing was counted yet';
+
+// The same as is seen, in one sentence.
+function summaryOf(view: Dashboard, filters: Filters): string {
+  if (!hasApps(view, filters)) return noApps(view.choices.customers, filters.customer);
+  if (!isCounted(view)) return NOT_COUNTED;
+  const names = namesOf(filters, view.choices);
+  const { sent, failed } = view.totals;
+  return `${names.length ? names.join(', ') : 'Everything'}, ${filters.days} days: ${counted(sent, 'message', 'messages')} sent, ${number(failed)} failed`;
 }
 
 interface NumbersProps {
   view: Dashboard;
+  // Of the numbers in `view`.
   filters: Filters;
+  // As chosen now: a row that is opened while others load keeps them.
+  days: Filters['days'];
   me: MeView;
-  onChoose: (change: Partial<Filters>) => void;
 }
 
-function Numbers({ view, filters, me, onChoose }: NumbersProps): ReactNode {
-  const hasApps = view.choices.apps.some(({ customerId }) => !filters.customer || customerId === filters.customer);
-  if (!hasApps) return <NoApps me={me} customers={view.choices.customers} customerId={filters.customer} />;
+function Numbers({ view, filters, days, me }: NumbersProps): ReactNode {
+  if (!hasApps(view, filters)) {
+    return <NoApps me={me} customers={view.choices.customers} customerId={filters.customer} />;
+  }
   if (!isCounted(view)) {
+    const { waiting } = view.totals;
     return (
-      <>
-        <Tiles view={view} />
-        <p className="panel pad">
-          <strong>Nothing was counted yet.</strong> notify counts every hour, so the first numbers are here within an
-          hour.
-        </p>
-      </>
+      <p className="panel pad">
+        <strong>{NOT_COUNTED}.</strong> notify counts every hour, so the first numbers are here within an hour.
+        {waiting.number > 0 && ` ${counted(waiting.number, 'message is', 'messages are')} waiting now.`}
+      </p>
     );
   }
   return (
     <>
-      <Tiles view={view} />
+      <Tiles view={view} filters={filters} />
       <Charts view={view} filters={filters} />
-      <Breakdown view={view} filters={filters} onChoose={onChoose} />
+      <Breakdown view={view} filters={{ ...filters, days }} onOpen={(next) => goTo(next, { stay: true })} />
     </>
   );
 }

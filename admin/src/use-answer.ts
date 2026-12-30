@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { access, ApiError, LOGIN_ENDED, loginHasEnded } from './api.js';
+import { useComeBack } from './use-come-back.js';
 import { useValue } from './value.js';
 
 export interface Answer<T> {
@@ -68,17 +69,12 @@ export function useAnswer<T>(
     const refresh = () => {
       if (isSeen() && !loginHasEnded()) void reload(true);
     };
-    // Also without one: the reader may have signed in again in another tab.
-    const comeBack = () => {
-      if (isSeen()) void reload(true);
-    };
     const timer = setInterval(refresh, everyMs);
-    document.addEventListener('visibilitychange', comeBack);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', comeBack);
-    };
+    return () => clearInterval(timer);
   }, [reload, everyMs]);
+  // Also without a login: the reader may have signed in again in another tab.
+  const comeBack = useCallback(() => void reload(true), [reload]);
+  useComeBack(everyMs ? comeBack : undefined);
 
   // Any request can find that the login has ended, and then this one is no
   // longer asked again.

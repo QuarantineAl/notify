@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { comparedCount, comparedShare, countedText, dayName, dayRange, number, share } from './number-words.js';
+import { comparedCount, comparedShare, countedText, dayName, dayRange, share } from './number-words.js';
+import { number } from '../words.js';
 
 const now = new Date(2026, 11, 30, 14, 20);
 const before = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();

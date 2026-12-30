@@ -1,8 +1,10 @@
 import type { MouseEvent, ReactNode } from 'react';
 
 interface TableProps {
-  // `numbers`: all columns but the first are to the right.
-  look?: 'numbers';
+  // `numbers`: all columns but the first are to the right. `by-type`: without
+  // a state at the end, and `no-email` also without that column; the others
+  // stay where they are.
+  look?: 'numbers' | 'numbers by-type' | 'numbers by-type no-email';
   // Of the columns. The last one may be empty, for buttons.
   heads: string[];
   // `onOpen`: a click anywhere on the row does the same as its link.
@@ -16,7 +18,17 @@ export function Table({ look, heads, rows }: TableProps) {
     <div className="panel">
       <table className={look}>
         <thead>
-          <tr>{heads.map((head) => (head ? <th key={head}>{head}</th> : <td key="none" />))}</tr>
+          <tr>
+            {heads.map((head) =>
+              head ? (
+                <th key={head} data-head={head}>
+                  {head}
+                </th>
+              ) : (
+                <td key="none" />
+              ),
+            )}
+          </tr>
         </thead>
         <tbody>
           {rows.map(({ key, cells, onOpen }) => (

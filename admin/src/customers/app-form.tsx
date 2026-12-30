@@ -3,6 +3,7 @@ import type { AccountChannel, AppView, CustomerView } from '../../../service/src
 import { pathOf } from '../address.js';
 import { api, type FieldErrors } from '../api.js';
 import { Button } from '../components/button.js';
+import { Select } from '../components/select.js';
 import { Cancel } from '../components/cancel.js';
 import { Field } from '../components/field.js';
 import { FormResult } from '../components/form-result.js';
@@ -123,7 +124,7 @@ export function AppForm({ customer, app, ownsAll, heading, reload, onDone }: App
                   }
                 >
                   {(control) => (
-                    <select
+                    <Select
                       {...control}
                       name={`accounts.${channel}`}
                       value={(channel in chosen ? chosen[channel] : app.accounts[channel]) ?? ''}
@@ -135,7 +136,7 @@ export function AppForm({ customer, app, ownsAll, heading, reload, onDone }: App
                           {account}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                 </Field>
               );

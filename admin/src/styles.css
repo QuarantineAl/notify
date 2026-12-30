@@ -77,9 +77,15 @@ h1 {
   text-wrap: balance;
 }
 
-h2 {
+h2,
+h3 {
+  margin: 0;
   font-size: 1rem;
   font-weight: 600;
+}
+
+h3 {
+  font-size: 0.9375rem;
 }
 
 /* They get the focus from the page, not from the Tab key. */
@@ -585,9 +591,31 @@ table.numbers :is(th, td):not(:first-child) {
   font-variant-numeric: tabular-nums;
 }
 
-/* A state is words, so it gets the room that numbers don't need. */
-table.numbers thead th:not(:first-child, :last-child) {
+/* The same places in each of them, so that nothing jumps on the way from
+   customers to types. The state is words and gets the rest. */
+table.numbers thead th:first-child {
+  width: 29%;
+}
+
+table.numbers thead th:not(:first-child, [data-head='State']) {
   width: 14%;
+}
+
+/* Where the email would be. */
+table.no-email thead th:last-child {
+  width: 28%;
+}
+
+/* Where the state would be. */
+@media (width >= 720px) {
+  table.by-type tr::after {
+    display: table-cell;
+    content: '';
+  }
+
+  table.by-type tbody tr::after {
+    border-top: 1px solid var(--hairline);
+  }
 }
 
 /* As high with a link as without. */
@@ -635,9 +663,34 @@ table.numbers .state {
 
 /* ---- The dashboard ---- */
 
-.problems,
-.stack.tight {
+.stack.problems {
   gap: 1rem;
+}
+
+.problems .list > li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.5rem 0.75rem;
+}
+
+.problems .list .icon {
+  color: var(--bad);
+}
+
+.problems .list p {
+  max-width: none;
+}
+
+/* Its button goes below it, under the title. */
+@media (width < 720px) {
+  .problems .list > li {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .problems .list .button {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 
 .stack.tight {
@@ -658,9 +711,12 @@ table.numbers .state {
   gap: 0.75rem;
 }
 
-.filters select {
+.filters .select {
   flex: 1 1 11rem;
   max-width: 14rem;
+}
+
+.filters select {
   font-size: 0.9375rem;
 }
 
@@ -691,24 +747,10 @@ table.numbers .state {
   white-space: nowrap;
 }
 
-.period input {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
 .period label:has(:checked) {
   background: light-dark(#ffffff, #45433e);
   color: var(--ink);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
-}
-
-.period label:has(:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 @media (width >= 720px) {
@@ -733,8 +775,11 @@ table.numbers .state {
     display: none;
   }
 
-  .filters select {
+  .filters .select {
     max-width: none;
+  }
+
+  .filters select {
     font-size: 1rem;
   }
 
@@ -761,6 +806,13 @@ table.numbers .state {
   padding: 1rem;
 }
 
+/* The third of three doesn't leave a hole beside it. */
+@media (width < 900px) {
+  .tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
 .tile dd {
   margin: 0;
   text-wrap: balance;
@@ -780,7 +832,9 @@ table.numbers .state {
 
 @media (width >= 900px) {
   .tiles {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-template-columns: none;
     gap: 1rem;
   }
 
@@ -869,7 +923,7 @@ table.numbers .state {
   margin: 0;
   padding: 0;
   opacity: 0;
-  cursor: default;
+  pointer-events: none;
 }
 
 .notes {
@@ -877,7 +931,27 @@ table.numbers .state {
   gap: 0.25rem;
 }
 
-/* ---- Forms and buttons ---- */
+.notes details {
+  font-size: 0.8125rem;
+  color: var(--mute);
+}
+
+.notes summary {
+  width: fit-content;
+  padding: 0.75rem 0;
+  text-decoration: underline;
+  text-decoration-color: var(--field);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.notes details li {
+  max-width: 42rem;
+}
+
+.notes details li + li {
+  margin-top: 0.25rem;
+}
 
 /* ---- Forms and buttons ---- */
 
@@ -992,7 +1066,8 @@ table.numbers .state {
   cursor: pointer;
 }
 
-.choice input {
+.choice input,
+.period input {
   position: absolute;
   inset: 0;
   height: 100%;
@@ -1006,7 +1081,8 @@ table.numbers .state {
   box-shadow: inset 0 0 0 1px var(--ink);
 }
 
-.choice label:has(:focus-visible) {
+.choice label:has(:focus-visible),
+.period label:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1033,6 +1109,26 @@ select {
   font: inherit;
   /* Any smaller, and an iPhone zooms in. */
   font-size: 1rem;
+}
+
+.select {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.select select {
+  appearance: none;
+  padding-right: 2.5rem;
+  text-overflow: ellipsis;
+}
+
+.select .icon {
+  position: absolute;
+  top: calc(50% - 10px);
+  right: 12px;
+  color: var(--mute);
+  pointer-events: none;
 }
 
 input::placeholder {

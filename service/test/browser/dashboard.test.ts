@@ -94,8 +94,8 @@ afterEach(async () => {
   for (const one of visits) await one.close();
 });
 
-const prepare = async (token: string | null = owner, size = DESKTOP): Promise<Visit> => {
-  const visited = await visit(browser, admin, token, { size });
+const prepare = async (token: string | null = owner, size = DESKTOP, hasTouch = false): Promise<Visit> => {
+  const visited = await visit(browser, admin, token, { size, hasTouch });
   open.push(visited);
   return visited;
 };
@@ -111,8 +111,24 @@ const row = ({ page }: Visit, name: string) =>
 const tile = ({ page }: Visit, name: string) =>
   page.locator('.tile').filter({ has: page.getByText(name, { exact: true }) });
 const search = ({ page }: Visit) => new URL(page.url()).search;
+// One of several, which share one panel. One alone is a section.
+const problem = (visited: Visit, title: string) =>
+  main(visited)
+    .getByRole('listitem')
+    .filter({ has: visited.page.getByRole('heading', { name: title, exact: true }) });
+// Everything among the problems that can be pressed.
 const buttons = async (visited: Visit) =>
-  (await main(visited).locator('.alert').getByRole('link').allTextContents()).map((text) => text.trim());
+  (
+    await visited.page
+      .locator('.problems')
+      .locator('a, button, [role=button], [role=link], [onclick]')
+      .allTextContents()
+  ).map((text) => text.trim());
+const status = ({ page }: Visit) => page.getByRole('status').first();
+const rangeOf = (from: number, to: number) => {
+  const [first, last] = [dayName(from), dayName(to)];
+  return `${first.split(' ')[1] === last.split(' ')[1] ? first.split(' ')[0] : first} to ${last}`;
+};
 // The numbers are there, and of these filters.
 const settled = async (visited: Visit) => {
   await visited.page.locator('.figures[aria-busy=false]').waitFor();
@@ -221,10 +237,10 @@ describe('the numbers', () => {
     );
     expect(await tile(visited, 'Waiting now').innerText()).toBe('Waiting now\n0\nNothing is waiting');
     const text = await main(visited).innerText();
-    expect(text).toContain("Compared without today, which isn't over: ");
+    expect(text).toContain(`${rangeOf(29, 1)} compared with ${rangeOf(58, 30)}`);
     expect(text).toMatch(/Counted every hour, last .*at \d\d:\d\d/);
-    expect(text).toContain('7 more pushes went to Expo, which has not said yet');
-    expect(text).toContain('3 pushes were not sent, because nobody needed them any more');
+    expect(text).toContain("7 more pushes wait for Expo's answer");
+    expect(text).toContain('3 pushes were held back');
     expect(text).not.toMatch(/NaN|undefined|unanswered|skipped|outcome/);
 
     expect(await section(visited, 'Push').locator('.legend').innerText()).toMatch(/1,240\s+accepted\s+20\s+failed/);
@@ -233,7 +249,7 @@ describe('the numbers', () => {
     expect(await table.getByRole('row').allInnerTexts()).toEqual([
       expect.stringMatching(/^Customer\s+Push\s+Email\s+Failed\s+State$/),
       expect.stringMatching(/^Bistro Group\s+1,200\s+450\s+5\.7%\s+Email failing$/),
-      expect.stringMatching(/^Salon Arta\s+40\s+0\s+0%\s+Working$/),
+      expect.stringMatching(/^Salon Arta\s+40\s+0\s+0%\s+Nothing failing$/),
     ]);
     // What is broken comes first.
     const { y } = (await section(visited, 'Email is failing for Bistro Group').boundingBox())!;
@@ -259,16 +275,17 @@ describe('the numbers', () => {
     await link(visited, 'menuqr').click();
     await section(visited, 'By type').waitFor();
     await settled(visited);
-    expect(await main(visited).innerText()).toContain(
-      'Emails are not in this table: a daily email can hold several types.',
-    );
+    expect(await main(visited).innerText()).toContain('Without emails: one can hold several types');
     await visited.looksRight();
 
     await link(visited, 'order.ready').click();
-    await section(visited, 'Email').getByText("Emails can't be counted for one type").waitFor();
+    await main(visited).getByText("Emails can't be counted for one type").waitFor();
     await settled(visited);
     expect(search(visited)).toBe(`?customer=${bistro}&app=menuqr&type=order.ready`);
     expect(await tile(visited, 'Sent').innerText()).toMatch(/^Sent\n1,000\n/);
+    // A note, not an empty card, and push gets the room.
+    expect(await section(visited, 'Email').count()).toBe(0);
+    expect((await section(visited, 'Push').boundingBox())!.width).toBeGreaterThan(1000);
     // There is nothing further down.
     expect(await section(visited, 'By type').getByRole('link').count()).toBe(0);
     await visited.looksRight();
@@ -325,8 +342,9 @@ describe('the numbers', () => {
     await expect.poll(() => legend.innerText()).toMatch(/1,200\s+accepted/);
 
     // The middle of the sixth of seven days.
-    const { width, height } = (await slider.boundingBox())!;
-    await slider.hover({ position: { x: (width * 5.5) / 7, y: height / 2 } });
+    await slider.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = (await slider.boundingBox())!;
+    await visited.page.mouse.move(x + (width * 5.5) / 7, y + height / 2);
     expect(await shown.innerText()).toBe(dayName(1));
     expect(await legend.innerText()).toMatch(/200\s+accepted\s+0\s+failed/);
     await heading(visited, 'Dashboard').hover();
@@ -337,19 +355,248 @@ describe('the numbers', () => {
     expect(await table.getByRole('row').nth(5).textContent()).toBe(`${dayName(2)}1,00020`);
   });
 
-  it('a day says its numbers when it is touched', async () => {
-    await seedBistro();
-    const visited = await start('/?days=7', owner, PHONE);
+  // As many pushes as days ago, and one more: each day has its own number.
+  const seedStairs = () =>
+    seedDays(
+      database,
+      'menuqr',
+      [0, 1, 2, 3, 4, 5, 6].map((days) => ({ days, push: { delivered: days + 1 } })),
+    );
+  const openChart = async (address: string, size: typeof PHONE, hasTouch: boolean) => {
+    const visited = await prepare(owner, size, hasTouch);
+    await visited.page.goto(address);
     const push = section(visited, 'Push');
     const slider = push.getByRole('slider');
-    await slider.waitFor();
-    const { width, height } = (await slider.boundingBox())!;
-    const finger = { pointerType: 'touch', bubbles: true };
-    const { x, y } = (await slider.boundingBox())!;
-    await slider.dispatchEvent('pointerdown', { ...finger, clientX: x + (width * 4.5) / 7, clientY: y + height / 2 });
-    await slider.dispatchEvent('pointerout', finger);
-    expect(await push.locator('.days').innerText()).toBe(dayName(2));
-    expect(await push.locator('.legend').innerText()).toMatch(/1,000\s+accepted/);
+    await slider.scrollIntoViewIfNeeded();
+    const box = (await slider.boundingBox())!;
+    // A share of the width of the bars, in their middle.
+    const at = (part: number) => [box.x + box.width * part, box.y + box.height / 2] as const;
+    const said = async () => {
+      // All that a press sets off has happened when the next picture is there.
+      await visited.page.screenshot();
+      return `${await push.locator('.days').innerText()}: ${/[\d,]+/.exec(await push.locator('.legend').innerText())![0]}`;
+    };
+    return { visited, slider, at, said };
+  };
+
+  it('a tapped day says its numbers until it, another or something else is tapped', async () => {
+    await seedCustomer(database, { name: 'Bistro Group', apps: [{ app: 'menuqr', publisherId: '1' }] });
+    await seedStairs();
+    const { visited, slider, at, said } = await openChart('/?days=7', PHONE, true);
+    const { touchscreen } = visited.page;
+    const all = `${rangeOf(6, 0)}: 28`;
+    expect(await said()).toBe(all);
+    for (const [column, daysAgo] of [
+      [0, 6],
+      [3, 3],
+      [6, 0],
+    ] as const) {
+      await touchscreen.tap(...at((column + 0.5) / 7));
+      expect(await said()).toBe(`${dayName(daysAgo)}: ${daysAgo + 1}`);
+      expect(await slider.inputValue()).toBe(String(column));
+    }
+    await visited.looksRight();
+    expect(await said()).toBe(`${dayName(0)}: 1`);
+    await touchscreen.tap(...at(6.5 / 7));
+    expect(await said()).toBe(all);
+
+    // The edges of a column are still that column.
+    await touchscreen.tap(...at(0.13));
+    expect(await said()).toBe(`${dayName(6)}: 7`);
+    await touchscreen.tap(...at(0.16));
+    expect(await said()).toBe(`${dayName(5)}: 6`);
+    await main(visited).getByText('Failed', { exact: true }).first().tap();
+    expect(await said()).toBe(all);
+  });
+
+  it('a click shows the day under the pointer, and the arrow keys go on from there', async () => {
+    await seedCustomer(database, { name: 'Bistro Group', apps: [{ app: 'menuqr', publisherId: '1' }] });
+    await seedStairs();
+    const { visited, slider, at, said } = await openChart('/?days=7', DESKTOP, false);
+    await visited.page.mouse.click(...at(0.1));
+    expect(await said()).toBe(`${dayName(6)}: 7`);
+    await visited.page.mouse.click(...at(0.27));
+    expect(await said()).toBe(`${dayName(5)}: 6`);
+    expect(await slider.inputValue()).toBe('1');
+    await visited.page.mouse.move(0, 0);
+    await slider.focus();
+    await visited.page.keyboard.press('ArrowRight');
+    expect(await said()).toBe(`${dayName(4)}: 5`);
+  });
+
+  // The boxes of a chart's bars as they are drawn, from left to right.
+  interface Bar {
+    sent: { top: number; bottom: number; height: number; left: number; right: number } | null;
+    failed: Bar['sent'];
+    fills: string[];
+  }
+  const barsOf = (visited: Visit, name: string): Promise<Bar[]> =>
+    section(visited, name)
+      .locator('.plot svg')
+      .evaluate((svg: any) => {
+        const boxOf = (path: any) => {
+          if (!path?.getAttribute('d')) return null;
+          const { top, bottom, height, left, right } = path.getBoundingClientRect();
+          return { top, bottom, height, left, right };
+        };
+        return [...svg.querySelectorAll('.bar')].map((bar: any) => {
+          const [sent, failed] = [bar.querySelector('.sent'), bar.querySelector('.striped')];
+          const fillOf = (path: any) => path.computedStyleMap().get('fill').toString();
+          return { sent: boxOf(sent), failed: boxOf(failed), fills: [sent, failed].map(fillOf) };
+        });
+      });
+
+  it('are as high as they are many, with the failed ones striped on top', async () => {
+    await seedCustomer(database, { name: 'Bistro Group', apps: [{ app: 'menuqr', publisherId: '1' }] });
+    await seedDays(database, 'menuqr', [
+      { days: 2, push: { delivered: 600, failed: 200 } },
+      { days: 1, push: { delivered: 400 } },
+      { days: 0, push: { failed: 80 } },
+    ]);
+    const visited = await start('/?days=7');
+    await section(visited, 'Push').locator('.plot svg').waitFor();
+    const bars = await barsOf(visited, 'Push');
+    expect(bars.length).toBe(7);
+    const [both, sentOnly, failedOnly] = bars.slice(4);
+    expect(bars.slice(0, 4).every(({ sent, failed }) => !sent && !failed)).toBe(true);
+    // The axis ends at 800, 140 px up. Two of them are the gap.
+    const { sent, failed } = both!;
+    expect(failed!.top).toBeCloseTo(sent!.bottom - 140, 0);
+    expect(failed!.height).toBeCloseTo(35, 0);
+    expect(sent!.height).toBeCloseTo(103, 0);
+    expect(failed!.bottom).toBeLessThan(sent!.top);
+    expect(sentOnly!.sent!.height).toBeCloseTo(70, 0);
+    expect(sentOnly!.failed).toBeNull();
+    expect(failedOnly!.failed!.height).toBeCloseTo(14, 0);
+    expect(failedOnly!.sent).toBeNull();
+    expect(failedOnly!.failed!.bottom).toBeCloseTo(sent!.bottom, 0);
+    // One color, and a pattern of two.
+    expect(both!.fills).toEqual([expect.stringMatching(/^rgb/), expect.stringMatching(/^url\(/)]);
+    const pattern = section(visited, 'Push').locator('.plot pattern rect');
+    expect(await pattern.count()).toBe(2);
+  });
+
+  it('90 days are weeks on a phone, inside the chart and beside each other', async () => {
+    await seedCustomer(database, { name: 'Bistro Group', apps: [{ app: 'menuqr', publisherId: '1' }] });
+    await seedDays(
+      database,
+      'menuqr',
+      Array.from({ length: 90 }, (_, days) => ({ days, push: { delivered: 10, failed: 2 } })),
+    );
+    const visited = await start('/?days=90', owner, PHONE);
+    const push = section(visited, 'Push');
+    await push.getByText(`${rangeOf(89, 0)}, by week`).waitFor();
+    const bars = await barsOf(visited, 'Push');
+    // The first one has only six days.
+    expect(bars.length).toBe(13);
+    const frame = (await push.locator('.plot').boundingBox())!;
+    bars.forEach(({ sent }, index) => {
+      expect(sent!.right - sent!.left).toBeGreaterThanOrEqual(4);
+      expect(sent!.left).toBeGreaterThanOrEqual(index ? bars[index - 1]!.sent!.right + 1 : frame.x);
+      expect(sent!.right).toBeLessThanOrEqual(frame.x + frame.width);
+    });
+    const slider = push.getByRole('slider', { name: 'Push, week by week' });
+    expect(await slider.getAttribute('aria-valuetext')).toBe(`${rangeOf(6, 0)}: 70 accepted, 14 failed`);
+    await slider.focus();
+    await visited.page.keyboard.press('Home');
+    expect(await push.locator('.days').innerText()).toBe(rangeOf(89, 84));
+    expect(await push.locator('.legend').innerText()).toMatch(/60\s+accepted\s+12\s+failed/);
+    // A reader that can't see the bars still gets every day.
+    expect(await push.getByRole('table', { name: 'Push per day' }).getByRole('row').count()).toBe(91);
+    await visited.looksRight();
+  });
+
+  it('90 days stay days where there is room', async () => {
+    await seedBistro();
+    const visited = await start('/?days=90&channel=push');
+    await section(visited, 'Push').locator('.plot svg').waitFor();
+    expect((await barsOf(visited, 'Push')).length).toBe(90);
+    expect(await section(visited, 'Push').locator('.days').innerText()).toBe(rangeOf(89, 0));
+  });
+
+  it('say of pushes that only wait for an answer neither that they were sent nor that they were not', async () => {
+    await seedCustomer(database, { name: 'Bistro Group', apps: [{ app: 'menuqr', publisherId: '1' }] });
+    await seedDays(database, 'menuqr', [{ days: 1, push: { sent: 7 } }]);
+    const visited = await start('/');
+    await section(visited, 'Push').getByText("7 pushes wait for Expo's answer").waitFor();
+    expect(await main(visited).innerText()).not.toMatch(/No push was sent|Nothing was sent/);
+    expect(await tile(visited, 'Sent').innerText()).toBe("Sent\n0\n7 pushes wait for Expo's answer");
+    expect(await row(visited, 'menuqr').innerText()).toMatch(/Nothing failing$/);
+    await visited.looksRight();
+  });
+
+  it('the state of an app is only what is known of it', async () => {
+    await seedCustomer(database, {
+      name: 'Bistro Group',
+      apps: [
+        { app: 'bell-only', publisherId: '1' },
+        { app: 'no-account', publisherId: '2' },
+      ],
+    });
+    await seedDays(database, 'bell-only', [{ days: 1, bell: { lines: 50, read: 20 } }]);
+    // It has no account any more, so nobody can say that it works.
+    await seedDays(database, 'no-account', [{ days: 1, push: { delivered: 5 } }]);
+    const visited = await start('/');
+    await settled(visited);
+    expect(await row(visited, 'bell-only').innerText()).toMatch(/^bell-only\s+0\s+0\s+None\s+Nothing sent$/);
+    expect(await row(visited, 'no-account').innerText()).toMatch(/^no-account\s+5\s+0\s+0%\s+Nothing failing$/);
+    expect(await main(visited).innerText()).not.toMatch(/Not used|Working/);
+  });
+
+  it('the table is cards on a phone, and its columns stay where they are on the way down', async () => {
+    const bistro = await seedBistro();
+    await seedSalon();
+    const visited = await start('/');
+    const place = async (name: string, column: string) =>
+      (await row(visited, name).locator(`td[data-label="${column}"]`).boundingBox())!;
+    const headEnds = async () => {
+      const ends: Record<string, number> = {};
+      for (const head of ['Push', 'Failed']) {
+        const box = (await visited.page.getByRole('columnheader', { name: head, exact: true }).last().boundingBox())!;
+        ends[head] = Math.round(box.x + box.width);
+      }
+      return ends;
+    };
+    await settled(visited);
+    expect((await place('Bistro Group', 'Push')).y).toBe((await place('Bistro Group', 'Customer')).y);
+    const ends = await headEnds();
+    await visited.page.setViewportSize(PHONE);
+    const [name, push, email, state] = [
+      await place('Bistro Group', 'Customer'),
+      await place('Bistro Group', 'Push'),
+      await place('Bistro Group', 'Email'),
+      await place('Bistro Group', 'State'),
+    ];
+    expect(push.y).toBeGreaterThanOrEqual(name.y + name.height);
+    expect(email.y).toBe(push.y);
+    expect(email.x).toBeGreaterThanOrEqual(push.x + push.width);
+    expect(state.y).toBeGreaterThanOrEqual(push.y + push.height);
+    const label = `getComputedStyle(document.querySelector('.numbers tbody td[data-label="Push"]'), '::before').content`;
+    expect(await visited.page.evaluate(label)).toMatch(/Push/);
+
+    await visited.page.setViewportSize(DESKTOP);
+    for (const address of [`/?customer=${bistro}`, '/?app=menuqr', '/?app=menuqr&type=order.new']) {
+      await visited.page.goto(address);
+      await settled(visited);
+      expect(await headEnds(), address).toEqual(ends);
+    }
+  });
+
+  it('small print is one line, and explains itself when asked', async () => {
+    await seedBistro();
+    const visited = await start('/', owner, PHONE);
+    await settled(visited);
+    const lines = `[...document.querySelectorAll('.figures p.small')]
+      .filter((note) => note.checkVisibility() && note.getBoundingClientRect().height > 1.7 * parseFloat(getComputedStyle(note).lineHeight))
+      .map((note) => note.textContent)`;
+    expect(await visited.page.evaluate(lines)).toEqual([]);
+    const meaning = main(visited).getByText('Google or Apple took the push');
+    expect(await meaning.isVisible()).toBe(false);
+    const question = main(visited).getByText('What do these mean?');
+    await question.click();
+    await meaning.waitFor();
+    await main(visited).getByText('Days are days in UTC').waitFor();
+    await visited.looksRight();
   });
 
   it('say that something is not sent apart from not counted, and never show a share of nothing', async () => {
@@ -362,15 +609,18 @@ describe('the numbers', () => {
     expect(await tile(visited, 'Read in the bell').innerText()).toBe(
       'Read in the bell\nNone\nNothing was put in the bell',
     );
-    expect(await row(visited, 'termini').innerText()).toMatch(/^termini\s+0\s+0\s+Nothing sent\s+Not used$/);
+    expect(await row(visited, 'termini').innerText()).toMatch(/^termini\s+0\s+0\s+None\s+Nothing sent$/);
     expect(await main(visited).innerText()).not.toMatch(/NaN|%/);
     await visited.looksRight();
 
     await countedAt(database, null);
     await visited.page.reload();
     await main(visited).getByText('Nothing was counted yet.', { exact: true }).waitFor();
-    expect(await tile(visited, 'Sent').innerText()).toBe('Sent\nNot yet\nNothing was counted yet');
-    expect(await tile(visited, 'Waiting now').innerText()).toContain('\n0\n');
+    // Seen once and read out the same.
+    expect((await visited.page.locator('.figures').innerText()).match(/counted yet/g)).toEqual(['counted yet']);
+    expect(await visited.page.locator('.tile').count()).toBe(0);
+    expect(await status(visited).textContent()).toContain('Nothing was counted yet');
+    expect(await status(visited).textContent()).not.toMatch(/\d+ (messages|failed)/);
     await visited.looksRight();
   });
 
@@ -379,12 +629,13 @@ describe('the numbers', () => {
     const visited = await start('/');
     await settled(visited);
     expect(await tile(visited, 'Sent').innerText()).toBe('Sent\n40\nNothing to compare with yet');
-    expect(await main(visited).innerText()).not.toContain('Compared without today');
+    expect(await main(visited).innerText()).not.toContain('compared with');
   });
 
   it('without an app there is only what comes first', async () => {
     const visited = await start('/');
     await main(visited).getByText('No apps yet.').waitFor();
+    expect(await status(visited).textContent()).toBe('No apps yet');
     await visited.looksRight();
     await link(visited, 'Go to Customers').click();
     await heading(visited, 'Customers').waitFor();
@@ -449,6 +700,7 @@ describe('the numbers', () => {
     await settled(visited);
     expect(await row(visited, `C${'n'.repeat(79)}`).innerText()).toContain('Push, email and bell failing');
     expect(await main(visited).innerText()).toContain('under 0.1%');
+    expect(await status(visited).textContent()).toMatch(/30 days: 8,888,928 messages sent, 1 failed$/);
     await visited.looksRight();
     await visited.page.goto(`/?customer=${customer}&app=${app}&channel=push&type=${type}`);
     await settled(visited);
@@ -557,6 +809,7 @@ describe('the filters', () => {
     visited.expected.add('404');
     await visited.page.goto(`/${address}`);
     await visited.page.getByRole('heading', { name: title }).waitFor();
+    expect(await status(visited).textContent()).toBe(title);
     expect(await visited.page.locator('.tile').count()).toBe(0);
     expect(await visited.page.getByRole('table').count()).toBe(0);
     expect(await choice(visited, 'Customer').getByRole('option').count()).toBe(3);
@@ -581,6 +834,42 @@ describe('the filters', () => {
     await section(visited, 'By type').waitFor();
     await button(visited, 'Clear filters').click();
     await section(visited, 'By app').waitFor();
+  });
+
+  it('the app stays among them as long as it is chosen, also of a customer with only one', async () => {
+    const salon = await seedSalon();
+    await seedBistro();
+    const visited = await start(`/?customer=${salon}`);
+    await settled(visited);
+    expect(await choice(visited, 'App').count()).toBe(0);
+    await visited.page.goto(`/?customer=${salon}&app=termini`);
+    await settled(visited);
+    expect(await choice(visited, 'App').inputValue()).toBe('termini');
+    await choice(visited, 'App').selectOption('');
+    await section(visited, 'By app').waitFor();
+  });
+
+  it('a channel has no bell, so what was read there is left out', async () => {
+    await seedBistro();
+    const visited = await start('/?channel=push');
+    await settled(visited);
+    expect(await visited.page.locator('.tile dt').allInnerTexts()).toEqual(['Sent', 'Failed', 'Waiting now']);
+    await visited.looksRight();
+  });
+
+  it('are lists of the browser with an arrow of our own', async () => {
+    await seedBistro();
+    const visited = await start('/');
+    await settled(visited);
+    const select = choice(visited, 'Channel');
+    expect(
+      await select.evaluate((element: any) => element.ownerDocument.defaultView.getComputedStyle(element).appearance),
+    ).toBe('none');
+    const [box, arrow] = [
+      (await select.boundingBox())!,
+      (await select.locator('xpath=..').locator('svg').boundingBox())!,
+    ];
+    expect(box.x + box.width - (arrow.x + arrow.width)).toBeCloseTo(12, 0);
   });
 
   it('come back after a new login', async () => {
@@ -654,6 +943,40 @@ describe('while numbers load', () => {
     await settled(visited);
   });
 
+  it('the types of the app before are not offered, and a row leads where its link says', async () => {
+    await seedBistro();
+    await seedSalon();
+    const visited = await start('/?app=menuqr');
+    const { page } = visited;
+    await settled(visited);
+    const [types, days] = [gate(), gate()];
+    await page.route('**/admin/api/dashboard?app=bookings', async (route: Route) => {
+      await types.opened;
+      await route.fallback().catch(() => {});
+    });
+    await choice(visited, 'App').selectOption('bookings');
+    await page.locator('.figures[aria-busy=true]').waitFor();
+    expect(await choice(visited, 'Type').count()).toBe(0);
+    types.release();
+    await settled(visited);
+
+    await page.goto('/');
+    await settled(visited);
+    await page.route('**/admin/api/dashboard?days=7', async (route: Route) => {
+      await days.opened;
+      await route.fallback().catch(() => {});
+    });
+    await page.getByRole('radio', { name: '7 days' }).check();
+    await page.locator('.figures[aria-busy=true]').waitFor();
+    const href = await link(visited, 'Salon Arta').getAttribute('href');
+    // The days that were just chosen count too.
+    expect(href).toContain('days=7');
+    await row(visited, 'Salon Arta').locator('td').nth(1).click();
+    expect(`/${search(visited)}`).toBe(href);
+    days.release();
+    await section(visited, 'By app').waitFor();
+  });
+
   it('numbers of other filters are not shown as those that could not be loaded', async () => {
     await seedBistro();
     const visited = await start('/');
@@ -699,13 +1022,16 @@ describe('what is broken', () => {
     await breakAccount(bistro, 'bookings', 'push', 'UNAUTHORIZED');
     await breakBellOf(admin, 'bookings', minutesAgo(130));
     const visited = await start('/');
-    const email = section(visited, 'Email is failing for Bistro Group');
-    await email.getByText(failureMeaning('mail-login-refused', 'team')).waitFor();
-    expect(await email.innerText()).toContain('The account Mail server sends the emails of menuqr.');
-    await section(visited, 'Push is failing for Bistro Group').getByText('bookings').waitFor();
-    const events = section(visited, '1 event failed for Bistro Group');
+    // Several share one panel, so that the numbers stay on the first screen.
+    const email = problem(visited, 'Email is failing for Bistro Group');
+    await email.getByText(/^Since .+, for menuqr\.$/).waitFor();
+    await problem(visited, 'Push is failing for Bistro Group')
+      .getByText(/^Since .+, for bookings\.$/)
+      .waitFor();
+    const events = problem(visited, '1 event failed for Bistro Group');
     expect(await events.innerText()).toContain('It is kept for 7 days.');
-    expect(await events.getByRole('link').count()).toBe(0);
+    expect(await visited.page.locator('.alert').count()).toBe(0);
+    expect((await tile(visited, 'Sent').boundingBox())!.y).toBeLessThan(560);
     expect(await buttons(visited)).toEqual([
       'Enter the password again for Mail server of Bistro Group',
       'Enter a new token for Expo of Bistro Group',
@@ -717,7 +1043,13 @@ describe('what is broken', () => {
     await choice(visited, 'Channel').selectOption('push');
     await email.waitFor({ state: 'detached' });
     await choice(visited, 'Channel').selectOption('');
-    await email.getByRole('link').click();
+    await email.waitFor();
+    await choice(visited, 'App').selectOption('menuqr');
+    // One alone says everything.
+    const alone = section(visited, 'Email is failing for Bistro Group');
+    await alone.getByText(failureMeaning('mail-login-refused', 'team')).waitFor();
+    expect(await alone.innerText()).toContain('The account Mail server sends the emails of menuqr.');
+    await alone.getByRole('link').click();
     await heading(visited, 'Mail server').waitFor();
     const { pathname, hash } = new URL(visited.page.url());
     expect(pathname + hash).toBe(`/customers/${bistro}#account/${mail}`);
@@ -727,7 +1059,7 @@ describe('what is broken', () => {
     await breakAccount(await seedBistro(), 'menuqr');
     await database.db.update(workerStatus).set({ seenAt: minutesAgo(12.5) });
     const visited = await start('/');
-    await section(visited, 'The worker does not answer').getByText('It was last seen 12 min ago.').waitFor();
+    await problem(visited, 'The worker does not answer').getByText('It was last seen 12 min ago.').waitFor();
     await row(visited, 'menuqr').getByText('Last known: email failing').waitFor();
     await visited.looksRight();
   });
@@ -752,8 +1084,10 @@ describe("a customer's people", () => {
     const visited = await start('/', await loginOf(DRITA));
     const { page } = visited;
     // Whose it is needs no saying.
-    await section(visited, 'Email is failing').getByText('Enter them again.').waitFor();
-    await section(visited, '1 event failed').getByText("Tell notify's team.").waitFor();
+    await problem(visited, 'Email is failing')
+      .getByText(/^Since .+, for menuqr\.$/)
+      .waitFor();
+    await problem(visited, '1 event failed').getByText("Tell notify's team.").waitFor();
     expect(await page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
       'Dashboard',
       'Settings',
@@ -783,6 +1117,16 @@ describe("a customer's people", () => {
       .waitFor();
     expect(await buttons(visited)).toEqual([]);
     expect(await main(visited).innerText()).not.toContain('smtp.');
+    await visited.looksRight();
+
+    // Nor in the panel of several.
+    await breakAccount(bistro, 'bookings', 'push', 'UNAUTHORIZED');
+    await visited.page.reload();
+    await problem(visited, 'Email is failing')
+      .getByText('Someone who can change settings has to enter them again.')
+      .waitFor();
+    await problem(visited, 'Push is failing').waitFor();
+    expect(await buttons(visited)).toEqual([]);
     await visited.looksRight();
   });
 

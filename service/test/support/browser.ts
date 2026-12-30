@@ -51,9 +51,9 @@ export async function visit(
   browser: Browser,
   service: Harness,
   token: string | null,
-  { size = PHONE }: { size?: typeof PHONE } = {},
+  { size = PHONE, hasTouch = false }: { size?: typeof PHONE; hasTouch?: boolean } = {},
 ): Promise<Visit> {
-  const context = await browser.newContext({ viewport: size, timezoneId: TIME_ZONE, baseURL: service.url });
+  const context = await browser.newContext({ viewport: size, hasTouch, timezoneId: TIME_ZONE, baseURL: service.url });
   const login = { token };
   const expected = new Set<string>();
   const problems: string[] = [];
@@ -81,7 +81,10 @@ export async function visit(
   // long. A screenshot asks for one now.
   const drawn = async () => {
     await page.screenshot();
-    await page.waitForFunction(DRAWN, undefined, { polling: 50 });
+    // Asked from here: the page's own rules refuse a wait that runs inside it.
+    await expect
+      .poll(() => page.evaluate(DRAWN), { message: 'the charts have their new width', timeout: CHART_MS })
+      .toBe(true);
   };
 
   return {
@@ -107,6 +110,7 @@ export async function visit(
       expect(await page.evaluate(CROOKED), '320 px').toEqual([]);
       expect(await page.evaluate(COVERED), '320 px').toEqual([]);
       await page.setViewportSize(size);
+      await drawn();
     },
     tabTo: async (control) => {
       for (let presses = 0; presses < 30; presses++) {
@@ -149,6 +153,8 @@ export const clock = (at: Date) =>
 // Text, not functions: they run in the page, and this program has no types for it.
 const AXE = `axe.run().then(({ violations }) =>
   violations.map(({ id, nodes }) => id + ': ' + nodes.map(({ html, failureSummary }) => html + ' ' + failureSummary).join(', ')))`;
+// Longer, and a reader would see a wrong chart after turning their phone.
+const CHART_MS = 2_000;
 // A chart draws itself again once it knows its new width.
 const DRAWN = `[...document.querySelectorAll('.plot')].every((plot) =>
   plot.firstElementChild?.getAttribute('width') === String(plot.clientWidth))`;

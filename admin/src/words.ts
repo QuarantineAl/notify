@@ -13,6 +13,9 @@ import { failureMeaning, type Reader } from '../../service/src/common/failures.j
 import type { Customers } from './api.js';
 import { rightsOf } from './rights.js';
 
+const inFull = new Intl.NumberFormat('en-US');
+export const number = (value: number): string => inFull.format(value);
+
 const WORKER_GONE_MS = 5 * 60_000;
 
 // How much the accounts' states say: the worker writes them.
@@ -137,28 +140,34 @@ function repairFor(channel: AccountChannel, code: string): string {
 }
 
 // The same for the dashboard, which knows less about each account.
-export function problemTrouble(problem: Problem, me: MeView, now: Date): Trouble {
-  if (problem.kind === 'worker') return workerGone({ workerSeenAt: problem.seenAt, answeredAt: now }, me.owner);
+// `brief`: for a row among others, where the button says the rest.
+export function problemTrouble(problem: Problem, me: MeView, now: Date): Trouble & { brief: string } {
+  const withBrief = (trouble: Trouble) => ({ ...trouble, brief: trouble.text });
+  if (problem.kind === 'worker') {
+    return withBrief(workerGone({ workerSeenAt: problem.seenAt, answeredAt: now }, me.owner));
+  }
   const { customerId, customerName, since } = problem;
   const { manage, reader } = rightsOf(me, { id: customerId, removing: false });
   const whose = me.owner || me.customers.length > 1 ? ` for ${customerName}` : '';
   if (problem.kind === 'events') {
-    const { number } = problem;
-    return {
-      title: `${number.toLocaleString('en-US')} event${number === 1 ? '' : 's'} failed${whose}`,
-      text: `Since ${sinceWhen(since)}, ${number === 1 ? 'an event' : 'events'} could not be put in the bell, so people are missing news. It is kept for 7 days. ${reader === 'team' ? "Look in the worker's log." : "Tell notify's team."}`,
+    const isOne = problem.number === 1;
+    return withBrief({
+      title: `${number(problem.number)} event${isOne ? '' : 's'} failed${whose}`,
+      text: `Since ${sinceWhen(since)}, ${isOne ? 'an event' : 'events'} could not be put in the bell, so people are missing news. It is kept for 7 days. ${reader === 'team' ? "Look in the worker's log." : "Tell notify's team."}`,
       repair: null,
-    };
+    });
   }
   const { accountId, accountName, channel, code, apps } = problem;
   const messages = channel === 'email' ? 'emails' : 'pushes';
+  const failure = failureText({ code, since }, reader);
   return {
     title: `${CHANNEL_NAMES[channel]} ${code === 'unreadable' ? "can't be sent" : 'is failing'}${whose}`,
-    text: `${failureText({ code, since }, reader)} ${
+    text: `${failure} ${
       apps.length
         ? `The account ${accountName} sends the ${messages} of ${inWords(apps)}.`
         : `No app uses the account ${accountName} now.`
     }`,
+    brief: manage ? `Since ${sinceWhen(since)}${apps.length ? `, for ${inWords(apps)}` : ''}.` : failure,
     repair: manage
       ? { customerId, accountId, action: repairFor(channel, code), whose: `${accountName} of ${customerName}` }
       : null,

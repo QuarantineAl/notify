@@ -2,6 +2,7 @@ import { type ReactNode, useId, useState } from 'react';
 import type { Channel, DashboardView } from '../../../service/src/admin/admin.contract.js';
 import { Button } from '../components/button.js';
 import { Icon } from '../components/icon.js';
+import { Select } from '../components/select.js';
 import { type Filters, PERIODS } from '../filters.js';
 import { CHANNEL_NAMES, CHANNELS } from '../words.js';
 
@@ -55,7 +56,7 @@ export function FilterBar({ filters, choices, onChoose, onClear }: FilterBarProp
             onChoose={(value) => onChoose({ customer: value })}
           />
         )}
-        {choices.apps.length > 1 && (
+        {(apps.length > 1 || app) && (
           <Choice
             label="App"
             all="All apps"
@@ -101,13 +102,13 @@ interface ChoiceProps {
 
 function Choice({ label, all, value, options, onChoose }: ChoiceProps): ReactNode {
   return (
-    <select aria-label={label} value={value ?? ''} onChange={(event) => onChoose(event.target.value || undefined)}>
+    <Select aria-label={label} value={value ?? ''} onChange={(event) => onChoose(event.target.value || undefined)}>
       <option value="">{all}</option>
       {options.map(([key, name]) => (
         <option key={key} value={key}>
           {name}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }

@@ -1,5 +1,6 @@
 import type { FieldErrors } from '../api.js';
 import { Field } from '../components/field.js';
+import { Select } from '../components/select.js';
 import type { AccountValues } from './account-values.js';
 
 const PORTS: Record<AccountValues['port'], string> = {
@@ -32,7 +33,7 @@ export function SmtpFields({ values, errors, hasSecret, onType }: ProviderFields
         </Field>
         <Field label="Port" error={errors.port}>
           {(control) => (
-            <select
+            <Select
               {...control}
               name="port"
               value={values.port}
@@ -43,7 +44,7 @@ export function SmtpFields({ values, errors, hasSecret, onType }: ProviderFields
                   {label}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </Field>
       </div>

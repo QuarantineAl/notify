@@ -214,6 +214,16 @@ describe('a problem on the dashboard', () => {
     expect(text).toContain('No app uses the account Expo now.');
   });
 
+  it('is short beside others, but says who can repair it to who can not', () => {
+    expect(problemTrouble(mail(), owner, now).brief).toMatch(/^Since .+, for bookings and menuqr\.$/);
+    expect(problemTrouble(mail({ apps: [] }), owner, now).brief).toMatch(/^Since [^,]+\.$/);
+    const theirs = problemTrouble(mail(), member('viewer'), now);
+    expect(theirs.brief).toContain('Someone who can change settings has to enter them again.');
+    expect(theirs.brief).not.toContain('The account');
+    const gone = problemTrouble({ kind: 'worker', seenAt: minutesAgo(12) }, owner, now);
+    expect(gone.brief).toBe(gone.text);
+  });
+
   it('has no button for who may only look, and says who can do it', () => {
     for (const me of [member('viewer'), { ...both, customers: both.customers.toReversed().slice(0, 1) }]) {
       const { text, repair } = problemTrouble(mail(), me, now);

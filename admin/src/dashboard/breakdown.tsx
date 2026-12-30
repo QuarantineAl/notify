@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from 'react';
+import { useRef } from 'react';
 import type { Channel, Counts, DashboardView } from '../../../service/src/admin/admin.contract.js';
 import type { Address } from '../address.js';
 import type { Dashboard } from '../api.js';
@@ -7,8 +7,8 @@ import { Link } from '../components/link.js';
 import { Section } from '../components/section.js';
 import { Table } from '../components/table.js';
 import { changeFilters, type Filters, writeFilters } from '../filters.js';
-import { capital, CHANNEL_NAMES, CHANNELS, inWords } from '../words.js';
-import { counted, number, share } from './number-words.js';
+import { capital, CHANNEL_NAMES, CHANNELS, inWords, number } from '../words.js';
+import { counted, share } from './number-words.js';
 
 type By = DashboardView['table']['by'];
 type Row = DashboardView['table']['rows'][number];
@@ -17,12 +17,13 @@ const NAMES: Record<By, string> = { customer: 'Customer', app: 'App', type: 'Typ
 
 interface BreakdownProps {
   view: Dashboard;
+  // Of the numbers in `view`.
   filters: Filters;
-  onChoose: (change: Partial<Filters>) => void;
+  onOpen: (address: Address) => void;
 }
 
 // From customers to apps to types: opening a row sets the filter.
-export function Breakdown({ view, filters, onChoose }: BreakdownProps) {
+export function Breakdown({ view, filters, onOpen }: BreakdownProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const { by, rows } = view.table;
   const channels = CHANNELS.filter(
@@ -30,27 +31,20 @@ export function Breakdown({ view, filters, onChoose }: BreakdownProps) {
   );
   // Without a worker nobody knows whether a state is still true.
   const isOld = view.problems.some(({ kind }) => kind === 'worker');
+  const isLast = by === 'type' && filters.type !== undefined;
 
+  const addressOf = (row: Row): Address => `/${writeFilters(changeFilters(filters, { [by]: row.key }, view.choices))}`;
   const open = (row: Row) => {
-    onChoose({ [by]: row.key });
+    onOpen(addressOf(row));
     // The row goes away.
     title.current?.focus({ preventScroll: true });
-  };
-  const nameOf = (row: Row): ReactNode => {
-    if (by === 'type' && filters.type) return row.name;
-    const href: Address = `/${writeFilters(changeFilters(filters, { [by]: row.key }, view.choices))}`;
-    return (
-      <Link className="crumb" href={href} onGo={() => open(row)}>
-        {row.name}
-      </Link>
-    );
   };
 
   return (
     <Section title={`By ${by}`} titleRef={title}>
       {channels.length ? (
         <Table
-          look="numbers"
+          look={by !== 'type' ? 'numbers' : filters.channel ? 'numbers by-type' : 'numbers by-type no-email'}
           heads={[
             NAMES[by],
             ...channels.map((channel) => CHANNEL_NAMES[channel]),
@@ -59,9 +53,15 @@ export function Breakdown({ view, filters, onChoose }: BreakdownProps) {
           ]}
           rows={rows.map((row) => ({
             key: row.key,
-            onOpen: by === 'type' && filters.type ? undefined : () => open(row),
+            onOpen: isLast ? undefined : () => open(row),
             cells: [
-              nameOf(row),
+              isLast ? (
+                row.name
+              ) : (
+                <Link className="crumb" href={addressOf(row)} onGo={() => open(row)}>
+                  {row.name}
+                </Link>
+              ),
               ...channels.map((channel) => number(row[channel]?.sent ?? 0)),
               <FailedShare key="failed" counts={channels.map((channel) => row[channel])} />,
               ...(by === 'type' ? [] : [<RowState key="state" row={row} isOld={isOld} />]),
@@ -71,7 +71,7 @@ export function Breakdown({ view, filters, onChoose }: BreakdownProps) {
       ) : (
         <p className="panel pad">Emails can't be split by type: a daily email can hold several.</p>
       )}
-      <Notes view={view} hasPush={channels.includes('push')} isWithoutEmail={by === 'type' && !filters.channel} />
+      <Notes view={view} isWithoutEmail={by === 'type' && !filters.channel && !filters.type} />
     </Section>
   );
 }
@@ -79,13 +79,15 @@ export function Breakdown({ view, filters, onChoose }: BreakdownProps) {
 function FailedShare({ counts }: { counts: (Counts | null)[] }) {
   const sum = (what: 'sent' | 'failed') => counts.reduce((total, one) => total + (one?.[what] ?? 0), 0);
   const all = sum('sent') + sum('failed');
-  return all ? share(sum('failed'), all) : <span className="mute">Nothing sent</span>;
+  return all ? share(sum('failed'), all) : <span className="mute">None</span>;
 }
 
+// Only what is known: an app without an account has nothing that fails, but
+// doesn't work either.
 function RowState({ row: { failing, push, email }, isOld }: { row: Row; isOld: boolean }) {
-  const isUsed = [push, email].some((counts) => counts && counts.sent + counts.failed + counts.unanswered > 0);
-  if (!failing.length && !isUsed) return <span className="state mute">Not used</span>;
-  const text = failing.length ? `${capital(inWords(failing.map(nameOfChannel)))} failing` : 'Working';
+  const isSent = [push, email].some((counts) => counts && counts.sent + counts.unanswered > 0);
+  if (!failing.length && !isSent) return <span className="state mute">Nothing sent</span>;
+  const text = failing.length ? `${capital(inWords(failing.map(nameOfChannel)))} failing` : 'Nothing failing';
   return (
     <span className={`state ${isOld ? 'mute' : failing.length ? 'bad' : 'good'}`}>
       <Icon name={failing.length ? 'bad' : 'good'} />
@@ -97,35 +99,51 @@ function RowState({ row: { failing, push, email }, isOld }: { row: Row; isOld: b
 const nameOfChannel = (channel: Channel | 'bell'): string =>
   channel === 'bell' ? 'bell' : CHANNEL_NAMES[channel].toLowerCase();
 
-interface NotesProps {
-  view: Dashboard;
-  hasPush: boolean;
-  isWithoutEmail: boolean;
-}
-
-// What the numbers mean, and what is not among them.
-function Notes({ view, hasPush, isWithoutEmail }: NotesProps) {
-  const skipped = (channel: Channel) => view.table.rows.reduce((sum, row) => sum + (row[channel]?.skipped ?? 0), 0);
-  const [pushes, emails] = [skipped('push'), skipped('email')];
+// What is not in the table, and what the words of this page mean.
+function Notes({ view: { table, charts, totals }, isWithoutEmail }: { view: Dashboard; isWithoutEmail: boolean }) {
+  const held = (channel: Channel) => table.rows.reduce((sum, row) => sum + (row[channel]?.skipped ?? 0), 0);
+  const [pushes, emails] = [held('push'), held('email')];
   const parts = [
     ...(pushes ? [counted(pushes, 'push', 'pushes')] : []),
     ...(emails ? [counted(emails, 'email', 'emails')] : []),
   ];
-  const hasEmail = view.charts.some(({ channel }) => channel === 'email');
+  const has = (one: Channel) => charts.some(({ channel }) => channel === one);
   return (
-    <div className="notes small">
-      {isWithoutEmail && <p>Emails are not in this table: a daily email can hold several types.</p>}
+    <div className="notes">
+      {isWithoutEmail && <p className="small">Without emails: one can hold several types</p>}
       {parts.length > 0 && (
-        <p>
-          {capital(inWords(parts))} {pushes + emails === 1 ? 'was' : 'were'} not sent, because nobody needed{' '}
-          {pushes + emails === 1 ? 'it' : 'them'} any more or the channel was off by then.
+        <p className="small">
+          {inWords(parts)} {pushes + emails === 1 ? 'was' : 'were'} held back
         </p>
       )}
-      <p>
-        {hasPush && 'Accepted means that Google or Apple took the push. '}
-        {hasEmail && 'Sent means that the mail server took the email. '}
-        {hasPush && hasEmail ? 'Neither proves' : "It doesn't prove"} that it arrived.
-      </p>
+      <details>
+        <summary>What do these mean?</summary>
+        <ul>
+          {has('push') && (
+            <li>
+              <b>Accepted:</b> Google or Apple took the push. That doesn't prove that it arrived.
+            </li>
+          )}
+          {has('email') && (
+            <li>
+              <b>Sent:</b> the mail server took the email. That doesn't prove that it arrived.
+            </li>
+          )}
+          {totals.unanswered > 0 && (
+            <li>
+              <b>Expo's answer:</b> Expo takes a push first, and says a little later what became of it.
+            </li>
+          )}
+          {parts.length > 0 && (
+            <li>
+              <b>Held back:</b> nobody needed it any more, or the channel was off by then.
+            </li>
+          )}
+          <li>
+            <b>Compared:</b> today isn't over, so it is left out. Days are days in UTC.
+          </li>
+        </ul>
+      </details>
     </div>
   );
 }
