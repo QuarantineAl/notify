@@ -18,6 +18,7 @@ import { HealthController } from './health/health.controller.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { PreferencesModule } from './preferences/preferences.module.js';
+import { RemovalModule } from './removal/removal.module.js';
 import { RetentionWorker } from './retention/retention.worker.js';
 import { CountWorker } from './statistics/count.worker.js';
 import { StreamModule } from './stream/stream.module.js';
@@ -41,6 +42,7 @@ export class AppModule {
         ...(servesAdmin(config.role) || works(config.role)
           ? [AccountsModule, ChannelStatusModule.forRole(config.role), ChannelTestsModule.forRole(config.role)]
           : []),
+        ...(works(config.role) ? [RemovalModule] : []),
       ],
       controllers: [HealthController, ...(servesApi(config.role) ? [AppsController] : [])],
       providers: [

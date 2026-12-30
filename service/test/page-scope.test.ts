@@ -59,6 +59,7 @@ const ROUTES: Route[] = [
   { method: 'GET', path: '/customers', needs: 'see' },
   { method: 'POST', path: '/customers', needs: 'own', body: () => ({ name: 'New' }) },
   { method: 'PATCH', path: '/customers/:id', needs: 'own', body: () => ({ name: 'Renamed', paused: true }) },
+  { method: 'POST', path: '/customers/:id/removal', needs: 'own', body: () => ({ name: 'alpha company' }) },
   { method: 'POST', path: '/customers/:id/apps', needs: 'own', body: () => ({ app: 'new', publisherId: '999' }) },
   {
     method: 'PATCH',

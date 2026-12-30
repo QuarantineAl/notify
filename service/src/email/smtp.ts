@@ -1,7 +1,9 @@
+import { isIP } from 'node:net';
 import { createTransport, type Transporter } from 'nodemailer';
 import { MAIL_REST_SECONDS } from '../channel-status/rest.js';
 import { failureOf } from '../common/failures.js';
 import type { EmailConfig } from '../config.js';
+import { PrivateAddress, publicAddressOf } from './public-address.js';
 
 export interface Email {
   // The same id each time one email is tried, so a copy can be told.
@@ -33,9 +35,11 @@ export class SmtpError extends Error {
 
   // Undefined when the server only refused this one mail.
   get restAtMostSeconds(): number | undefined {
-    return ['mail-unreachable', 'mail-login-refused'].includes(this.code) ? MAIL_REST_SECONDS : undefined;
+    return RESTS_AFTER.includes(this.code) ? MAIL_REST_SECONDS : undefined;
   }
 }
+
+const RESTS_AFTER = ['mail-unreachable', 'mail-address-private', 'mail-login-refused'];
 
 // nodemailer's codes for a server that isn't there, breaks off, can't encrypt
 // or doesn't greet like a mail server, and for our own time that is over.
@@ -64,7 +68,8 @@ export class Smtp {
   ) {}
 
   async send(email: Email): Promise<void> {
-    const transport = this.transport();
+    const signal = AbortSignal.timeout(this.times.totalMs);
+    const transport = this.transport(await this.server());
     let handedOver = false;
     // nodemailer's errors don't say whether the server had the mail already.
     transport.use('stream', ({ message }, done) => {
@@ -74,7 +79,7 @@ export class Smtp {
     try {
       await transport.sendMail({
         // nodemailer closes the connection then.
-        signal: AbortSignal.timeout(this.times.totalMs),
+        signal,
         messageId: `<${email.id}@${new URL(this.publicUrl).hostname}>`,
         from: { name: email.fromName, address: this.config.from },
         // As an object: a string would be read as a list of addresses.
@@ -101,10 +106,25 @@ export class Smtp {
     }
   }
 
-  private transport(): Transporter {
-    const { host, port, security, login } = this.config;
+  // Where to connect to. Unless it may be private, that is the very address
+  // that was checked: nodemailer looks nothing up when it gets a number.
+  private async server(): Promise<Server> {
+    const { host, privateAllowed } = this.config;
+    if (privateAllowed) return { host };
+    try {
+      const { address } = await publicAddressOf(host);
+      // The certificate is still checked against the name.
+      return isIP(host) ? { host: address } : { host: address, tls: { servername: host } };
+    } catch (error) {
+      if (error instanceof PrivateAddress) throw new SmtpError('mail-address-private', 'private address');
+      throw new SmtpError('mail-unreachable', 'the name was not found');
+    }
+  }
+
+  private transport(server: Server): Transporter {
+    const { port, security, login } = this.config;
     return createTransport({
-      host,
+      ...server,
       port,
       secure: security === 'tls',
       // Never the password or a person's mail in the clear.
@@ -116,6 +136,12 @@ export class Smtp {
       socketTimeout: this.times.answerMs,
     });
   }
+}
+
+// The part of nodemailer's settings that says where to connect to.
+interface Server {
+  host: string;
+  tls?: { servername: string };
 }
 
 // What nodemailer says about a mail that didn't go.

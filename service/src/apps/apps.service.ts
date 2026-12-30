@@ -5,7 +5,7 @@ import type { CustomerId, Scope } from '../auth/scope.js';
 import { NotifyError, type ErrorDetail } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
-import { apps, eventTypes, type TypeChannels } from '../db/schema.js';
+import { apps, eventTypes, retiredApps, type TypeChannels } from '../db/schema.js';
 import type { AppEmail, PutKeys, PutTypes } from './apps.contract.js';
 import { paramNames, sampleParams } from './params-schema.js';
 import { checkTemplates } from './templates.js';
@@ -22,6 +22,11 @@ export class AppsService {
   // name or machine user is the database's unique violation.
   async add(db: Db, customerId: CustomerId, { app, publisherId }: { app: string; publisherId: string }): Promise<void> {
     await db.insert(apps).values({ app, customerId, publisherId });
+    // Asked after the insert: that one waits for a removal that is just ending.
+    if (await db.$count(retiredApps, eq(retiredApps.app, app))) {
+      const message = 'An app that was removed had this name, so it can not be used again';
+      throw new NotifyError('invalid', 'app-taken', message, [{ path: 'app', message }]);
+    }
   }
 
   // False when it was this machine user already.
@@ -49,9 +54,15 @@ export class AppsService {
   // Whose app it is. CustomersService says the rest about that customer. Not
   // for the page, as it takes any app: requireOf is.
   async customerIdOf(app: string, db: Db = this.database.db): Promise<string> {
+    const customerId = await this.findCustomerIdOf(app, db);
+    if (!customerId) throw noSuchApp();
+    return customerId;
+  }
+
+  // Null for an app that doesn't exist, or no longer.
+  async findCustomerIdOf(app: string, db: Db = this.database.db): Promise<string | null> {
     const [row] = await db.select({ customerId: apps.customerId }).from(apps).where(eq(apps.app, app));
-    if (!row) throw noSuchApp();
-    return row.customerId;
+    return row?.customerId ?? null;
   }
 
   // Refuses an app of another customer like one that doesn't exist.

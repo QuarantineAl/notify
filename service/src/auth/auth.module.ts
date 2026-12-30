@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AdminLogModule } from '../admin-log/admin-log.module.js';
 import { AppsModule } from '../apps/apps.module.js';
 import { type Role, servesAdmin, servesApi } from '../config.js';
+import { CustomersModule } from '../customers/customers.module.js';
 import { MembersModule } from '../members/members.module.js';
 import { AdminTokens } from './admin-tokens.js';
 import { AppTokens } from './app-tokens.js';
@@ -20,7 +21,12 @@ export class AuthModule {
     return {
       module: AuthModule,
       global: true,
-      imports: [AdminLogModule, ...(api ? [AppsModule] : []), ...(servesAdmin(role) ? [MembersModule] : [])],
+      imports: [
+        AdminLogModule,
+        ...(api || servesAdmin(role) ? [CustomersModule] : []),
+        ...(api ? [AppsModule] : []),
+        ...(servesAdmin(role) ? [MembersModule] : []),
+      ],
       providers: [
         Refusals,
         ...(api ? [Publishers, AppTokens] : []),

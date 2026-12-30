@@ -107,6 +107,9 @@ export interface CustomerView {
   name: string;
   // Since when nothing is sent for it. Null: not paused.
   pausedAt: string | null;
+  // It is being removed with all it has, and takes no change. Only the owner
+  // still sees it then.
+  removing: boolean;
   apps: AppView[];
   accounts: AccountView[];
   // By address, those without one last.
@@ -177,6 +180,12 @@ export type PostCustomer = z.infer<typeof postCustomerSchema>;
 export const patchCustomerSchema = z.object({ name: nameSchema.optional(), paused: z.boolean().optional() }).strict();
 
 export type PatchCustomer = z.infer<typeof patchCustomerSchema>;
+
+// POST /admin/api/customers/<id>/removal: removes the customer with all it has,
+// for good. `name`: its exact name, so that nobody removes the wrong one.
+export const postRemovalSchema = z.object({ name: z.string().max(200) }).strict();
+
+export type PostRemoval = z.infer<typeof postRemovalSchema>;
 
 // POST /v1/events takes the same: events.contract.spec.ts keeps it as it is.
 export const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/;

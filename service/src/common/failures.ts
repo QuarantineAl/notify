@@ -22,6 +22,11 @@ export const FAILURES: Record<string, Failure> = {
     meaning: "The mail server can't be reached. Check its name and port.",
     channelDown: true,
   },
+  'mail-address-private': {
+    meaning:
+      "The mail server has a private address, so notify does not connect to it. Enter one that can be reached from the internet. If it should be private, notify's team has to save it again.",
+    channelDown: true,
+  },
   'mail-unconfirmed': {
     meaning:
       'The mail server took an email but did not confirm it in time. It may have arrived, so notify sends it twice at most.',

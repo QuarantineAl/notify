@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
+import { TLSSocket } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { type INestApplication, RequestMethod, type Type } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
@@ -21,6 +22,7 @@ import type { Database } from '../../src/db/database.js';
 import { DATABASE } from '../../src/db/db.module.js';
 import { customers } from '../../src/db/schema.js';
 import { seedCustomer } from './customers.js';
+import type { Certificate } from './network.js';
 
 // Tests that start the whole service need a real Postgres (pg-boss, LISTEN):
 // TEST_DATABASE_URL points at a server where the user may create databases.
@@ -272,7 +274,8 @@ export class FakeExpo {
   }
 }
 
-// A mail server without encryption. Takes every mail unless a test says otherwise.
+// A mail server, without encryption when it has no certificate. Takes every
+// mail unless a test says otherwise.
 export class FakeSmtp {
   readonly mails: { from: string; to: string; source: string }[] = [];
   // Answers to the next mails' recipient instead of taking them, oldest first.
@@ -285,6 +288,11 @@ export class FakeSmtp {
   silent: boolean | 'DATA' = false;
   // Takes each mail, but never says so.
   confirms = true;
+  // For STARTTLS, or with `encrypted` from the start (as on port 465).
+  certificate: Certificate | null = null;
+  encrypted = false;
+  // The names that clients asked for when they started to encrypt.
+  readonly askedFor: (string | false | null)[] = [];
   // Connections it ever had.
   opened = 0;
   port = 0;
@@ -292,7 +300,12 @@ export class FakeSmtp {
   private readonly sockets = new Set<Socket>();
 
   async start(port = 0): Promise<this> {
-    this.server = createTcpServer((socket) => this.talk(socket));
+    this.server = createTcpServer((socket) => {
+      this.sockets.add(socket);
+      this.opened++;
+      socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
+      this.talk(this.encrypted ? this.encrypt(socket) : socket, '220 fake');
+    });
     await new Promise<void>((resolve) => this.server!.listen(port, '127.0.0.1', resolve));
     this.port = (this.server!.address() as AddressInfo).port;
     return this;
@@ -316,10 +329,13 @@ export class FakeSmtp {
     await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
   }
 
-  private talk(socket: Socket): void {
-    this.sockets.add(socket);
-    this.opened++;
-    socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
+  private encrypt(socket: Socket): Socket {
+    const encrypted = new TLSSocket(socket, { isServer: true, ...this.certificate });
+    encrypted.on('error', () => {}).on('secure', () => this.askedFor.push(encrypted.servername));
+    return encrypted;
+  }
+
+  private talk(socket: Socket, greeting?: string): void {
     const write = (line: string) => socket.write(`${line}\r\n`);
     const say = (line: string) => (this.slowMs ? setTimeout(write, this.slowMs, line) : write(line));
     let from = '';
@@ -340,7 +356,12 @@ export class FakeSmtp {
       }
       const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
       const command = line.slice(0, 4).toUpperCase();
-      if (command === 'STAR') return void say('502 no encryption here');
+      if (command === 'STAR') {
+        if (!this.certificate) return void say('502 no encryption here');
+        socket.removeAllListeners('data');
+        write('220 go on');
+        return this.talk(this.encrypt(socket));
+      }
       if (command === 'EHLO' && this.login) {
         say('250-fake');
         return void say('250 AUTH PLAIN');
@@ -363,7 +384,7 @@ export class FakeSmtp {
       }
       say(command === 'QUIT' ? '221 bye' : '250 ok');
     };
-    say('220 fake');
+    if (greeting) say(greeting);
     socket.on('data', (chunk) => {
       rest += chunk.toString();
       const lines = rest.split('\r\n');

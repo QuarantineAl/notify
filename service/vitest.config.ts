@@ -10,6 +10,7 @@ export default defineConfig({
     // CI runners and shared machines have few cores; more workers than that
     // slow each other down until tests hit their time limit.
     maxWorkers: 2,
+    setupFiles: ['test/support/no-dns.ts'],
     projects: [
       { extends: true, test: { name: 'unit', include: ['src/**/*.spec.ts'] } },
       {

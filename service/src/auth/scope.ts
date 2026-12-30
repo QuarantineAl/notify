@@ -35,6 +35,12 @@ export class Scope {
     return this.roles === null;
   }
 
+  // On no customer's list: a login with nothing to do here, for now or any
+  // more.
+  get isEmpty(): boolean {
+    return this.roles?.size === 0;
+  }
+
   // Null: all of them.
   get customerIds(): readonly string[] | null {
     return this.roles && [...this.roles.keys()];

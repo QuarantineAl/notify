@@ -50,6 +50,7 @@ describe('the failure codes', () => {
       'UNAUTHORIZED',
       'event-failed',
       'http-5xx',
+      'mail-address-private',
       'mail-login-refused',
       'mail-refused',
       'mail-unconfirmed',

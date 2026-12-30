@@ -9,6 +9,8 @@ export interface SseEvent {
 export class SseClient {
   readonly events: SseEvent[] = [];
   status = 0;
+  // The service closed it, or the test did.
+  ended = false;
   private readonly controller = new AbortController();
   private waiters: (() => void)[] = [];
 
@@ -49,6 +51,7 @@ export class SseClient {
     } catch {
       // Closed by the test.
     }
+    this.ended = true;
   }
 
   async waitFor(match: (event: SseEvent) => boolean, timeoutMs = 5_000): Promise<SseEvent> {

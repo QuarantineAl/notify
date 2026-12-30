@@ -10,6 +10,7 @@ import { type Config, loadConfig } from '../config.js';
 import { CustomersService } from '../customers/customers.service.js';
 import type { Database } from '../db/database.js';
 import { accounts, accountStatus, adminLog, appAccounts, apps, customers } from '../db/schema.js';
+import type { Boss } from '../jobs/jobs.module.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { AccountsService } from './accounts.service.js';
 
@@ -61,7 +62,8 @@ describe('AccountsService', () => {
     vi.restoreAllMocks();
   });
 
-  const customersService = () => new CustomersService(database, new AppsService(database), new AdminLog(database));
+  const customersService = () =>
+    new CustomersService(database, new AppsService(database), new AdminLog(database), {} as Boss);
   // The service of a process with other variables, on the same tables.
   function withConfig(variables: Partial<Config> = {}, on: Database = database): AccountsService {
     const config = loadConfig({
@@ -128,6 +130,7 @@ describe('AccountsService', () => {
             security: 'starttls',
             login: { user: 'mailer', password: PASSWORD },
             from: saved.from,
+            privateAllowed: false,
           },
         },
       };

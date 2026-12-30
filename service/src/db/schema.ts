@@ -39,6 +39,9 @@ export const customers = pgTable(
     name: text('name').notNull(),
     // Since when nothing is sent for it. Null: not paused.
     pausedAt: timestamp('paused_at', { withTimezone: true }),
+    // Since when it is being removed, with all it has (removal/). Never taken
+    // back. Null: it isn't.
+    removingSince: timestamp('removing_since', { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex('customers_name').on(sql`lower(${t.name})`)],
@@ -91,6 +94,13 @@ export const apps = pgTable(
   ],
 );
 
+// The names of apps that were removed. They are never used again: an old
+// unsubscribe link carries the name and would act on the new app.
+export const retiredApps = pgTable('retired_apps', {
+  app: text('app').primaryKey(),
+  retiredAt: timestamp('retired_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Compared exactly with JavaScript's dates, which have no microseconds.
 const inMilliseconds = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
 
@@ -111,6 +121,9 @@ export const accounts = pgTable(
     secretSealed: text('secret_sealed').notNull(),
     // Says which key sealed the secret.
     keyMark: text('key_mark').notNull(),
+    // Whether the server may have a private address: only when it had one as
+    // notify's owner saved it.
+    privateAllowed: boolean('private_allowed').notNull(),
     // Says which settings a result is of. Always later than the one before.
     changedAt: inMilliseconds('changed_at').notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -473,6 +486,7 @@ export const schema = {
   customers,
   members,
   apps,
+  retiredApps,
   accounts,
   appAccounts,
   accountStatus,

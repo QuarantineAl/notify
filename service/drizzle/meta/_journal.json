@@ -64,6 +64,20 @@
       "when": 1798645315104,
       "tag": "0008_members",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798647386542,
+      "tag": "0009_private_addresses",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798648427387,
+      "tag": "0010_removal",
+      "breakpoints": true
     }
   ]
 }

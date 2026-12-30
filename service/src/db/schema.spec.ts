@@ -12,7 +12,9 @@ describe('tables that name an app', () => {
       from information_schema.columns c
       left join pg_constraint f
         on f.conrelid = c.table_name::regclass and f.confrelid = 'apps'::regclass and f.contype = 'f'
-      where c.table_schema = 'public' and c.column_name = 'app' and c.table_name <> 'apps'
+      where c.table_schema = 'public' and c.column_name = 'app'
+        -- retired_apps: names of apps that are gone.
+        and c.table_name not in ('apps', 'retired_apps')
       order by 1`)) as { rows: unknown[] };
     await database.close();
     // r: restrict.

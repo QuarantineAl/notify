@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import tls from 'node:tls';
 import { eq, sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service.js';
-import type { AccountChannel, AccountView } from '../src/admin/admin.contract.js';
-import { AdminLog } from '../src/admin-log/admin-log.service.js';
+import type { AccountChannel, AccountView, PutAccount } from '../src/admin/admin.contract.js';
+import { AdminLog, type By } from '../src/admin-log/admin-log.service.js';
 import type { CustomerId } from '../src/auth/scope.js';
 import { AccountStatus } from '../src/channel-status/account-status.service.js';
 import { ChannelTestWorker } from '../src/channel-tests/channel-tests.worker.js';
@@ -25,6 +26,7 @@ import {
   startService,
 } from './support/harness.js';
 import { captureLogs } from './support/logs.js';
+import { certificateFor, type FakeNetwork, fakeNetwork } from './support/network.js';
 
 // As the platform runs it: admin asks, the worker tests.
 describe('the tests an admin can start', () => {
@@ -225,6 +227,72 @@ describe('the tests an admin can start', () => {
     vi.spyOn(worker.app.get(AccountsService), 'find').mockResolvedValue(undefined);
     for (const channel of ['email', 'push'] as const) expect(await run(channel)).toMatchObject({ code: 'channel-off' });
     expect(smtp.mails).toEqual([]);
+  });
+
+  describe('with a mail server whose name moves', () => {
+    const HOST = 'smtp.example.test';
+    const owner: By = { admin: { id: 'admin-1', email: OWNER, isOwner: true }, requestId: 'r' };
+    const manager: By = { admin: { id: '77', email: 'ana@bistro.test', isOwner: false }, requestId: 'r' };
+    // Every CA that is trusted without this test's.
+    const trusted = tls.getCACertificates('default');
+    let network: FakeNetwork;
+    // Not over HTTP, which takes only the usual ports.
+    const save = (by: By) =>
+      admin.app.get(AccountsService).change(by, accounts.customerId, ids.email, {
+        provider: 'smtp',
+        name: 'Mail server',
+        host: HOST,
+        port: smtp.port,
+        from: 'mail@example.test',
+        ...MAIL_LOGIN,
+      } as PutAccount);
+
+    beforeEach(() => {
+      network = fakeNetwork({ [HOST]: ['8.8.8.8'] });
+      smtp.certificate = certificateFor(`DNS:${HOST}`);
+      tls.setDefaultCACertificates([smtp.certificate.cert]);
+    });
+
+    afterEach(() => {
+      smtp.certificate = null;
+      tls.setDefaultCACertificates(trusted);
+    });
+
+    // The fake mail server is inside: at 127.0.0.1.
+    it.each([
+      ['a manager', manager],
+      ['the owner', owner],
+    ])('a name that turns private after saving is not connected to (saved by %s)', async (_who, by) => {
+      await save(by);
+      expect(await run('email')).toMatchObject({ code: null });
+      expect(network.connections).toEqual(['8.8.8.8']);
+      network.names[HOST] = ['127.0.0.1'];
+      const opened = smtp.opened;
+      const logs = captureLogs();
+      expect(await run('email')).toMatchObject({ code: 'mail-address-private' });
+      expect(await account('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-address-private' } });
+      expect(smtp.opened).toBe(opened);
+      expect(network.connections).toEqual(['8.8.8.8']);
+      expect(logs()).not.toContain('127.0.0.1');
+    });
+
+    it('the owner adds a private one, and it works', async () => {
+      network.names[HOST] = ['127.0.0.1'];
+      await save(owner);
+      expect(await run('email')).toMatchObject({ code: null });
+      expect(smtp.mails).toHaveLength(1);
+    });
+
+    it('it works once the owner saves a manager’s server again after its name became private', async () => {
+      await save(manager);
+      network.names[HOST] = ['127.0.0.1'];
+      captureLogs();
+      expect(await run('email')).toMatchObject({ code: 'mail-address-private' });
+      await save(owner);
+      expect(await account('email')).toMatchObject({ state: 'untested' });
+      expect(await run('email')).toMatchObject({ code: null });
+      expect(smtp.mails).toHaveLength(1);
+    });
   });
 
   describe('of another customer', () => {

@@ -7,6 +7,7 @@ import type { Admin } from '../auth/access.js';
 import type { CustomerId } from '../auth/scope.js';
 import { failureMeaning } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
+import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { BOSS, type Boss, CHANNEL_TEST } from '../jobs/jobs.module.js';
@@ -36,16 +37,18 @@ export class ChannelTests {
     @Inject(BOSS) private readonly boss: Boss,
     private readonly log: AdminLog,
     private readonly accounts: AccountsService,
+    private readonly customers: CustomersService,
   ) {}
 
   async ask({ admin, requestId }: By, customerId: CustomerId, accountId: string): Promise<TestAsked> {
-    const account = await this.accounts.find(customerId, accountId);
-    if (!account) throw noSuchAccount();
-    if (account.state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
-    if (account.channel === 'email' && !admin.email) {
-      throw new NotifyError('invalid', 'no-confirmed-address', 'Your login has no confirmed email address');
-    }
     return this.database.transaction(async ({ db, sql: executor }) => {
+      await this.customers.requireUnremoved(customerId, db);
+      const account = await this.accounts.find(customerId, accountId, db);
+      if (!account) throw noSuchAccount();
+      if (account.state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
+      if (account.channel === 'email' && !admin.email) {
+        throw new NotifyError('invalid', 'no-confirmed-address', 'Your login has no confirmed email address');
+      }
       // One at a time for each admin, so that nobody gets past the limit by
       // asking for several at once.
       await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${admin.id}, 0))`);

@@ -8,6 +8,7 @@ import { putKeysSchema } from '../src/apps/apps.contract.js';
 import { AppsService } from '../src/apps/apps.service.js';
 import { type Admin, Allow, CurrentAdmin, Needs } from '../src/auth/access.js';
 import { AuthModule } from '../src/auth/auth.module.js';
+import { JobsModule } from '../src/jobs/jobs.module.js';
 import { ErrorFilter } from '../src/common/error.filter.js';
 import { validationPipe } from '../src/common/validation.js';
 import type { Config, Role } from '../src/config.js';
@@ -332,7 +333,11 @@ describe('the guard, on routes of a test', () => {
     const app = await NestFactory.create(
       {
         module: ProbeModule,
-        imports: [DbModule.forRoot(service.app.get(CONFIG)), AuthModule.forRole(role)],
+        imports: [
+          DbModule.forRoot(service.app.get(CONFIG)),
+          JobsModule.forRoot(service.app.get(CONFIG)),
+          AuthModule.forRole(role),
+        ],
         controllers: [ProbeController],
         providers: [
           { provide: APP_PIPE, useFactory: validationPipe },

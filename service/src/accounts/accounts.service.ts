@@ -13,6 +13,7 @@ import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database, Db, Tx } from '../db/database.js';
 import { refusing } from '../db/refusals.js';
 import { accounts, accountStatus, appAccounts } from '../db/schema.js';
+import { PrivateAddress, publicAddressOf } from '../email/public-address.js';
 import { type AccountRow, toView } from './account-view.js';
 import { PROVIDERS, smtpSettings } from './providers.js';
 import { SecretBox } from './secret-box.js';
@@ -21,8 +22,9 @@ import { SecretBox } from './secret-box.js';
 // settings a result is of.
 export type Sender<T> = { accountId: string; customerId: string; settingsAt: Date; value: T };
 
-// off: no account is chosen. paused: its customer is. unreadable: no key
-// opens the secret, or the saved settings are damaged. None of them ever falls back to another account.
+// off: no account is chosen. paused: its customer is, or it is being removed.
+// unreadable: no key opens the secret, or the saved settings are damaged. None
+// of them ever falls back to another account.
 export type SenderState<T> = { state: 'on'; sender: Sender<T> } | { state: 'off' | 'paused' | 'unreadable' };
 
 const OFF = { state: 'off' } as const;
@@ -72,7 +74,8 @@ export class AccountsService implements OnModuleInit {
   }
 
   // For what isn't sent for an app: tests, and the receipts of what was sent
-  // already. So a paused customer doesn't matter here.
+  // already. So a paused customer doesn't matter here. One that is being
+  // removed has no account any more.
   async mailOf(accountId: string): Promise<SenderState<EmailConfig>> {
     return this.mail(await this.byId(accountId));
   }
@@ -87,7 +90,14 @@ export class AccountsService implements OnModuleInit {
     if (!settings) return { state: 'unreadable' };
     const { host, port, user, from } = settings;
     const security = savedMailSecurity(host, port, this.config.smtpSecurity);
-    return this.sender(account, (password) => ({ host, port, security, login: { user, password }, from }));
+    return this.sender(account, (password) => ({
+      host,
+      port,
+      security,
+      login: { user, password },
+      from,
+      privateAllowed: account.privateAllowed,
+    }));
   }
 
   private push(account: AccountRow | undefined): SenderState<PushConfig> {
@@ -104,7 +114,7 @@ export class AccountsService implements OnModuleInit {
 
   private async isPaused(app: string, db: Db): Promise<boolean> {
     const customer = await this.customers.require(await this.apps.customerIdOf(app, db), db);
-    return customer.pausedAt !== null;
+    return customer.pausedAt !== null || customer.removingSince !== null;
   }
 
   private async usedBy(app: string, channel: AccountChannel, db: Db): Promise<AccountRow | undefined> {
@@ -118,7 +128,9 @@ export class AccountsService implements OnModuleInit {
 
   private async byId(id: string): Promise<AccountRow | undefined> {
     const [account] = await this.database.db.select().from(accounts).where(eq(accounts.id, id));
-    return account;
+    if (!account) return undefined;
+    const removing = await this.customers.removingAmong([account.customerId]);
+    return removing.size ? undefined : account;
   }
 
   // For writing something about an account that may be removed at any moment:
@@ -147,14 +159,14 @@ export class AccountsService implements OnModuleInit {
     return views.map((view) => (scope.allows(view.customerId, 'manage') ? view : { ...view, smtp: null }));
   }
 
-  // Undefined also for another customer's.
-  async find(customerId: CustomerId, id: string): Promise<AccountView | undefined> {
-    const [account] = await this.views(and(eq(accounts.id, id), eq(accounts.customerId, customerId)));
+  // Undefined also for another customer's. `db`: inside a transaction, that
+  // transaction's.
+  async find(customerId: CustomerId, id: string, db: Db = this.database.db): Promise<AccountView | undefined> {
+    const [account] = await this.views(and(eq(accounts.id, id), eq(accounts.customerId, customerId)), db);
     return account;
   }
 
-  private async views(which?: SQL): Promise<(AccountView & { customerId: string })[]> {
-    const { db } = this.database;
+  private async views(which?: SQL, db: Db = this.database.db): Promise<(AccountView & { customerId: string })[]> {
     const rows = await db
       .select({ account: accounts, status: accountStatus })
       .from(accounts)
@@ -174,15 +186,20 @@ export class AccountsService implements OnModuleInit {
   }
 
   async add(by: By, customerId: CustomerId, body: PostAccount): Promise<{ id: string }> {
+    // Asked before the transaction, which must not wait for a name's lookup.
+    const privateAllowed = await isPrivate(body);
     return this.save(async ({ db }) => {
-      await this.customers.require(customerId, db);
+      await this.customers.requireUnremoved(customerId, db);
+      if (privateAllowed && !by.admin.isOwner) throw privateAddress();
       const { name, provider } = body;
       const { channel, settings: schema, secretOf } = PROVIDERS[provider];
       const settings = schema.parse(body);
       // Made here and not by the database: the secret is bound to it.
       const id = randomUUID();
       const secret = this.seal(secretOf(id, settings), secretIn(body));
-      await db.insert(accounts).values({ id, customerId, channel, provider, name, settings, ...secret });
+      await db
+        .insert(accounts)
+        .values({ id, customerId, channel, provider, name, settings, privateAllowed, ...secret });
       await this.log.add(db, { ...by, customerId, subject: name, action: 'added', object: 'account' });
       return { id };
     });
@@ -190,13 +207,31 @@ export class AccountsService implements OnModuleInit {
 
   // The secret stays when none is given and it still fits.
   async change(by: By, customerId: CustomerId, id: string, body: PutAccount): Promise<void> {
+    const isPrivateNow = await isPrivate(body);
     await this.save(async ({ db }) => {
+      await this.customers.requireUnremoved(customerId, db);
       const account = await this.lock(db, customerId, id);
       if (account.provider !== body.provider) throw wrongChannel('provider');
-      const { settings: schema, secretField, loginFields, secretNeeded, secretOf } = PROVIDERS[body.provider];
+      const {
+        settings: schema,
+        secretField,
+        serverFields,
+        loginFields,
+        secretNeeded,
+        secretOf,
+      } = PROVIDERS[body.provider];
       // Damaged ones are like none: all is new, and the secret is needed.
       const before = schema.safeParse(account.settings).data;
       const settings = schema.parse(body);
+      const sameServer = serverFields.every((field) => before?.[field] === settings[field]);
+      if (isPrivateNow && !sameServer && !by.admin.isOwner) throw privateAddress();
+      // The owner allows what is private at this moment, and no more: a public
+      // name can't be pointed into our network later. What they allowed stays
+      // while others change the rest.
+      const ownerDecides = by.admin.isOwner && body.provider === 'smtp';
+      const privateAllowed = ownerDecides ? isPrivateNow : sameServer && account.privateAllowed;
+      // Then the same server is tried again as if it were new.
+      const newlyAllowed = sameServer && privateAllowed && !account.privateAllowed;
       const savedSecret = this.open(account);
       const sameLogin = loginFields.every((field) => before?.[field] === settings[field]);
       const secret = secretIn(body) || (sameLogin ? savedSecret : null);
@@ -207,14 +242,16 @@ export class AccountsService implements OnModuleInit {
       }
       const changed = [
         ...Object.keys(settings).filter((field) => before?.[field] !== settings[field]),
+        ...(newlyAllowed ? ['host'] : []),
         ...(savedSecret === secret ? [] : [secretField]),
       ];
       const fields = [...(account.name === body.name ? [] : ['name']), ...changed];
-      if (!fields.length) return;
+      if (!fields.length && privateAllowed === account.privateAllowed) return;
       await db
         .update(accounts)
         .set({
           name: body.name,
+          privateAllowed,
           // Not for a new name alone: how the account is doing still counts.
           ...(changed.length && {
             settings,
@@ -225,12 +262,14 @@ export class AccountsService implements OnModuleInit {
           }),
         })
         .where(eq(accounts.id, id));
+      if (!fields.length) return;
       await this.log.add(db, { ...by, customerId, subject: body.name, action: 'changed', object: 'account', fields });
     });
   }
 
   async remove(by: By, customerId: CustomerId, id: string): Promise<void> {
     await this.save(async ({ db }) => {
+      await this.customers.requireUnremoved(customerId, db);
       const { name } = await this.lock(db, customerId, id);
       await db.delete(accounts).where(eq(accounts.id, id));
       await this.log.add(db, { ...by, customerId, subject: name, action: 'removed', object: 'account' });
@@ -246,6 +285,7 @@ export class AccountsService implements OnModuleInit {
     { publisherId, accounts: chosen = {} }: PatchApp,
   ): Promise<void> {
     await this.save(async ({ db }) => {
+      await this.customers.requireUnremoved(customerId, db);
       await this.apps.requireOf(customerId, app, db);
       if (publisherId !== undefined) await this.customers.changePublisher(db, by, customerId, app, publisherId);
       for (const channel of ['email', 'push'] as const) {
@@ -364,6 +404,25 @@ function secretIn(body: PostAccount): string;
 function secretIn(body: PutAccount): string | undefined;
 function secretIn(body: PutAccount): string | undefined {
   return body.provider === 'smtp' ? body.password : body.accessToken;
+}
+
+// Whether the mail server has a private address now. One that can't be looked
+// up counts as public: the worker checks again before each connection.
+async function isPrivate(body: PutAccount): Promise<boolean> {
+  if (body.provider !== 'smtp') return false;
+  try {
+    await publicAddressOf(body.host);
+    return false;
+  } catch (error) {
+    return error instanceof PrivateAddress;
+  }
+}
+
+function privateAddress(): NotifyError {
+  const message = 'This server has a private address. Enter one that can be reached from the internet.';
+  return new NotifyError('invalid', 'private-address', 'The mail server has a private address', [
+    { path: 'host', message },
+  ]);
 }
 
 export function noSuchAccount(): NotifyError {

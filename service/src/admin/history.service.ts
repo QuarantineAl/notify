@@ -16,13 +16,15 @@ export class HistoryService {
 
   async list(scope: Scope, { before, customer }: HistoryQuery): Promise<HistoryPage> {
     const { entries, next } = await this.log.list(scope, { before: before ?? null, customer: customer ?? null });
-    // Asked last, so that no entry is of a customer added in between.
+    // Asked last, so that no entry is of a customer added in between. One can
+    // have been removed in between.
     const names = new Map((await this.customers.list(scope)).map(({ id, name }) => [id, name]));
     if (customer && !names.has(customer)) throw noSuchCustomer();
     return {
       entries: entries.map(({ customerId, ...entry }) => ({
         ...entry,
-        customer: customerId === null ? null : { id: customerId, name: names.get(customerId)! },
+        customer:
+          customerId !== null && names.has(customerId) ? { id: customerId, name: names.get(customerId)! } : null,
       })),
       next,
     };

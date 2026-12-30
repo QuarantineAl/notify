@@ -167,7 +167,7 @@ describe('a database that 0.6.0 has used', () => {
         'Qualitech', 'ok', 'r'),
       ('owner', null, 'changed', 'account', null, null, 'ok', 'r')`;
 
-  it('is taken over with its rows, and its history is the owner’s', async () => {
+  it('is taken over with its rows, and its history and accounts are the owner’s', async () => {
     await client.query(FILL);
     const { rows: tables } = await client.query<{ name: string }>(
       `select table_name as name from information_schema.tables where table_schema = 'public' order by 1`,
@@ -184,13 +184,21 @@ describe('a database that 0.6.0 has used', () => {
 
     expect(await everyRow()).toEqual({
       ...before,
+      customers: before.customers!.map((row) => ({ ...(row as object), removing_since: null })),
       admin_log: before.admin_log!.map((row) => ({ ...(row as object), by_team: true })),
+      accounts: before.accounts!.map((row) => ({ ...(row as object), private_allowed: true })),
     });
     expect((await client.query('select * from members')).rows).toEqual([]);
+    expect((await client.query('select * from retired_apps')).rows).toEqual([]);
     // From now on each row has to say it.
     const unsaid = client.query(
       `insert into admin_log (admin_id, action, object, result, request_id) values ('x', 'added', 'app', 'ok', 'r')`,
     );
     await expect(unsaid).rejects.toMatchObject({ column: 'by_team' });
+    const unsaidToo = client.query(
+      `insert into accounts (customer_id, channel, provider, name, settings, secret_sealed, key_mark)
+       values ('00000000-0000-4000-8000-000000000001', 'push', 'expo', 'Other', '{}', 'sealed', 'mark')`,
+    );
+    await expect(unsaidToo).rejects.toMatchObject({ column: 'private_allowed' });
   });
 });

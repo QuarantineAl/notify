@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AppsService } from '../apps/apps.service.js';
 import type { Config } from '../config.js';
+import { CustomersService } from '../customers/customers.service.js';
 import { CONFIG } from '../db/db.module.js';
 import { hasRole } from './roles.js';
 
@@ -22,6 +23,7 @@ interface Introspection {
 // is checked with Zitadel (token introspection with notify's own client).
 // Only that answer is kept, for a minute at most: whose app it is can change
 // at any time, and keys or types in another customer's app would be a leak.
+// So can whether its customer is being removed.
 @Injectable()
 export class Publishers {
   private readonly logger = new Logger('Publishers');
@@ -30,6 +32,7 @@ export class Publishers {
   constructor(
     @Inject(CONFIG) private readonly config: Config,
     private readonly apps: AppsService,
+    private readonly customers: CustomersService,
   ) {}
 
   async appFor(token: string): Promise<string | null> {
@@ -42,8 +45,9 @@ export class Publishers {
       this.logger.warn(
         `Machine user ${publisherId} has ${PUBLISH_ROLE}, but no app here is its. Add the app on the admin page`,
       );
+      return null;
     }
-    return app;
+    return (await this.customers.isOpen(app)) ? app : null;
   }
 
   // The machine user this token belongs to, if it may publish at all.
