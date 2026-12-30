@@ -12,7 +12,7 @@ import { DigestWorker } from '../src/email/digest.worker.js';
 import { BOSS, FAN_OUT, FAN_OUT_DEAD } from '../src/jobs/jobs.module.js';
 import { CountWorker } from '../src/statistics/count.worker.js';
 import { DashboardService } from '../src/statistics/dashboard.service.js';
-import { seedCustomer } from './support/customers.js';
+import { breakBellOf, seedCustomer } from './support/customers.js';
 import {
   accountsOf,
   call,
@@ -716,10 +716,7 @@ describe('the dashboard of what is now', () => {
     });
 
     it('a row says which channels fail, and the bell', async () => {
-      await rows(
-        `insert into bell_status (app, last_failure_at, failure_code, failing_since)
-         values ('wishora', now(), 'event-failed', now())`,
-      );
+      await breakBellOf(service, 'wishora');
       await fail(other, 60);
       const failing = async (query: Partial<DashboardQuery> = {}) =>
         Object.fromEntries((await view(query)).table.rows.map((row) => [row.name, row.failing]));

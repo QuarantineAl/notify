@@ -9,6 +9,7 @@ import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { FailedEvents } from '../src/events/failed-events.service.js';
 import type { FanOutJob } from '../src/events/fan-out.js';
+import { FanOutWorker } from '../src/events/fan-out.worker.js';
 import { BOSS, FAN_OUT, FAN_OUT_DEAD } from '../src/jobs/jobs.module.js';
 import { Removal } from '../src/removal/removal.service.js';
 import { seedCustomer } from './support/customers.js';
@@ -530,8 +531,13 @@ describe('failed events, without a worker', () => {
 
   it('50 at a time, the newest first, without a gap or a repeat', async () => {
     for (let n = 0; n < 60; n++) await add({ app: n % 2 ? 'wishora' : 'termini' });
-    // Many at the same moment.
-    await rows(`update pgboss.job set created_on = date_trunc('minute', created_on) where data->>'app' = 'wishora'`);
+    // All within one millisecond, a microsecond apart, and always three at the
+    // same moment. The 50th is one of three.
+    await rows(
+      `update pgboss.job set created_on = date_trunc('second', now()) + (n / 3) * interval '1 microsecond'
+       from (select id, row_number() over (order by id) - 1 as n from pgboss.job) as numbered
+       where job.id = numbered.id`,
+    );
     const page = await list();
     expect(page).toMatchObject({ total: 60, next: expect.any(String) });
     expect(page.events).toHaveLength(50);
@@ -645,10 +651,93 @@ describe('failed events, without a worker', () => {
     await rows('update customers set removing_since = null');
   });
 
-  describe('an account that is deleted', () => {
-    const forget = (sub: string) =>
-      call(api.url, 'DELETE', `/v1/recipients/${sub}`, { bearer: api.publisher('wishora') });
+  const forget = (sub: string) =>
+    call(api.url, 'DELETE', `/v1/recipients/${sub}`, { bearer: api.publisher('wishora') });
 
+  // The worker wrote that the bell fails. Whether it still does is about the
+  // failed events that are left.
+  describe('the bell', () => {
+    const failsSince = (minutes: number) =>
+      rows(
+        `insert into bell_status (app, last_failure_at, failure_code, failing_since)
+         values ('wishora', now(), 'event-failed', now() - make_interval(mins => $1))
+         on conflict (app) do update set failing_since = excluded.failing_since
+         returning failing_since`,
+        [minutes],
+      ).then(([row]) => row.failing_since.toISOString());
+    const bell = async () =>
+      (await send('GET', '/customers')).body.customers
+        .flatMap(({ apps }: { apps: unknown[] }) => apps)
+        .find(({ app }: { app: string }) => app === 'wishora').bell;
+    const WORKING = { state: 'working', failure: null };
+
+    beforeEach(async () => {
+      await failsSince(10);
+    });
+    afterAll(async () => {
+      await rows('delete from bell_status');
+    });
+
+    it('works again when the last two are discarded at once', async () => {
+      for (let round = 0; round < 20; round++) {
+        await failsSince(10);
+        const ids = [await add(), await add()];
+        expect((await bell()).state).toBe('failing');
+        const answers = await Promise.all(ids.map((id) => act(first, 'discard', [id])));
+        expect(answers.map(({ body }) => body.done)).toEqual([1, 1]);
+        expect(await bell(), `round ${round}`).toEqual(WORKING);
+      }
+    });
+
+    it('works again when the last one was only for someone who deleted their account', async () => {
+      await add({ recipients: ['lea'] });
+      expect((await bell()).state).toBe('failing');
+      await forget('lea');
+      expect(await bell()).toEqual(WORKING);
+    });
+
+    it('works again when the 7 days of the last one are over', async () => {
+      await add();
+      expect((await bell()).state).toBe('failing');
+      await rows(`update pgboss.job set keep_until = now() - interval '1 minute'`);
+      await service.app.get<PgBoss>(BOSS).supervise(FAN_OUT_DEAD);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+      expect(await bell()).toEqual(WORKING);
+    });
+
+    it('fails since the later of the two times', async () => {
+      const oldest = await add();
+      await add();
+      const [{ created_on }] = await rows(
+        `update pgboss.job set created_on = now() - interval '5 minutes' where id = $1 returning created_on`,
+        [oldest],
+      );
+      // An event before this one failed 10 minutes ago, and is gone.
+      expect((await bell()).failure).toEqual({ code: 'event-failed', since: created_on.toISOString() });
+      // The bell worked in between.
+      const since = await failsSince(2);
+      expect((await bell()).failure).toEqual({ code: 'event-failed', since });
+    });
+  });
+
+  it('a worker writes nothing for a job that it lost', async () => {
+    const worker = await startService('worker', service.database);
+    try {
+      const job = jobOf({ channels: { inApp: true, push: false, digest: false } });
+      const id = await service.app.get<PgBoss>(BOSS).send(FAN_OUT, job, { group: { id: first }, startAfter: 3_600 });
+      const lines = async (state: string) => {
+        await rows('update pgboss.job set state = $2 where id = $1', [id, state]);
+        await worker.app.get(FanOutWorker).fanOut(job, id!);
+        return (await rows('select recipient from notifications where event_id = $1', [job.eventId])).length;
+      };
+      expect(await lines('retry')).toBe(0);
+      expect(await lines('active')).toBe(2);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  describe('an account that is deleted', () => {
     it('is taken out of what waits', async () => {
       await add({ recipients: ['lea', 'ben'] }, FAN_OUT);
       await add({ recipients: ['lea'] }, FAN_OUT);

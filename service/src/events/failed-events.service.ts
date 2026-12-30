@@ -9,7 +9,6 @@ import type {
 } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { CustomerId, Scope } from '../auth/scope.js';
-import { BellStatus } from '../channel-status/bell-status.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db, Tx } from '../db/database.js';
@@ -42,7 +41,6 @@ export class FailedEvents {
     @Inject(BOSS) private readonly boss: Boss,
     private readonly customers: CustomersService,
     private readonly log: AdminLog,
-    private readonly bell: BellStatus,
   ) {}
 
   async list(scope: Scope, { before, ...filters }: FailedEventsQuery): Promise<FailedEventsPage> {
@@ -116,11 +114,9 @@ export class FailedEvents {
     return again;
   }
 
-  // One line in the history for each app. And an app without any failed event
-  // left has a bell that works, as far as anybody knows: if one that was sent
-  // again fails again, the worker says so.
+  // One line in the history for each app.
   private async record(
-    { db, sql }: Tx,
+    { db }: Tx,
     customerId: CustomerId,
     by: By,
     action: PostFailedEvents['action'],
@@ -131,9 +127,6 @@ export class FailedEvents {
       const number = events.filter(({ data }) => data.app === app).length;
       const done = action === 'retry' ? 'retried' : 'discarded';
       await this.log.add(db, { ...by, customerId, subject: app, action: done, object: 'event', number });
-      if (!(await countDeadEvents(sql, { customerIds: [customerId], app })).length) {
-        await this.bell.nothingFailed(db, app);
-      }
     }
   }
 

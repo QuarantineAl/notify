@@ -17,6 +17,7 @@ import {
   PUBLIC_URL,
   startService,
 } from './support/harness.js';
+import { breakBellOf } from './support/customers.js';
 import { captureLogs } from './support/logs.js';
 
 // Every table holds values marked SECRET-, and every route is called.
@@ -125,7 +126,7 @@ describe('all answers of /admin/api', () => {
     await db
       .insert(schema.dailyCounts)
       .values({ day: '2026-12-28', app, type, channel: 'push', outcome: 'accepted', number: 1 });
-    await db.insert(schema.bellStatus).values({ app: 'new', failureCode: 'event-failed', failingSince: new Date() });
+    await breakBellOf(service, 'new');
   }
 
   it('hold no secret, also when they refuse, and neither does the log', async () => {
@@ -314,7 +315,12 @@ describe('all answers of /admin/api', () => {
       [`GET ${PATH}/dashboard`]: async () => {
         const route = `GET ${PATH}/dashboard`;
         const whole = await send(route);
-        expect(whole.body.problems).toMatchObject([{ kind: 'account' }, { kind: 'account' }, { kind: 'events' }]);
+        expect(whole.body.problems).toMatchObject([
+          { kind: 'account' },
+          { kind: 'account' },
+          { kind: 'events' },
+          { kind: 'events' },
+        ]);
         expect((await send(route, { query: `?customer=${customer}` })).body.table.rows).toMatchObject([
           { key: 'new', failing: ['push', 'bell'] },
         ]);
@@ -324,13 +330,16 @@ describe('all answers of /admin/api', () => {
       },
       [`GET ${PATH}/failed-events`]: async () => {
         const route = `GET ${PATH}/failed-events`;
-        expect((await send(route)).body.events).toMatchObject([{ app: 'wishora', type: 'gift.reserved', people: 1 }]);
+        expect((await send(route)).body.events).toMatchObject([
+          { app: 'new' },
+          { app: 'wishora', type: 'gift.reserved', people: 1 },
+        ]);
         expect((await send(route, { query: '?app=wishora&type=gift.reserved' })).body.total).toBe(1);
         expect((await send(route, { query: '?app=wishora&before=SECRET-page' })).status).toBe(400);
       },
       [`POST ${CUSTOMER}/failed-events`]: async () => {
         const route = `POST ${CUSTOMER}/failed-events`;
-        const [event] = (await send(`GET ${PATH}/failed-events`)).body.events;
+        const [event] = (await send(`GET ${PATH}/failed-events`, { query: '?app=wishora' })).body.events;
         const at = { id: event.customerId };
         const done = await send(route, { ...at, body: { action: 'discard', ids: [event.id] } });
         expect(done).toEqual({ status: 200, body: { done: 1, gone: 0, tooOld: 0 } });

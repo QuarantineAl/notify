@@ -351,7 +351,8 @@ export type PostFailedEvents = z.infer<typeof postFailedEventsSchema>;
 
 export interface FailedEventsDone {
   done: number;
-  // Somebody else was faster, or there never was one.
+  // Not there any more, never there, or something else is working on it at this
+  // moment, and then it can still be there: the list shows which.
   gone: number;
   // They could not be sent again (`retry: 'no'`), and are still there.
   tooOld: number;

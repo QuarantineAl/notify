@@ -174,6 +174,16 @@ export async function countDeadEvents(
   return rows as { customerId: string; number: number; since: Date }[];
 }
 
+// Since when each of these apps has one. An app without any is missing.
+export async function oldestDeadEvents(sql: SqlExecutor, apps: string[]): Promise<Map<string, Date>> {
+  const { rows } = await sql.executeSql(
+    `select data->>'app' as app, min(created_on) as since
+     from pgboss.job where ${DEAD} and data->>'app' = any($1) group by 1`,
+    [apps],
+  );
+  return new Map((rows as { app: string; since: Date }[]).map(({ app, since }) => [app, since]));
+}
+
 // Those of this customer that are still there, held until the transaction
 // ends. `skip locked`: who comes second at the same moment finds nothing.
 export async function holdDeadEvents(
@@ -191,12 +201,13 @@ export async function holdDeadEvents(
 
 // ---- What must not reach people any more ----
 
-// Who the event of this job is still for. Nobody once it was withdrawn. Holds
+// Who the event of this job is still for. Nobody once it was withdrawn, or
+// when the worker was silent for too long and the job was taken from it. Holds
 // the job until the transaction ends, so that whoever takes someone out of it
 // waits for what this transaction writes, and then deletes that too.
 export async function recipientsOf(sql: SqlExecutor, jobId: string): Promise<string[]> {
   const { rows } = await sql.executeSql(
-    `select data->'recipients' as recipients from pgboss.job where name = $1 and id = $2 for share`,
+    `select data->'recipients' as recipients from pgboss.job where name = $1 and id = $2 and state = 'active' for share`,
     [FAN_OUT, jobId],
   );
   return (rows as { recipients: string[] }[])[0]?.recipients ?? [];
@@ -250,7 +261,9 @@ const EVENT_QUEUES = [FAN_OUT, FAN_OUT_DEAD];
 //
 // pg-boss moves a job by deleting it and adding it again: when it fails, and
 // when it is sent again. Whoever waits for the old row then finds nothing. So
-// this looks again until none is left.
+// this looks again until none is left. Two at once can still deadlock when one
+// of them is in such a second round, since it holds jobs from the first. One of
+// them then fails with nothing changed, and the app can safely ask again.
 async function changeEvents(
   sql: SqlExecutor,
   app: string,
