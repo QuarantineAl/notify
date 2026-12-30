@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Req } from '@nestjs/common';
 import { AccountsService } from '../accounts/accounts.service.js';
 import {
   type AccountChannel,
@@ -21,13 +21,24 @@ import {
   putAccountSchema,
 } from './admin.contract.js';
 import { AppsService } from '../apps/apps.service.js';
-import { type Admin, Allow, CurrentAdmin } from '../auth/access.js';
+import {
+  type Admin,
+  Allow,
+  type AuthedRequest,
+  CurrentAdmin,
+  CurrentScope,
+  CustomerOf,
+  Needs,
+} from '../auth/access.js';
+import { Refusals } from '../auth/refusals.js';
+import type { CustomerId, Scope } from '../auth/scope.js';
 import { BellStatus } from '../channel-status/bell-status.service.js';
 import { WorkerStatus } from '../channel-status/worker-status.service.js';
 import { RequestId } from '../common/request-id.js';
 import { CustomersService } from '../customers/customers.service.js';
 
-// The customers with their apps and accounts, for the owner.
+// The customers with their apps and accounts: all for the owner, and for a
+// customer's people their own.
 @Controller('admin/api/customers')
 @Allow('admin')
 export class CustomersController {
@@ -37,14 +48,16 @@ export class CustomersController {
     private readonly accounts: AccountsService,
     private readonly bell: BellStatus,
     private readonly worker: WorkerStatus,
+    private readonly refusals: Refusals,
   ) {}
 
   @Get()
-  async view(): Promise<CustomersView> {
-    const customers = await this.customers.list();
-    const apps = await this.apps.list();
-    const accounts = await this.accounts.list();
-    const bellFailures = await this.bell.failures();
+  @Needs('see')
+  async view(@CurrentScope() scope: Scope): Promise<CustomersView> {
+    const customers = await this.customers.list(scope);
+    const apps = await this.apps.list(scope);
+    const accounts = await this.accounts.list(scope);
+    const bellFailures = await this.bell.failuresOf(apps.map(({ app }) => app));
     return {
       workerSeenAt: (await this.worker.seenAt())?.toISOString() ?? null,
       customers: customers.map(({ id, name, pausedAt }) => {
@@ -74,6 +87,7 @@ export class CustomersController {
   }
 
   @Post()
+  @Needs('own')
   create(
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
@@ -83,55 +97,64 @@ export class CustomersController {
   }
 
   @Patch(':id')
+  @Needs('own')
   @HttpCode(204)
   change(
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
-    @Param('id', { schema: idSchema }) id: string,
+    @CustomerOf() id: CustomerId,
     @Body({ schema: patchCustomerSchema }) body: PatchCustomer,
   ): Promise<void> {
     return this.customers.change({ admin, requestId }, id, body);
   }
 
   @Post(':id/apps')
+  @Needs('own')
   @HttpCode(204)
   addApp(
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
-    @Param('id', { schema: idSchema }) id: string,
+    @CustomerOf() id: CustomerId,
     @Body({ schema: postAppSchema }) body: PostApp,
   ): Promise<void> {
     return this.customers.addApp({ admin, requestId }, id, body);
   }
 
   @Patch(':id/apps/:app')
+  @Needs('manage')
   @HttpCode(204)
-  changeApp(
+  async changeApp(
+    @Req() request: AuthedRequest,
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
-    @Param('id', { schema: idSchema }) id: string,
+    @CustomerOf() id: CustomerId,
     @Param('app', { schema: appNameSchema }) app: string,
     @Body({ schema: patchAppSchema }) body: PatchApp,
   ): Promise<void> {
+    // Whoever is the machine user can publish as this app, so only the owner
+    // says who that is.
+    if (body.publisherId !== undefined && !admin.isOwner) throw await this.refusals.notAllowed(request);
     return this.accounts.changeApp({ admin, requestId }, id, app, body);
   }
 
   @Post(':id/accounts')
+  @Needs('manage')
   addAccount(
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
-    @Param('id', { schema: idSchema }) id: string,
+    @CustomerOf() id: CustomerId,
     @Body({ schema: postAccountSchema }) body: PostAccount,
   ): Promise<Added> {
     return this.accounts.add({ admin, requestId }, id, body);
   }
 
   @Put(':id/accounts/:accountId')
+  @Needs('manage')
   @HttpCode(204)
   changeAccount(
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
-    @Param('id', { schema: idSchema }) id: string,
+    @CustomerOf() id: CustomerId,
     @Param('accountId', { schema: idSchema }) accountId: string,
     @Body({ schema: putAccountSchema }) body: PutAccount,
   ): Promise<void> {
@@ -139,11 +162,12 @@ export class CustomersController {
   }
 
   @Delete(':id/accounts/:accountId')
+  @Needs('manage')
   @HttpCode(204)
   removeAccount(
     @CurrentAdmin() admin: Admin,
     @RequestId() requestId: string,
-    @Param('id', { schema: idSchema }) id: string,
+    @CustomerOf() id: CustomerId,
     @Param('accountId', { schema: idSchema }) accountId: string,
   ): Promise<void> {
     return this.accounts.remove({ admin, requestId }, id, accountId);

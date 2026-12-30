@@ -9,7 +9,7 @@ import { Notice } from '../components/notice.js';
 import { PageTitle } from '../components/page-title.js';
 import { Section } from '../components/section.js';
 import { type Answer, messageOf, useAnswer } from '../use-answer.js';
-import { capital, historyText, when } from '../words.js';
+import { capital, historyText, when, whoDid } from '../words.js';
 
 const askForAll = (signal: AbortSignal) => api.history({}, signal);
 
@@ -88,7 +88,7 @@ function Entries({ customerId, newest, title }: EntriesProps) {
               <span className="whole">{historyText(entry)}</span>
               <span className="detail small">
                 {!customerId && entry.customer ? `${entry.customer.name}, ${when(entry.at)}` : capital(when(entry.at))},{' '}
-                {entry.email ?? 'a login without an address'}
+                {whoDid(entry)}
               </span>
             </li>
           ))}

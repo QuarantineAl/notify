@@ -592,7 +592,7 @@ describe('while emails are off', () => {
       `insert into notifications (event_id, event_seq, app, recipient, type, href, params, digest, unread_since)
        select gen_random_uuid(), 2, 'termini', recipient, type, href, params, digest, unread_since from notifications`,
     );
-    const by = { admin: { id: 'owner', email: null }, requestId: 'r' };
+    const by = { admin: { id: 'owner', email: null, isOwner: true }, requestId: 'r' };
     const account = (await accounts.find('email'))!.id;
     const use = (id: string | null) =>
       service.app.get(AccountsService).changeApp(by, accounts.customerId, 'termini', { accounts: { email: id } });

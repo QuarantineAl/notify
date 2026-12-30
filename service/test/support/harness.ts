@@ -11,6 +11,7 @@ import type { AccountChannel, PostAccount } from '../../src/admin/admin.contract
 import type { By } from '../../src/admin-log/admin-log.service.js';
 import { createApp } from '../../src/app.setup.js';
 import { AppsService } from '../../src/apps/apps.service.js';
+import { type CustomerId, Scope } from '../../src/auth/scope.js';
 import type { Config, Role } from '../../src/config.js';
 import { CustomersService } from '../../src/customers/customers.service.js';
 import type { Database } from '../../src/db/database.js';
@@ -474,18 +475,21 @@ export async function startService(
 // The login of every mail account here.
 export const MAIL_LOGIN = { user: 'mailer', password: 'fake-mail-password' };
 
-const OWNER: By = { admin: { id: 'owner', email: 'owner@example.test' }, requestId: 'setup' };
+const OWNER: By = { admin: { id: 'owner', email: 'owner@example.test', isOwner: true }, requestId: 'setup' };
 
 // A customer's accounts, one for each channel, that all its apps use. Not
 // over HTTP: the page takes only real mail ports, and the fake one has any.
 export async function accountsOf({ app }: Pick<Harness, 'app'>, customer = 'Test') {
   const accounts = app.get(AccountsService);
   const customersService = app.get(CustomersService);
-  const { id: customerId } = (await customersService.list()).find(({ name }) => name === customer)!;
+  const { id } = (await customersService.list(Scope.everything)).find(({ name }) => name === customer)!;
+  const customerId = id as CustomerId;
   const find = async (channel: AccountChannel) =>
-    (await accounts.list()).find((account) => account.customerId === customerId && account.channel === channel);
+    (await accounts.list(Scope.everything)).find(
+      (account) => account.customerId === customerId && account.channel === channel,
+    );
   const use = async (channel: AccountChannel, accountId: string | null) => {
-    const apps = (await app.get(AppsService).list()).filter((one) => one.customerId === customerId);
+    const apps = (await app.get(AppsService).list(Scope.everything)).filter((one) => one.customerId === customerId);
     for (const one of apps)
       await accounts.changeApp(OWNER, customerId, one.app, { accounts: { [channel]: accountId } });
   };

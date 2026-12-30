@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { AppsService } from '../apps/apps.service.js';
+import { Scope } from '../auth/scope.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { BOSS, type Boss, COUNT_DAYS } from '../jobs/jobs.module.js';
@@ -28,7 +29,7 @@ export class CountWorker implements OnApplicationBootstrap {
     const started = performance.now();
     await forEach(
       this.logger,
-      await this.apps.list(),
+      await this.apps.list(Scope.everything),
       ({ app }) => `Counting the days of ${app}`,
       ({ app }) => countDays(this.database.db, today, app),
     );

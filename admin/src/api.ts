@@ -184,7 +184,7 @@ function problemOf(method: string, { type, status }: Response, answer: unknown):
     message: string;
     errors?: { path: string; message: string }[];
   };
-  if (code === 'admin-role-needed') return new ApiError('role-needed', message);
+  if (code === 'role-needed') return new ApiError('role-needed', message);
   return new ApiError('refused', message, Object.fromEntries(errors.map((error) => [error.path, error.message])));
 }
 

@@ -4,6 +4,7 @@ import { AccountsService, noSuchAccount } from '../accounts/accounts.service.js'
 import type { TestAsked, TestView } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { Admin } from '../auth/access.js';
+import type { CustomerId } from '../auth/scope.js';
 import { failureMeaning } from '../common/failures.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
@@ -13,10 +14,11 @@ import { BOSS, type Boss, CHANNEL_TEST } from '../jobs/jobs.module.js';
 const MAX_TESTS = 5;
 const PER_MINUTES = 10;
 
-// Only whose test it is: the admin's address stays in the history.
+// Only whose test it is: the admin's address stays in the history. The
+// customer is the one that was checked when the test was asked for.
 export interface TestJob {
   logId: string;
-  customerId: string;
+  customerId: CustomerId;
   accountId: string;
 }
 
@@ -36,7 +38,7 @@ export class ChannelTests {
     private readonly accounts: AccountsService,
   ) {}
 
-  async ask({ admin, requestId }: By, customerId: string, accountId: string): Promise<TestAsked> {
+  async ask({ admin, requestId }: By, customerId: CustomerId, accountId: string): Promise<TestAsked> {
     const account = await this.accounts.find(customerId, accountId);
     if (!account) throw noSuchAccount();
     if (account.state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
@@ -69,7 +71,7 @@ export class ChannelTests {
   }
 
   // Of the admin's own test of this customer, as long as its job is kept.
-  async result(admin: Admin, customerId: string, id: string): Promise<TestView> {
+  async result(admin: Admin, customerId: CustomerId, id: string): Promise<TestView> {
     const [job] = (await this.log.isBy(id, admin.id)) ? await this.boss.findJobs(CHANNEL_TEST, { id }) : [];
     if (!job || (job.data as TestJob).customerId !== customerId) {
       throw new NotifyError('not-found', 'not-found', 'There is no such test');

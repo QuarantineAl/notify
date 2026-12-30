@@ -952,8 +952,9 @@ describe('History', () => {
     await send('PATCH', other, { paused: true });
     const entry = {
       adminId: 'owner',
+      byTeam: true,
       adminEmail: OWNER.email,
-      result: 'ok',
+      result: 'ok' as const,
       requestId: 'r',
       customerId: customer,
       action: 'changed',

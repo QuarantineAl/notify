@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
-import { NotifyError } from '../common/notify-error.js';
+import { type CustomerId, noSuchCustomer, type Scope } from '../auth/scope.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db, Tx } from '../db/database.js';
 import { refusing } from '../db/refusals.js';
@@ -31,14 +31,17 @@ export class CustomersService {
     private readonly log: AdminLog,
   ) {}
 
-  async list(): Promise<Customer[]> {
+  // By name.
+  async list(scope: Scope): Promise<Customer[]> {
     return this.database.db
       .select(CUSTOMER)
       .from(customers)
+      .where(scope.within(customers.id))
       .orderBy(sql`lower(${customers.name})`);
   }
 
-  // `db`: inside a transaction, that transaction's.
+  // Not for the page, as it takes any id: for the worker, and for services
+  // whose own id is checked. `db`: inside a transaction, that transaction's.
   async require(id: string, db: Db = this.database.db): Promise<Customer> {
     const [customer] = await db.select(CUSTOMER).from(customers).where(eq(customers.id, id));
     return found(customer);
@@ -53,7 +56,7 @@ export class CustomersService {
     });
   }
 
-  async change(by: By, id: string, { name, paused }: { name?: string; paused?: boolean }): Promise<void> {
+  async change(by: By, id: CustomerId, { name, paused }: { name?: string; paused?: boolean }): Promise<void> {
     await this.save(async ({ db }) => {
       const [row] = await db.select(CUSTOMER).from(customers).where(eq(customers.id, id)).for('update');
       const customer = found(row);
@@ -74,7 +77,7 @@ export class CustomersService {
     });
   }
 
-  async addApp(by: By, id: string, { app, publisherId }: { app: string; publisherId: string }): Promise<void> {
+  async addApp(by: By, id: CustomerId, { app, publisherId }: { app: string; publisherId: string }): Promise<void> {
     await this.save(async ({ db }) => {
       await this.require(id, db);
       await this.apps.add(db, id, { app, publisherId });
@@ -83,7 +86,7 @@ export class CustomersService {
   }
 
   // Takes the caller's `db`: the app's accounts may change with it.
-  async changePublisher(db: Db, by: By, id: string, app: string, publisherId: string): Promise<void> {
+  async changePublisher(db: Db, by: By, id: CustomerId, app: string, publisherId: string): Promise<void> {
     if (!(await refusing(REFUSALS, () => this.apps.changePublisher(db, id, app, publisherId)))) return;
     const fields = ['publisherId'];
     await this.log.add(db, { ...by, customerId: id, subject: app, action: 'changed', object: 'app', fields });
@@ -95,6 +98,6 @@ export class CustomersService {
 }
 
 function found(customer: Customer | undefined): Customer {
-  if (!customer) throw new NotifyError('not-found', 'not-found', 'There is no such customer');
+  if (!customer) throw noSuchCustomer();
   return customer;
 }

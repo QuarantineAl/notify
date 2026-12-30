@@ -221,7 +221,7 @@ describe('customers and their accounts on the admin page', () => {
     }
   });
 
-  it('refuses every route without notify:admin and every change from another origin', async () => {
+  it('refuses every route without a role and every change from another origin', async () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const person = await service.zitadel.loginToken('person-1');
     const routes = adminRoutes(service).filter((route) => route.includes(CUSTOMERS) || route.includes(HISTORY));
@@ -246,7 +246,7 @@ describe('customers and their accounts on the admin page', () => {
         .replace(':accountId', NOBODY)
         .replace(':testId', NOBODY);
       expect((await send(method, at, {}, '')).status, route).toBe(401);
-      expect(await send(method, at, {}, person), route).toMatchObject({ body: { code: 'admin-role-needed' } });
+      expect(await send(method, at, {}, person), route).toMatchObject({ body: { code: 'role-needed' } });
       if (method === 'GET') continue;
       const foreign = await send(method, at, {}, login, 'https://evil.example.test');
       expect(foreign, route).toMatchObject({ status: 403, body: { code: 'wrong-origin' } });

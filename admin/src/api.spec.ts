@@ -108,7 +108,7 @@ describe('api', () => {
   });
 
   it('knows when the login lacks the role', async () => {
-    fetched.mockResolvedValue(json(403, { code: 'admin-role-needed', message: 'The role is needed' }));
+    fetched.mockResolvedValue(json(403, { code: 'role-needed', message: 'The role is needed' }));
     expect(await problem(api.me())).toMatchObject({ kind: 'role-needed' });
     expect(access.get()).toBe('role-needed');
   });

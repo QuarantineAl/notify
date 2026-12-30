@@ -220,7 +220,7 @@ describe('one customer’s trouble', () => {
           const { customerId, find } = accounts[app]!;
           const { id } = (await find('push'))!;
           for (const sub of subs) {
-            const by = { admin: { id: sub, email: null }, requestId: 'r' };
+            const by = { admin: { id: sub, email: null, isOwner: true }, requestId: 'r' };
             await service.app.get(ChannelTests).ask(by, customerId, id);
           }
         },

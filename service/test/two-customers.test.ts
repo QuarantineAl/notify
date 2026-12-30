@@ -37,7 +37,7 @@ const TYPES = {
     .filter(({ type }) => type === 'gift.reserved')
     .map((type) => ({ ...type, channels: { inApp: true, email: 'digest', push: true } })),
 };
-const OWNER = { admin: { id: 'owner', email: null }, requestId: 'r' };
+const OWNER = { admin: { id: 'owner', email: null, isOwner: true }, requestId: 'r' };
 // Someone waits for a lock in this database.
 const WAITING = `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
 const token = (name: string) => `ExponentPushToken[${name}]`;

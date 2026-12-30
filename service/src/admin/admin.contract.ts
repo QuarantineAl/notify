@@ -6,12 +6,21 @@ import { z } from 'zod';
 // In every address of the page, and in jobs and history entries.
 export const idSchema = z.uuid();
 
-// GET /admin/api/me: who is signed in.
+export type MemberRole = 'manager' | 'viewer';
+
+// GET /admin/api/me: who is signed in, and what they may use.
 export interface MeView {
+  // Zitadel's user id.
+  id: string;
   email: string | null;
+  // The owner of notify: everything.
+  owner: boolean;
+  // Empty for the owner. By name.
+  customers: { id: string; name: string; role: MemberRole }[];
 }
 
-// GET /admin/api/history: what admins did, newest first, 20 at a time.
+// GET /admin/api/history: what was done on the page, newest first, 20 at a
+// time. A customer's people see what was done to it.
 export const historyQuerySchema = z
   .object({
     // The `next` of the page before.
@@ -30,12 +39,15 @@ export type HistoryQuery = z.infer<typeof historyQuerySchema>;
 export interface HistoryEntry {
   // In UTC.
   at: string;
-  email: string | null;
+  // `team`: notify's own people. A customer doesn't see their address, so it
+  // is null then.
+  by: { team: boolean; email: string | null };
   action: string;
   object: string;
   // Null for what belongs to no customer. By its name today.
   customer: { id: string; name: string } | null;
-  // The name of the customer, app or account at that time.
+  // The name of the customer, app or account at that time. Of a refused
+  // request: its method and route.
   subject: string | null;
   // Names of the changed fields.
   fields: string[];
@@ -97,8 +109,9 @@ export interface CustomerView {
 
 export interface AppView {
   app: string;
-  // The Zitadel id of the machine user that publishes for it.
-  publisherId: string;
+  // The Zitadel id of the machine user that publishes for it. Null for a
+  // customer's people.
+  publisherId: string | null;
   // Whether it has sent its types.
   registered: boolean;
   // Whether its events reach the bell. `failure`: the newest code, and since
@@ -117,7 +130,8 @@ export interface AccountView {
   channel: AccountChannel;
   provider: AccountProvider;
   name: string;
-  // Null for Expo, which has only a secret, and when what is saved is damaged.
+  // Null for Expo, which has only a secret, when what is saved is damaged, and
+  // for a viewer, who doesn't need to know how an account logs in.
   smtp: { host: string; port: number; user: string; from: string } | null;
   changedAt: string;
   state: AccountState;

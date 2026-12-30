@@ -4,6 +4,7 @@ import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
 import type { AccountChannel, AccountView, PatchApp, PostAccount, PutAccount } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
+import type { CustomerId, Scope } from '../auth/scope.js';
 import { errorText } from '../common/error-text.js';
 import { NotifyError } from '../common/notify-error.js';
 import { type Config, type EmailConfig, type PushConfig, savedMailSecurity, works } from '../config.js';
@@ -59,7 +60,7 @@ export class AccountsService implements OnModuleInit {
     }
   }
 
-  // ---- What to send with ----
+  // ---- What to send with: for the worker, not the page ----
 
   // `db`: inside a transaction, that transaction's.
   async mailFor(app: string, db: Db = this.database.db): Promise<SenderState<EmailConfig>> {
@@ -140,13 +141,14 @@ export class AccountsService implements OnModuleInit {
 
   // ---- For the page ----
 
-  // Every customer's accounts, by name.
-  async list(): Promise<(AccountView & { customerId: string })[]> {
-    return this.views();
+  // By name. A viewer doesn't see how an account logs in.
+  async list(scope: Scope): Promise<(AccountView & { customerId: string })[]> {
+    const views = await this.views(scope.within(accounts.customerId));
+    return views.map((view) => (scope.allows(view.customerId, 'manage') ? view : { ...view, smtp: null }));
   }
 
   // Undefined also for another customer's.
-  async find(customerId: string, id: string): Promise<AccountView | undefined> {
+  async find(customerId: CustomerId, id: string): Promise<AccountView | undefined> {
     const [account] = await this.views(and(eq(accounts.id, id), eq(accounts.customerId, customerId)));
     return account;
   }
@@ -171,7 +173,7 @@ export class AccountsService implements OnModuleInit {
     });
   }
 
-  async add(by: By, customerId: string, body: PostAccount): Promise<{ id: string }> {
+  async add(by: By, customerId: CustomerId, body: PostAccount): Promise<{ id: string }> {
     return this.save(async ({ db }) => {
       await this.customers.require(customerId, db);
       const { name, provider } = body;
@@ -187,7 +189,7 @@ export class AccountsService implements OnModuleInit {
   }
 
   // The secret stays when none is given and it still fits.
-  async change(by: By, customerId: string, id: string, body: PutAccount): Promise<void> {
+  async change(by: By, customerId: CustomerId, id: string, body: PutAccount): Promise<void> {
     await this.save(async ({ db }) => {
       const account = await this.lock(db, customerId, id);
       if (account.provider !== body.provider) throw wrongChannel('provider');
@@ -227,7 +229,7 @@ export class AccountsService implements OnModuleInit {
     });
   }
 
-  async remove(by: By, customerId: string, id: string): Promise<void> {
+  async remove(by: By, customerId: CustomerId, id: string): Promise<void> {
     await this.save(async ({ db }) => {
       const { name } = await this.lock(db, customerId, id);
       await db.delete(accounts).where(eq(accounts.id, id));
@@ -239,7 +241,7 @@ export class AccountsService implements OnModuleInit {
   // switches a channel off.
   async changeApp(
     by: By,
-    customerId: string,
+    customerId: CustomerId,
     app: string,
     { publisherId, accounts: chosen = {} }: PatchApp,
   ): Promise<void> {
@@ -262,7 +264,7 @@ export class AccountsService implements OnModuleInit {
   // Both say whether that was a change.
   private async choose(
     db: Db,
-    customerId: string,
+    customerId: CustomerId,
     app: string,
     channel: AccountChannel,
     accountId: string,
@@ -293,7 +295,7 @@ export class AccountsService implements OnModuleInit {
   // An account of this customer. Another one's is as unknown as none at all.
   private async lock(
     db: Db,
-    customerId: string,
+    customerId: CustomerId,
     id: string,
     strength: 'update' | 'key share' = 'update',
   ): Promise<AccountRow> {

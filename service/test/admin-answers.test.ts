@@ -64,6 +64,13 @@ describe('all answers of /admin/api', () => {
         templates: { en: texts },
       },
     });
+    const [customer] = await db.select().from(schema.customers).limit(1);
+    await db.insert(schema.members).values({
+      customerId: customer!.id,
+      userId: 'SECRET-member',
+      role: 'viewer',
+      email: 'SECRET-member@example.test',
+    });
     await db.insert(schema.eventTypes).values({
       app,
       type,
@@ -265,7 +272,9 @@ describe('all answers of /admin/api', () => {
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.email })).status).toBe(204);
       },
       [`GET ${PATH}/me`]: async () => {
-        expect((await send(`GET ${PATH}/me`)).body).toEqual({ email: 'o@example.test' });
+        // Its own id is the one id a login may see, so not the marked one.
+        const me = { id: 'admin-2', email: 'o@example.test', owner: true, customers: [] };
+        expect((await send(`GET ${PATH}/me`, { bearer: second })).body).toEqual(me);
       },
       [`GET ${PATH}/history`]: async () => {
         expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(18);

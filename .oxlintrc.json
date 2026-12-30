@@ -22,6 +22,30 @@
           }
         ]
       }
+    },
+    {
+      "files": ["service/src/**/*.controller.ts", "service/src/admin/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "pg-boss",
+                "importNames": ["PgBoss"],
+                "message": "Use Boss from jobs.module.ts: it sends no job without its customer."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["drizzle-orm", "drizzle-orm/**", "**/db/**"],
+                "allowImportNames": ["CONFIG"],
+                "message": "Ask a service, with the CustomerId or Scope from the guard: a query here could show one customer to another."
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "env": {

@@ -162,9 +162,16 @@ export function historyText({ action, object, subject, fields }: HistoryEntry): 
     case 'changed account':
       if (fields.join() === 'name') return `Renamed an account to ${subject}`;
       return `Changed the ${inWords(fields.map((field) => FIELDS[field] ?? field))} of ${what}`;
+    case 'refused request':
+      return `Refused ${subject}`;
     default:
       return [action, object, subject].filter(Boolean).join(' ');
   }
+}
+
+// Who did it. A customer isn't told who of notify's team.
+export function whoDid({ by }: HistoryEntry): string {
+  return by.email ?? (by.team ? "notify's team" : 'a login without an address');
 }
 
 // "a", "a and b", "a, b and c".

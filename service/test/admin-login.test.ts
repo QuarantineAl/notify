@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type 
 import { AppModule } from '../src/app.module.js';
 import { putKeysSchema } from '../src/apps/apps.contract.js';
 import { AppsService } from '../src/apps/apps.service.js';
-import { type Admin, Allow, CurrentAdmin } from '../src/auth/access.js';
+import { type Admin, Allow, CurrentAdmin, Needs } from '../src/auth/access.js';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { ErrorFilter } from '../src/common/error.filter.js';
 import { validationPipe } from '../src/common/validation.js';
@@ -50,7 +50,7 @@ describe('GET /admin/api/me', () => {
   it('lets a person with notify:admin in', async () => {
     const response = await get(service.url, await admin());
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ email: 'owner@example.test' });
+    expect(await response.json()).toEqual({ id: 'admin-1', email: 'owner@example.test', owner: true, customers: [] });
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
@@ -70,7 +70,7 @@ describe('GET /admin/api/me', () => {
   ])('leaves out an address that %s', async (_name, options) => {
     const response = await get(service.url, await admin(options));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ email: null });
+    expect(await response.json()).toMatchObject({ email: null });
   });
 
   // Each token is an admin's valid one with exactly one thing wrong.
@@ -159,7 +159,7 @@ describe('GET /admin/api/me', () => {
     ])('refuses %s', async (_name, options) => {
       const response = await get(service.url, await admin(options));
       expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject({ code: 'admin-role-needed' });
+      expect(await response.json()).toMatchObject({ code: 'role-needed' });
       expect(response.headers.get('cache-control')).toBe('no-store');
     });
 
@@ -179,7 +179,7 @@ describe('GET /admin/api/me', () => {
       await fetch(`${service.url}${ME}?q=in-the-query`, { headers: { authorization: `Bearer ${token}` } });
       const line = String(warned.mock.calls[0]);
       expect(line).toContain(`GET ${ME}`);
-      expect(line).toContain('admin-role-needed');
+      expect(line).toContain('role-needed');
       expect(line).not.toContain('in-the-query');
     });
   });
@@ -280,8 +280,23 @@ describe('ROLE=all: each login opens only its own routes', () => {
 class ProbeController {
   @All('admin')
   @Allow('admin')
+  @Needs('see')
   admin(@CurrentAdmin() admin: Admin): Admin {
     return admin;
+  }
+
+  @All('needless')
+  @Allow('admin')
+  needless(): string {
+    return 'in';
+  }
+
+  // Of a customer, but its address says none.
+  @All('unnamed')
+  @Allow('admin')
+  @Needs('manage')
+  unnamed(): string {
+    return 'in';
   }
 
   @All('publisher')
@@ -368,7 +383,7 @@ describe('the guard, on routes of a test', () => {
     it.each(CHANGES)('%s passes from the page itself, as JSON', async (method) => {
       const response = await send(method, { origin: ORIGIN, 'content-type': 'application/json' }, '{}');
       expect(response.status).toBeLessThan(300);
-      expect(await response.json()).toEqual({ id: 'admin-1', email: ADMIN.email });
+      expect(await response.json()).toEqual({ id: 'admin-1', email: ADMIN.email, isOwner: true });
     });
 
     it('passes with a charset, and without a body', async () => {
@@ -435,6 +450,20 @@ describe('the guard, on routes of a test', () => {
       const headers = { authorization: '', origin: ORIGIN, 'content-type': 'application/json' };
       expect((await send('POST', headers, '{}')).status).toBe(401);
     });
+  });
+
+  it('refuses a route of the page that does not say what it needs, also to the owner', async () => {
+    const headers = { authorization: `Bearer ${login}` };
+    expect((await fetch(`${await probe('admin')}/needless`, { headers })).status).toBe(403);
+  });
+
+  it('refuses a member a route that needs more than to see, but names no customer', async () => {
+    const warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const url = `${await probe('admin')}/unnamed`;
+    const as = async (bearer: string) => (await fetch(url, { headers: { authorization: `Bearer ${bearer}` } })).status;
+    expect(await as(await service.zitadel.loginToken('member-1', { roles: ['notify:member'] }))).toBe(403);
+    expect(await as(login)).toBe(200);
+    warned.mockRestore();
   });
 
   it('ROLE=api refuses a route it has no check for', async () => {

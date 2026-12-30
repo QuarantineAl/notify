@@ -4,6 +4,7 @@ import type { Job } from 'pg-boss';
 import { AccountsService } from '../accounts/accounts.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { pickLocale, render } from '../apps/templates.js';
+import { Scope } from '../auth/scope.js';
 import { AccountStatus } from '../channel-status/account-status.service.js';
 import { AccountResting } from '../channel-status/rest.js';
 import type { Config } from '../config.js';
@@ -79,7 +80,7 @@ export class DigestWorker implements OnApplicationBootstrap {
   async sweep(): Promise<void> {
     await forEach(
       this.logger,
-      await this.apps.list(),
+      await this.apps.list(Scope.everything),
       ({ app }) => `Looking for digests of ${app}`,
       async ({ app }) => {
         const mail = await this.accounts.mailFor(app);

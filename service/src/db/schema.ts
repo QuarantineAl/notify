@@ -44,6 +44,26 @@ export const customers = pgTable(
   (t) => [uniqueIndex('customers_name').on(sql`lower(${t.name})`)],
 );
 
+// The people of a customer who may open the page. Zitadel says who someone is,
+// this table whose they are. Read at every request.
+export const members = pgTable(
+  'members',
+  {
+    customerId: uuid('customer_id')
+      .notNull()
+      .references(() => customers.id, { onDelete: 'restrict' }),
+    // Zitadel's user id.
+    userId: text('user_id').notNull(),
+    role: text('role', { enum: ['manager', 'viewer'] }).notNull(),
+    // From their last visit. Null: never here yet, or not confirmed.
+    email: text('email'),
+    // To the hour.
+    seenAt: timestamp('seen_at', { withTimezone: true }),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.customerId, t.userId] }), index('members_user').on(t.userId)],
+);
+
 // One row per app, added on the admin page before the app's first deploy.
 export const apps = pgTable(
   'apps',
@@ -400,7 +420,7 @@ export const digests = pgTable(
   (t) => [index('digests_created_at').on(t.createdAt), index('digests_recipient').on(t.app, t.recipient)],
 );
 
-// The history of what admins did. Rows are only added, and deleted after a
+// The history of what was done on the page, and refused there. Rows are only added, and deleted after a
 // year.
 export const adminLog = pgTable(
   'admin_log',
@@ -412,6 +432,9 @@ export const adminLog = pgTable(
     // Zitadel's user id.
     adminId: text('admin_id').notNull(),
     adminEmail: text('admin_email'),
+    // Whether it was one of notify's own people. A customer sees those as the
+    // team, without the id or address.
+    byTeam: boolean('by_team').notNull(),
     action: text('action').notNull(),
     object: text('object').notNull(),
     // Null for what belongs to no customer.
@@ -420,7 +443,7 @@ export const adminLog = pgTable(
     subject: text('subject'),
     // Names of the changed fields, never their values.
     fields: text('fields').array().notNull().default([]),
-    result: text('result').notNull(),
+    result: text('result', { enum: ['ok', 'refused'] }).notNull(),
     requestId: text('request_id').notNull(),
   },
   (t) => [index('admin_log_admin').on(t.adminId, t.at), index('admin_log_customer').on(t.customerId, t.seq)],
@@ -447,6 +470,7 @@ export const dailyCounts = pgTable(
 
 export const schema = {
   customers,
+  members,
   apps,
   accounts,
   appAccounts,

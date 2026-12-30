@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, exists, inArray, notInArray, sql } from 'drizzle-orm';
 import { importJWK, type JWK } from 'jose';
+import type { CustomerId, Scope } from '../auth/scope.js';
 import { NotifyError, type ErrorDetail } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
@@ -19,12 +20,12 @@ export class AppsService {
 
   // Takes the caller's `db`, so that the history is written with it. A taken
   // name or machine user is the database's unique violation.
-  async add(db: Db, customerId: string, { app, publisherId }: { app: string; publisherId: string }): Promise<void> {
+  async add(db: Db, customerId: CustomerId, { app, publisherId }: { app: string; publisherId: string }): Promise<void> {
     await db.insert(apps).values({ app, customerId, publisherId });
   }
 
   // False when it was this machine user already.
-  async changePublisher(db: Db, customerId: string, app: string, publisherId: string): Promise<boolean> {
+  async changePublisher(db: Db, customerId: CustomerId, app: string, publisherId: string): Promise<boolean> {
     const [row] = await db
       .select({ publisherId: apps.publisherId })
       .from(apps)
@@ -45,7 +46,8 @@ export class AppsService {
     return row?.app ?? null;
   }
 
-  // Whose app it is. CustomersService says the rest about that customer.
+  // Whose app it is. CustomersService says the rest about that customer. Not
+  // for the page, as it takes any app: requireOf is.
   async customerIdOf(app: string, db: Db = this.database.db): Promise<string> {
     const [row] = await db.select({ customerId: apps.customerId }).from(apps).where(eq(apps.app, app));
     if (!row) throw noSuchApp();
@@ -53,15 +55,18 @@ export class AppsService {
   }
 
   // Refuses an app of another customer like one that doesn't exist.
-  async requireOf(customerId: string, app: string, db: Db): Promise<void> {
+  async requireOf(customerId: CustomerId, app: string, db: Db): Promise<void> {
     if ((await this.customerIdOf(app, db)) !== customerId) throw noSuchApp();
   }
 
-  // Every app, by name. `registered`: it has sent its types.
-  async list(): Promise<{ app: string; customerId: string; publisherId: string; registered: boolean }[]> {
+  // By name. `registered`: it has sent its types. `publisherId`: null for a
+  // customer's people, who can do nothing with it.
+  async list(
+    scope: Scope,
+  ): Promise<{ app: string; customerId: string; publisherId: string | null; registered: boolean }[]> {
     const { db } = this.database;
     const types = db.select({ type: eventTypes.type }).from(eventTypes).where(eq(eventTypes.app, apps.app));
-    return db
+    const rows = await db
       .select({
         app: apps.app,
         customerId: apps.customerId,
@@ -69,7 +74,9 @@ export class AppsService {
         registered: sql<boolean>`${exists(types)}`,
       })
       .from(apps)
+      .where(scope.within(apps.customerId))
       .orderBy(apps.app);
+    return rows.map((row) => ({ ...row, publisherId: scope.isOwner ? row.publisherId : null }));
   }
 
   // Replaces the app's types with the list it sent. A type left out is

@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import type { AppView } from '../admin/admin.contract.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
@@ -31,9 +31,10 @@ export class BellStatus {
     );
   }
 
-  // For the page: the apps whose bell fails now.
-  async failures(): Promise<Map<string, NonNullable<AppView['bell']['failure']>>> {
-    const rows = await this.database.db.select().from(bellStatus);
+  // For the page: which of these apps have a bell that fails now. It doesn't
+  // know whose they are, so the caller names only those in its scope.
+  async failuresOf(apps: string[]): Promise<Map<string, NonNullable<AppView['bell']['failure']>>> {
+    const rows = await this.database.db.select().from(bellStatus).where(inArray(bellStatus.app, apps));
     return new Map(
       rows.flatMap(({ app, failureCode: code, failingSince }) =>
         code && failingSince ? [[app, { code, since: failingSince.toISOString() }]] : [],
