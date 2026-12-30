@@ -7,6 +7,8 @@ const STATUS: Record<NotifyErrorKind, number> = {
   invalid: HttpStatus.UNPROCESSABLE_ENTITY,
   forbidden: HttpStatus.FORBIDDEN,
   'not-found': HttpStatus.NOT_FOUND,
+  // notify-client tries again after this one, and gives up after the others.
+  'not-yet': HttpStatus.SERVICE_UNAVAILABLE,
 };
 
 // The one place an error becomes an answer (ERR-02). Every answer has a

@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Logger } from '@nestjs/common';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppKey, call, eventually, type Harness, startService, WISHORA_TYPES } from './support/harness.js';
 
 describe('POST /v1/events', () => {
@@ -54,6 +55,27 @@ describe('POST /v1/events', () => {
       }),
     ]);
     expect(await eventually(async () => (await unread('p2')) === 1)).toBe(true);
+  });
+
+  // `termini` sends its types only in a later test.
+  it('asks an app to try again until it has sent its types, without an error in the log', async () => {
+    const logged = (['error', 'warn'] as const).map((level) =>
+      vi.spyOn(Logger.prototype, level).mockImplementation(() => {}),
+    );
+    const early = event({ app: 'termini', recipients: [{ sub: 'early' }] });
+    const answer = await publish(early, 'termini');
+    const lines = logged.flatMap((spy) => spy.mock.calls);
+    vi.restoreAllMocks();
+    expect(answer).toMatchObject({ status: 503, body: { statusCode: 503, code: 'no-types-yet' } });
+    expect(lines).toEqual([]);
+
+    await call(service.url, 'PUT', '/v1/types', { bearer: service.publisher('termini'), body: WISHORA_TYPES });
+    expect(await publish(early, 'termini')).toMatchObject({ status: 202, body: { duplicate: false } });
+    // One that isn't among them stays wrong, however often it is sent.
+    expect(await publish(event({ app: 'termini', type: 'nope' }), 'termini')).toMatchObject({
+      status: 422,
+      body: { code: 'unknown-type' },
+    });
   });
 
   it('lands the same idempotency key once', async () => {
