@@ -24,7 +24,7 @@ async function freePort(): Promise<number> {
 
 export const openBrowser = (): Promise<Browser> => chromium.launch();
 
-export const PHONE = { width: 375, height: 812 };
+export const PHONE = { width: 390, height: 844 };
 export const DESKTOP = { width: 1280, height: 900 };
 // Far from any machine that runs this: a time in the wrong zone shows.
 export const TIME_ZONE = 'Pacific/Auckland';

@@ -1,4 +1,4 @@
-/* Colors, sizes and corners of docs/plans/admin-page/mockup.html, which has
+/* Colors, sizes and corners of docs/plans/customers/mockup.html, which has
    them from QuarantineAl/vpn-ui. Each color once, for light and dark. */
 :root {
   color-scheme: light dark;
@@ -88,6 +88,11 @@ p {
   max-width: 42rem;
 }
 
+a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
 code {
   font-family: ui-monospace, 'SF Mono', monospace;
   font-size: 0.8125rem;
@@ -126,6 +131,18 @@ code {
   color: var(--bad);
 }
 
+.block {
+  display: block;
+}
+
+/* A link that stands alone, as high as a button. */
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+}
+
 /* Only for a screen reader. */
 .unseen {
   position: absolute;
@@ -150,7 +167,7 @@ code {
   align-items: center;
   gap: 1.5rem;
   height: 56px;
-  max-width: 64rem;
+  max-width: 76rem;
   margin: auto;
   padding: 0 var(--gutter);
 }
@@ -257,7 +274,7 @@ main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2rem;
-  max-width: 64rem;
+  max-width: 76rem;
   margin: auto;
   padding: 1.75rem var(--gutter) calc(3rem + var(--menu));
 }
@@ -279,9 +296,15 @@ section > .button {
   justify-self: start;
 }
 
+/* A status line, as long as it has nothing to say. */
+main > :empty,
+.form > :empty {
+  display: contents;
+}
+
 @media (width >= 860px) {
   .split {
-    grid-template-columns: minmax(0, 1fr) 17rem;
+    grid-template-columns: minmax(0, 1fr) 20rem;
   }
 }
 
@@ -304,23 +327,27 @@ section > .button {
   padding: 1.25rem;
 }
 
+/* As wide as is good for a form. */
+.narrow {
+  width: 100%;
+  max-width: 44rem;
+}
+
 /* ---- What is going on ---- */
 
 .headline,
-.cause {
+.alert {
   display: grid;
   justify-items: start;
   gap: 0.75rem;
 }
 
-.headline h1 {
+.alert h2 {
   display: flex;
   align-items: center;
   gap: 0.625rem;
-}
-
-.cause + .cause {
-  margin-top: 0.5rem;
+  min-width: 0;
+  font-size: 1.125rem;
 }
 
 .alert {
@@ -385,7 +412,8 @@ section > .button {
   color: var(--mute);
 }
 
-.list .detail {
+.list .detail,
+.list .whole {
   grid-column: 1 / -1;
 }
 
@@ -424,6 +452,98 @@ section > .button {
   }
 }
 
+/* ---- Tables ---- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th {
+  padding: 0.75rem 1.25rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--mute);
+  text-align: left;
+}
+
+tbody td {
+  padding: 0.5rem 1.25rem;
+  border-top: 1px solid var(--hairline);
+}
+
+tbody td:first-child {
+  font-weight: 500;
+}
+
+tbody td:first-child .small {
+  font-weight: 400;
+}
+
+/* Only a column of buttons has no name. */
+td[data-label=''] {
+  text-align: right;
+}
+
+/* The columns don't fit on a phone: each row becomes a block. */
+@media (width < 640px) {
+  table,
+  tbody {
+    display: block;
+  }
+
+  thead {
+    position: absolute;
+    display: block;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.875rem 1rem;
+  }
+
+  tbody tr + tr {
+    border-top: 1px solid var(--hairline);
+  }
+
+  tbody td {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    padding: 0;
+    border: 0;
+  }
+
+  tbody td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  tbody td[data-label=''] {
+    justify-items: end;
+  }
+
+  /* Without a button the last two are states, which need more room. */
+  tbody tr:not(:has([data-label=''])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  tbody tr:not(:has([data-label=''])) td:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+
+  tbody td:not(:first-child, [data-label=''])::before {
+    content: attr(data-label);
+    font-size: 0.75rem;
+    color: var(--mute);
+  }
+}
+
 /* ---- Forms and buttons ---- */
 
 .button {
@@ -455,10 +575,14 @@ section > .button {
   color: var(--mute);
 }
 
-.button:disabled,
-.button[aria-disabled] {
+.button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* It works on something, and says so: not faded, or it would look dead. */
+.button[aria-disabled] {
+  cursor: progress;
 }
 
 @media (hover: hover) {
@@ -489,11 +613,6 @@ section > .button {
   }
 }
 
-/* The status line, as long as it has nothing to say. */
-.form > :empty {
-  display: contents;
-}
-
 .pair {
   display: grid;
   gap: 1.25rem 1rem;
@@ -514,6 +633,53 @@ section > .button {
 
 .field label {
   font-weight: 500;
+}
+
+/* What an account sends with: the whole card can be pressed. */
+.choice {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice label {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.choice input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.choice label:has(:checked) {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.choice label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (width >= 640px) {
+  .choice {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .field .bad {

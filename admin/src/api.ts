@@ -1,7 +1,14 @@
 import type {
+  Added,
   CustomersView,
   HistoryPage,
   MeView,
+  PatchApp,
+  PatchCustomer,
+  PostAccount,
+  PostApp,
+  PostCustomer,
+  PutAccount,
   TestAsked,
   TestView,
 } from '../../service/src/admin/admin.contract.js';
@@ -13,7 +20,9 @@ import { createValue } from './value.js';
 
 const TIMEOUT_MS = 15_000;
 const LOOK_EVERY_MS = 1_000;
-const TEST_LIMIT_MS = 30_000;
+// The worker does one test per customer at a time, and each may take 25
+// seconds: this one may stand behind another.
+const TEST_LIMIT_MS = 60_000;
 
 export type FieldErrors = Record<string, string>;
 
@@ -46,13 +55,26 @@ export type TestOutcome = { code: string | null } | 'no-answer';
 
 export const api = {
   me: (signal?: AbortSignal, timeoutMs?: number) => read<MeView>('me', signal, timeoutMs),
-  history: (signal?: AbortSignal) => read<HistoryPage>('history', signal),
-  olderHistory: (before: number) => read<HistoryPage>(`history?before=${before}`),
+  // Of one customer or of all, after the page whose `next` is `before`.
+  history: ({ customer, before }: { customer?: string; before?: number }, signal?: AbortSignal) => {
+    const query = [customer && `customer=${customer}`, before && `before=${before}`].filter(Boolean).join('&');
+    return read<HistoryPage>(`history${query && `?${query}`}`, signal);
+  },
 
   customers: async (signal?: AbortSignal): Promise<Customers> => {
     const { body, date } = await request('GET', 'customers', { signal });
     return { ...(body as CustomersView), answeredAt: date };
   },
+
+  addCustomer: (body: PostCustomer) => add('customers', body),
+  changeCustomer: (id: string, body: PatchCustomer) => request('PATCH', `customers/${id}`, { body }),
+  addApp: (customerId: string, body: PostApp) => request('POST', `customers/${customerId}/apps`, { body }),
+  changeApp: (customerId: string, app: string, body: PatchApp) =>
+    request('PATCH', `customers/${customerId}/apps/${app}`, { body }),
+  addAccount: (customerId: string, body: PostAccount) => add(`customers/${customerId}/accounts`, body),
+  changeAccount: (customerId: string, id: string, body: PutAccount) =>
+    request('PUT', `customers/${customerId}/accounts/${id}`, { body }),
+  removeAccount: (customerId: string, id: string) => request('DELETE', `customers/${customerId}/accounts/${id}`),
 
   // The worker does the test, so its answer is fetched until it is there.
   async test(
@@ -83,6 +105,10 @@ export const api = {
 
 async function read<T>(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
   return (await request('GET', path, { signal, timeoutMs })).body as T;
+}
+
+async function add(path: string, body: unknown): Promise<Added> {
+  return (await request('POST', path, { body })).body as Added;
 }
 
 interface Options {

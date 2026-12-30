@@ -39,6 +39,29 @@ describe('api', () => {
     ]);
   });
 
+  it('sends each change to its route', async () => {
+    fetched.mockImplementation(async () => json(201, { id: 'new-1' }));
+    const account = { provider: 'expo', name: 'Expo', accessToken: 'made-up' } as const;
+    expect(await api.addCustomer({ name: 'Bistro' })).toEqual({ id: 'new-1' });
+    await api.changeCustomer('c', { paused: true });
+    await api.addApp('c', { app: 'menuqr', publisherId: '1' });
+    await api.changeApp('c', 'menuqr', { accounts: { push: null } });
+    expect(await api.addAccount('c', account)).toEqual({ id: 'new-1' });
+    await api.changeAccount('c', 'a', account);
+    await api.removeAccount('c', 'a');
+    await api.history({ customer: 'c', before: 7 });
+    expect(fetched.mock.calls.map(([path, options]) => [options!.method, path, options!.body])).toEqual([
+      ['POST', '/admin/api/customers', '{"name":"Bistro"}'],
+      ['PATCH', '/admin/api/customers/c', '{"paused":true}'],
+      ['POST', '/admin/api/customers/c/apps', '{"app":"menuqr","publisherId":"1"}'],
+      ['PATCH', '/admin/api/customers/c/apps/menuqr', '{"accounts":{"push":null}}'],
+      ['POST', '/admin/api/customers/c/accounts', JSON.stringify(account)],
+      ['PUT', '/admin/api/customers/c/accounts/a', JSON.stringify(account)],
+      ['DELETE', '/admin/api/customers/c/accounts/a', undefined],
+      ['GET', '/admin/api/history?customer=c&before=7', undefined],
+    ]);
+  });
+
   it("gives the time of the server's answer, not the device's", async () => {
     const view = { workerSeenAt: null, customers: [] };
     fetched.mockResolvedValue(json(200, view, { date: 'Tue, 01 Jan 2030 10:00:00 GMT' }));
@@ -149,11 +172,15 @@ describe('api', () => {
       ]);
     });
 
-    it('is given up at the limit', async () => {
+    // Another test of the same customer may have to end first.
+    it('is given up after 60 seconds, not before', async () => {
       fetched.mockImplementation(async () => waiting());
-      const outcome = api.test('customer-1', 'account-1', undefined, 3_000);
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect(await outcome).toBe('no-answer');
+      let outcome: unknown = null;
+      void api.test('customer-1', 'account-1').then((result) => (outcome = result));
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(outcome).toBeNull();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(outcome).toBe('no-answer');
     });
 
     it('is no longer looked at when the page is left', async () => {

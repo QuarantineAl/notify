@@ -1,11 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import { FAILURES } from '../../service/src/common/failures.js';
-import { ago, failureText, time, when, workerOf } from './words.js';
+import type { AccountView, CustomerView, HistoryEntry } from '../../service/src/admin/admin.contract.js';
+import type { Customers } from './api.js';
+import {
+  accountDetail,
+  ago,
+  channelState,
+  failureText,
+  historyText,
+  time,
+  troublesOf,
+  when,
+  workerOf,
+} from './words.js';
 
 const now = new Date('2026-12-29T12:00:00Z');
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
 
-const view = (workerSeenAt: string | null) => ({ workerSeenAt, answeredAt: now, customers: [] });
+const view = (workerSeenAt: string | null, customers: CustomerView[] = []): Customers => ({
+  workerSeenAt,
+  answeredAt: now,
+  customers,
+});
+const account = (changes: Partial<AccountView> = {}): AccountView => ({
+  id: 'account-1',
+  channel: 'email',
+  provider: 'smtp',
+  name: 'Mail server',
+  smtp: { host: 'smtp.bistro.example', port: 587, user: 'mailer', from: 'hello@bistro.example' },
+  changedAt: minutesAgo(600),
+  state: 'working',
+  failure: null,
+  lastSuccessAt: null,
+  usedBy: [],
+  ...changes,
+});
+const failing = (code: string, changes: Partial<AccountView> = {}) =>
+  account({ state: 'failing', failure: { code, since: minutesAgo(30) }, ...changes });
+const bistro = (accounts: AccountView[]): CustomerView => ({
+  id: 'customer-1',
+  name: 'Bistro Group',
+  pausedAt: null,
+  apps: [],
+  accounts,
+});
+const expo = { provider: 'expo', channel: 'push', name: 'Expo', smtp: null } as const;
 
 describe('the worker', () => {
   it.each([
@@ -26,6 +65,100 @@ describe('a failure', () => {
 
   it('has a sentence for a code it does not know', () => {
     expect(failureText({ code: 'Strange', since: minutesAgo(30) })).toContain('does not know this code');
+  });
+});
+
+describe('what is broken', () => {
+  it.each([
+    ['a refused password', failing('mail-login-refused'), 'Enter the password again'],
+    ['a server that is gone', failing('mail-unreachable'), 'Check the mail server'],
+    ['a refused token', failing('UNAUTHORIZED', expo), 'Enter a new token'],
+    ["Expo's own trouble", failing('unreachable', expo), 'Open the account'],
+    ['an unreadable password', account({ state: 'unreadable' }), 'Enter the password again'],
+    ['unreadable settings', account({ state: 'unreadable', smtp: null }), 'Enter everything again'],
+    ['an unreadable token', account({ ...expo, state: 'unreadable' }), 'Enter a new token'],
+  ])('offers what helps against %s', (_what, broken, action) => {
+    expect(troublesOf(view(minutesAgo(1), [bistro([account(), broken])]))).toEqual([
+      expect.objectContaining({ repair: { action, customerId: 'customer-1', accountId: 'account-1' } }),
+    ]);
+  });
+
+  it('is only the worker when that is gone: the rest is old', () => {
+    expect(troublesOf(view(minutesAgo(12), [bistro([failing('mail-refused')])]))).toMatchObject([
+      { title: 'The worker does not answer', repair: null },
+    ]);
+  });
+
+  it('is nothing before a worker ever ran', () => {
+    expect(troublesOf(view(null, [bistro([failing('mail-refused')])]))).toEqual([]);
+  });
+});
+
+describe('the state of a channel', () => {
+  it.each([
+    ['none without an account', [], null],
+    ["another channel's does not count", [account(expo)], null],
+    [
+      'the worst of several',
+      [account(), account({ state: 'unreadable' }), account({ state: 'untested' })],
+      'unreadable',
+    ],
+    ['untested before working', [account(), account({ state: 'untested' })], 'untested'],
+  ])('%s', (_what, accounts, expected) => {
+    expect(channelState(bistro(accounts), 'email')).toBe(expected);
+  });
+});
+
+describe('the line of an account', () => {
+  it('says where, for which apps and how it goes', () => {
+    const at = new Date();
+    const used = account({ usedBy: ['bookings', 'menuqr'], lastSuccessAt: at.toISOString() });
+    expect(accountDetail(used, 'seen')).toBe(
+      `smtp.bistro.example, used by bookings and menuqr. Last sent today at ${time(at)}.`,
+    );
+    expect(accountDetail(account({ ...expo, state: 'untested' }), 'seen')).toBe(
+      'No app uses it. Nothing was sent or tested since it was saved.',
+    );
+  });
+
+  it('leaves out how it goes while no worker has said so', () => {
+    expect(accountDetail(account({ state: 'untested' }), 'never seen')).toBe('smtp.bistro.example, no app uses it.');
+  });
+});
+
+describe('the history', () => {
+  it.each<[string, Partial<HistoryEntry>]>([
+    ['Added the customer Bistro', { action: 'added', object: 'customer' }],
+    ['Renamed the customer to Bistro', { action: 'changed', object: 'customer', fields: ['name'] }],
+    ['Paused sending', { action: 'paused', object: 'customer' }],
+    ['Resumed sending', { action: 'resumed', object: 'customer' }],
+    ['Added the app Bistro', { action: 'added', object: 'app' }],
+    ['Changed the machine user of Bistro', { action: 'changed', object: 'app', fields: ['publisherId'] }],
+    ['Changed which account Bistro sends pushes with', { action: 'changed', object: 'app', fields: ['push'] }],
+    ['Tested the account Bistro', { action: 'tested', object: 'account' }],
+    ['Removed the account Bistro', { action: 'removed', object: 'account' }],
+    ['Renamed an account to Bistro', { action: 'changed', object: 'account', fields: ['name'] }],
+    [
+      'Changed the server, user and token of the account Bistro',
+      {
+        action: 'changed',
+        object: 'account',
+        fields: ['host', 'user', 'accessToken'],
+      },
+    ],
+    // One from a later version, or from before the customers.
+    ['exported key', { action: 'exported', object: 'key', subject: null }],
+  ])('%s', (text, changes) => {
+    const entry = {
+      at: minutesAgo(1),
+      email: null,
+      action: '',
+      object: '',
+      customer: null,
+      subject: 'Bistro',
+      fields: [],
+    };
+    expect(historyText({ ...entry, ...changes })).toBe(text);
   });
 });
 
