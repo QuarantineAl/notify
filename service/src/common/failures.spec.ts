@@ -52,6 +52,7 @@ describe('the failure codes', () => {
       'http-5xx',
       'mail-login-refused',
       'mail-refused',
+      'mail-unconfirmed',
       'mail-unreachable',
       'unreachable',
     ]);

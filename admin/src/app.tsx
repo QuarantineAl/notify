@@ -1,22 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { type Path, path } from './address.js';
 import { access, api } from './api.js';
 import { Button } from './components/button.js';
 import { Dialog } from './components/dialog.js';
-import { Icon, type IconName } from './components/icon.js';
-import { Link } from './components/link.js';
 import { PageTitle } from './components/page-title.js';
-import { Overview } from './overview/overview.js';
-import { Settings } from './settings/settings.js';
 import { useValue } from './value.js';
 
-const PAGES: { href: Path; name: string; icon: IconName }[] = [
-  { href: '/', name: 'Overview', icon: 'overview' },
-  { href: '/settings', name: 'Settings', icon: 'settings' },
-];
-
 export function App() {
-  const open = useValue(path);
   const state = useValue(access);
   const myAddress = useMyAddress();
   const mayEnter = state !== 'role-needed';
@@ -34,12 +23,9 @@ export function App() {
           </span>
           {mayEnter && (
             <nav aria-label="Pages">
-              {PAGES.map(({ href, name, icon }) => (
-                <Link key={href} href={href} aria-current={href === open ? 'page' : undefined}>
-                  <Icon name={icon} />
-                  {name}
-                </Link>
-              ))}
+              <a href="/" aria-current="page">
+                Customers
+              </a>
             </nav>
           )}
           <span className="me">
@@ -49,8 +35,8 @@ export function App() {
           </span>
         </div>
       </header>
-      <main>{mayEnter ? open === '/settings' ? <Settings /> : <Overview /> : <RoleNeeded />}</main>
-      {state === 'login-ended' && <LoginEnded from={open} />}
+      <main>{mayEnter ? <Customers /> : <RoleNeeded />}</main>
+      {state === 'login-ended' && <LoginEnded />}
     </>
   );
 }
@@ -62,12 +48,24 @@ function useMyAddress(): string | null {
     const left = new AbortController();
     api.me(left.signal).then(
       ({ email }) => setAddress(email),
-      // The page that is open asks for more, and says what is wrong.
+      // `access` says it when the login is the reason.
       () => {},
     );
     return () => left.abort();
   }, []);
   return address;
+}
+
+function Customers() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <div className="headline">
+      <PageTitle page="Customers" ref={heading}>
+        Customers
+      </PageTitle>
+      <p>There is nothing to see here yet.</p>
+    </div>
+  );
 }
 
 function RoleNeeded() {
@@ -86,13 +84,13 @@ function RoleNeeded() {
 }
 
 // Over the page, which stays as it was: what was typed can still be copied.
-function LoginEnded({ from }: { from: Path }) {
+function LoginEnded() {
   const close = () => access.set('ok');
   return (
     <Dialog title="Your login has ended" onClose={close}>
       <p>Sign in again to go on. What you typed and did not save is lost then. To copy it first, close this.</p>
       <div className="actions">
-        <a className="button main" href={`/oauth2/start?rd=${from}`}>
+        <a className="button main" href="/oauth2/start?rd=/">
           Sign in again
         </a>
         <Button onClick={close}>Close</Button>

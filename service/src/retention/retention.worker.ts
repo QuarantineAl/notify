@@ -1,8 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import type { PgBoss } from 'pg-boss';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
-import { BOSS, RETENTION } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, RETENTION } from '../jobs/jobs.module.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { prune } from './retention.js';
 
@@ -14,7 +13,7 @@ export class RetentionWorker implements OnApplicationBootstrap {
 
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {

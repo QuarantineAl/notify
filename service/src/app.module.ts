@@ -19,7 +19,6 @@ import { InboxModule } from './inbox/inbox.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
 import { PreferencesModule } from './preferences/preferences.module.js';
 import { RetentionWorker } from './retention/retention.worker.js';
-import { SettingsModule } from './settings/settings.module.js';
 import { CountWorker } from './statistics/count.worker.js';
 import { StreamModule } from './stream/stream.module.js';
 
@@ -40,12 +39,7 @@ export class AppModule {
         ...(servesApi(config.role) ? [DevicesModule, InboxModule, PreferencesModule, StreamModule] : []),
         ...(servesAdmin(config.role) ? [AdminModule] : []),
         ...(servesAdmin(config.role) || works(config.role)
-          ? [
-              AccountsModule,
-              SettingsModule.forRole(config.role),
-              ChannelStatusModule.forRole(config.role),
-              ChannelTestsModule.forRole(config.role),
-            ]
+          ? [AccountsModule, ChannelStatusModule.forRole(config.role), ChannelTestsModule.forRole(config.role)]
           : []),
       ],
       controllers: [HealthController, ...(servesApi(config.role) ? [AppsController] : [])],

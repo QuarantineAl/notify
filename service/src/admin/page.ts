@@ -46,14 +46,12 @@ export function servePage(app: NestExpressApplication, folder: string): void {
     immutable: true,
     maxAge: '1y',
   });
-  // The page's own addresses. Any other goes on to the usual 404.
-  for (const path of ['/', '/settings']) {
-    app
-      .getHttpAdapter()
-      .getInstance()
-      .get(path, (_request: Request, response: Response) => {
-        response.set('Cache-Control', 'no-cache');
-        response.sendFile('index.html', { root: folder, cacheControl: false });
-      });
-  }
+  // The page's own address. Any other goes on to the usual 404.
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .get('/', (_request: Request, response: Response) => {
+      response.set('Cache-Control', 'no-cache');
+      response.sendFile('index.html', { root: folder, cacheControl: false });
+    });
 }

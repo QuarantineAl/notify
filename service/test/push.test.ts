@@ -8,12 +8,13 @@ import { FanOutWorker } from '../src/events/fan-out.worker.js';
 import type { PushJob } from '../src/channels/push-queue.js';
 import { BOSS, PUSH } from '../src/jobs/jobs.module.js';
 import {
+  accountsOf,
   AppKey,
   call,
+  END_RESTS,
   eventually,
   FakeExpo,
   type Harness,
-  settingsPage,
   startService,
   WISHORA_TYPES,
 } from './support/harness.js';
@@ -85,8 +86,9 @@ describe('phone push', () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     expo.failures.length = 0;
+    await database.query(END_RESTS);
   });
 
   afterAll(async () => {
@@ -219,7 +221,8 @@ describe('phone push', () => {
     expo.ticketErrors.set(token('uninstalled'), 'DeviceNotRegistered');
     await publish(['uninstalled']);
     expect(await settled('uninstalled')).toMatchObject({ status: 'failed', error: 'DeviceNotRegistered' });
-    expect(await rows(`select 1 from devices where recipient = 'uninstalled'`)).toEqual([]);
+    // In a step of its own, right after.
+    await eventually(async () => !(await rows(`select 1 from devices where recipient = 'uninstalled'`)).length);
   });
 
   it('keeps one bad token from stopping everyone else’s push', async () => {
@@ -237,6 +240,7 @@ describe('phone push', () => {
     expo.failures.push({ status, code: 'TRY_LATER' });
     await expect(worker().send(job)).rejects.toThrow(/Expo/);
     expect((await delivery(name)).status).toBe('pending');
+    await database.query(END_RESTS);
     await worker().send(job);
     await worker().send(job);
     expect(await delivery(name)).toMatchObject({ status: 'sent' });
@@ -314,6 +318,7 @@ describe('phone push', () => {
     }
     // Meanwhile this one has no phone any more: it isn't a failure.
     await database.query(`delete from devices where recipient = 'trying-2'`);
+    await database.query(END_RESTS);
     await worker().send(job);
     expect(await delivery('trying-1')).toMatchObject({ status: 'sent', error: null });
     expect(await delivery('trying-2')).toMatchObject({ status: 'skipped', error: null });
@@ -324,6 +329,7 @@ describe('phone push', () => {
     const job = await waiting(['first-reason']);
     expo.failures.push({ status: 503, code: 'DOWN' }, { status: 429, code: 'TOO_MANY_REQUESTS' });
     await expect(worker().send(job)).rejects.toThrow('DOWN');
+    await database.query(END_RESTS);
     const logged = [vi.spyOn(Logger.prototype, 'error'), vi.spyOn(Logger.prototype, 'warn')];
     for (const spy of logged) spy.mockImplementation(() => {});
     await service.app.get<PgBoss>(BOSS).send(PUSH, job, { retryLimit: 0 });
@@ -343,21 +349,18 @@ describe('phone push', () => {
     for (const spy of [...logged, broken]) spy.mockRestore();
   });
 
-  it('uses the token saved on the page before the variable, without a restart', async () => {
-    const page = await settingsPage(service);
-    for (const sub of ['page-wrong', 'page-right', 'variable']) await register(sub);
+  it('uses a token changed on the page without a restart', async () => {
+    const accounts = await accountsOf(service);
+    for (const sub of ['token-wrong', 'token-right']) await register(sub);
     const logged = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-    await page.savePush('fake-wrong-token');
-    await publish(['page-wrong']);
-    expect(await settled('page-wrong')).toMatchObject({ status: 'failed', error: 'AUTHENTICATION_ERROR' });
+    await accounts.savePush('fake-wrong-token');
+    await publish(['token-wrong']);
+    expect(await settled('token-wrong')).toMatchObject({ status: 'failed', error: 'AUTHENTICATION_ERROR' });
     await eventually(async () => logged.mock.calls.length);
     logged.mockRestore();
-    await page.savePush(expo.accessToken);
-    await publish(['page-right']);
-    expect(await settled('page-right')).toMatchObject({ status: 'sent' });
-    await page.removePush();
-    await publish(['variable']);
-    expect(await settled('variable')).toMatchObject({ status: 'sent' });
+    await accounts.savePush(expo.accessToken);
+    await publish(['token-right']);
+    expect(await settled('token-right')).toMatchObject({ status: 'sent' });
   });
 
   it('warns about a type that has no push text', async () => {
@@ -428,7 +431,7 @@ describe('phone push', () => {
   });
 });
 
-describe('without an Expo access token', () => {
+describe('without a push account', () => {
   it('fills the bell and sends no push', async () => {
     const service = await startService();
     const database = new pg.Client({ ...service.database.config });
@@ -462,7 +465,7 @@ describe('while pushes are off', () => {
   let service: Harness;
   let expo: FakeExpo;
   let database: pg.Pool;
-  let page: Awaited<ReturnType<typeof settingsPage>>;
+  let accounts: Awaited<ReturnType<typeof accountsOf>>;
 
   const rows = async (sql: string, values: unknown[] = []) => (await database.query(sql, values)).rows;
   const deliveries = () => rows('select status, error from deliveries');
@@ -482,25 +485,28 @@ describe('while pushes are off', () => {
       channels: { inApp: true, push: true },
     });
   // A push whose turn comes when the test says so.
-  const waiting = async (status = 'pending', age = '0 minutes'): Promise<PushJob> => {
+  const waiting = async (): Promise<PushJob> => {
     const [{ id }] = await rows(
-      `insert into deliveries (event_id, app, recipient, channel, token, status, provider_id, updated_at)
-       values (gen_random_uuid(), 'wishora', 'ana', 'push', 'ExponentPushToken[a]', $1, 'ticket', now() - $2::interval)
-       returning id`,
-      [status, age],
+      `insert into deliveries (event_id, app, recipient, channel, token)
+       values (gen_random_uuid(), 'wishora', 'ana', 'push', 'ExponentPushToken[a]') returning id`,
     );
     return { app: 'wishora', type: 'gift.reserved', href: '/', params: { event: 'E' }, deliveryIds: [id] };
   };
   const off = [
-    ['off', () => page.removePush()],
-    ['unreadable', () => rows(`update push_settings set key_mark = '00000000'`)],
+    ['off', () => accounts.switchOff('push')],
+    ['unreadable', () => rows(`update accounts set key_mark = '00000000'`)],
+    ['paused', () => accounts.pause(true)],
   ] as const;
+  const turnOn = async () => {
+    await accounts.pause(false);
+    await accounts.savePush(expo.accessToken);
+  };
 
   beforeAll(async () => {
     expo = await new FakeExpo().start();
-    service = await startService('all', undefined, undefined, undefined, { expo: { url: expo.url, perSecond: 600 } });
+    service = await startService('all', undefined, expo);
     database = new pg.Pool({ ...service.database.config });
-    page = await settingsPage(service);
+    accounts = await accountsOf(service);
     await call(service.url, 'PUT', '/v1/types', { bearer: service.publisher('wishora'), body: WISHORA_TYPES });
     await rows(
       `insert into devices (app, id, recipient, token, platform) values ('wishora', gen_random_uuid(), 'ana', 'ExponentPushToken[a]', 'ios')`,
@@ -509,9 +515,10 @@ describe('while pushes are off', () => {
 
   beforeEach(async () => {
     await rows('truncate deliveries');
+    await rows(END_RESTS);
     expo.requests.length = 0;
     expo.failures.length = 0;
-    await page.savePush(expo.accessToken);
+    await turnOn();
   });
 
   afterAll(async () => {
@@ -520,11 +527,11 @@ describe('while pushes are off', () => {
     await expo?.stop();
   });
 
-  it.each(off)('makes none for an event (%s), and again once there is a token', async (_state, turnOff) => {
+  it.each(off)('makes none for an event (%s), and again once they are on', async (_state, turnOff) => {
     await turnOff();
     await fanOut();
     expect(await deliveries()).toEqual([]);
-    await page.savePush(expo.accessToken);
+    await turnOn();
     await fanOut();
     await eventually(async () => (await deliveries())[0]?.status === 'sent');
     expect(expo.requests).toHaveLength(1);
@@ -538,18 +545,18 @@ describe('while pushes are off', () => {
     await turnOff();
     await worker().send(job);
     expect(await deliveries()).toEqual([{ status: 'skipped', error: null }]);
-    await page.savePush(expo.accessToken);
+    await turnOn();
+    await rows(END_RESTS);
     await worker().send(job);
     expect(expo.requests).toHaveLength(1);
   });
 
-  it.each(off)('asks for no receipts (%s)', async (_state, turnOff) => {
-    await waiting('sent', '16 minutes');
-    expo.receipts.set('ticket', { status: 'ok' });
+  // What was sent has a result, whatever the app sends with now.
+  it.each([off[0], off[2]])('still asks for the receipts of what was sent (%s)', async (_state, turnOff) => {
+    await worker().send(await waiting());
+    await rows(`update deliveries set updated_at = now() - interval '16 minutes'`);
+    expo.receipts.set('ticket-ExponentPushToken[a]-/', { status: 'ok' });
     await turnOff();
-    await worker().checkReceipts();
-    expect(await deliveries()).toEqual([{ status: 'sent', error: null }]);
-    await page.savePush(expo.accessToken);
     await worker().checkReceipts();
     expect(await deliveries()).toEqual([{ status: 'delivered', error: null }]);
   });

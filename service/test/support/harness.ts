@@ -6,11 +6,16 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
+import { AccountsService } from '../../src/accounts/accounts.service.js';
+import type { AccountChannel, PostAccount } from '../../src/admin/admin.contract.js';
+import type { By } from '../../src/admin-log/admin-log.service.js';
 import { createApp } from '../../src/app.setup.js';
+import { AppsService } from '../../src/apps/apps.service.js';
 import type { Config, Role } from '../../src/config.js';
+import { CustomersService } from '../../src/customers/customers.service.js';
 import type { Database } from '../../src/db/database.js';
 import { DATABASE } from '../../src/db/db.module.js';
-import { customers, mailSettings } from '../../src/db/schema.js';
+import { customers } from '../../src/db/schema.js';
 import { seedCustomer } from './customers.js';
 
 // Tests that start the whole service need a real Postgres (pg-boss, LISTEN):
@@ -176,6 +181,10 @@ export class FakeZitadel {
 // Expo's push service. Accepts every message unless a test says otherwise.
 export class FakeExpo {
   readonly accessToken = randomBytes(16).toString('hex');
+  // Tokens of other accounts that it takes too.
+  readonly otherTokens = new Set<string>();
+  // Which token asked for what, in order: the phones or the receipts.
+  readonly asked: { accessToken: string; about: string[] }[] = [];
   // Every send request, in order: its messages.
   readonly requests: Record<string, any>[][] = [];
   // Answers waiting to be used once instead of accepting, oldest first.
@@ -186,6 +195,9 @@ export class FakeExpo {
   readonly poison = new Set<string>();
   // Ticket id → receipt. An accepted message has none until a test adds it.
   readonly receipts = new Map<string, Record<string, unknown>>();
+  // Requests with these access tokens wait here for answerAll().
+  readonly silentFor = new Set<string>();
+  readonly unanswered: (() => void)[] = [];
   url = '';
   private server: Server | null = null;
 
@@ -194,13 +206,23 @@ export class FakeExpo {
       let body = '';
       request.on('data', (chunk: Buffer) => (body += chunk.toString()));
       request.on('end', () => {
-        const [status, answer] = this.answer(request.url ?? '', request.headers.authorization, JSON.parse(body));
-        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+        const { authorization } = request.headers;
+        const say = () => {
+          const [status, answer] = this.answer(request.url ?? '', authorization, JSON.parse(body));
+          response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+        };
+        if (this.silentFor.has(authorization?.replace('Bearer ', '') ?? '')) this.unanswered.push(say);
+        else say();
       });
     });
     await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
     this.url = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
     return this;
+  }
+
+  answerAll(): void {
+    this.silentFor.clear();
+    for (const say of this.unanswered.splice(0)) say();
   }
 
   sentTo(token: string): Record<string, any>[] {
@@ -216,7 +238,11 @@ export class FakeExpo {
       status,
       { errors: [{ code, message: code }] },
     ];
-    if (authorization !== `Bearer ${this.accessToken}`) return refused(401, 'AUTHENTICATION_ERROR');
+    const accessToken = authorization?.replace('Bearer ', '') ?? '';
+    if (accessToken !== this.accessToken && !this.otherTokens.has(accessToken)) {
+      return refused(401, 'AUTHENTICATION_ERROR');
+    }
+    this.asked.push({ accessToken, about: body.ids ?? body.map((message: any) => message.to) });
     if (path === '/--/api/v2/push/getReceipts') {
       const known = (body.ids as string[]).filter((id) => this.receipts.has(id));
       return [200, { data: Object.fromEntries(known.map((id) => [id, this.receipts.get(id)])) }];
@@ -247,17 +273,23 @@ export class FakeSmtp {
   readonly mails: { from: string; to: string; source: string }[] = [];
   // Answers to the next mails' recipient instead of taking them, oldest first.
   readonly refusals: string[] = [];
-  // The only login it takes. Without one it asks for none.
+  // The only login it takes. Without one it asks for none, also not for the account's.
   login: { user: string; password: string } | null = null;
   // How long it takes for each answer.
   slowMs = 0;
+  // Greets, and then says nothing any more. DATA: only when it is to get the mail.
+  silent: boolean | 'DATA' = false;
+  // Takes each mail, but never says so.
+  confirms = true;
+  // Connections it ever had.
+  opened = 0;
   port = 0;
   private server: TcpServer | null = null;
   private readonly sockets = new Set<Socket>();
 
-  async start(): Promise<this> {
+  async start(port = 0): Promise<this> {
     this.server = createTcpServer((socket) => this.talk(socket));
-    await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => this.server!.listen(port, '127.0.0.1', resolve));
     this.port = (this.server!.address() as AddressInfo).port;
     return this;
   }
@@ -266,13 +298,23 @@ export class FakeSmtp {
     return this.mails.filter((mail) => mail.to === address);
   }
 
-  async stop(): Promise<void> {
+  // How many talk to it now.
+  get open(): number {
+    return this.sockets.size;
+  }
+
+  hangUp(): void {
     for (const socket of this.sockets) socket.destroy();
+  }
+
+  async stop(): Promise<void> {
+    this.hangUp();
     await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
   }
 
   private talk(socket: Socket): void {
     this.sockets.add(socket);
+    this.opened++;
     socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
     const write = (line: string) => socket.write(`${line}\r\n`);
     const say = (line: string) => (this.slowMs ? setTimeout(write, this.slowMs, line) : write(line));
@@ -281,6 +323,7 @@ export class FakeSmtp {
     let source: string[] | null = null;
     let rest = '';
     const read = (line: string) => {
+      if (this.silent === true) return;
       if (source) {
         if (line !== '.') {
           source.push(line.startsWith('..') ? line.slice(1) : line);
@@ -288,7 +331,7 @@ export class FakeSmtp {
         }
         this.mails.push({ from, to, source: source.join('\n') });
         source = null;
-        say('250 taken');
+        if (this.confirms) say('250 taken');
         return;
       }
       const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
@@ -310,6 +353,7 @@ export class FakeSmtp {
         if (refusal) return void say(refusal);
       }
       if (command === 'DATA') {
+        if (this.silent) return;
         source = [];
         return void say('354 go on');
       }
@@ -370,7 +414,8 @@ export interface Harness {
 export async function startService(
   role: Role = 'all',
   shared?: TestDatabase,
-  // Without them, pushes and emails are off.
+  // The accounts of the customer Test, which has both apps. Without them,
+  // pushes and emails are off.
   expo?: FakeExpo,
   smtp?: FakeSmtp,
   // Settings that differ from the usual ones.
@@ -386,23 +431,12 @@ export async function startService(
     port: 0,
     database: database.config,
     oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
-    push: expo ? { accessToken: expo.accessToken } : null,
     // Never the real Expo: without a fake one, nobody listens there.
     expo: { url: expo?.url ?? 'http://127.0.0.1:1', perSecond: 600 },
-    email: smtp
-      ? {
-          host: '127.0.0.1',
-          port: smtp.port,
-          security: 'none',
-          login: null,
-          from: 'mail@example.test',
-        }
-      : null,
-    // FakeSmtp has no encryption, also for an account saved on the page.
+    // FakeSmtp has no encryption.
     smtpSecurity: 'none',
     unsubscribeSecret: UNSUBSCRIBE_SECRET,
     publicUrl: PUBLIC_URL,
-    mailLinks: { publicUrl: PUBLIC_URL, unsubscribeSecret: UNSUBSCRIBE_SECRET },
     settingsKeys: { current: SETTINGS_KEY, previous: null },
     ...overrides,
   };
@@ -413,6 +447,9 @@ export async function startService(
   if ((await tables.db.$count(customers)) === 0) {
     const apps = Object.entries(PUBLISHERS).map(([name, publisherId]) => ({ app: name, publisherId }));
     await seedCustomer(tables, { name: 'Test', apps });
+    const accounts = expo || smtp ? await accountsOf({ app }) : null;
+    if (expo) await accounts!.savePush(expo.accessToken);
+    if (smtp) await accounts!.saveMail(smtp);
   }
   await app.listen(config.port, '127.0.0.1');
   const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
@@ -434,29 +471,42 @@ export async function startService(
   };
 }
 
-// The login of the mail account that settingsPage() saves.
-export const PAGE_LOGIN = { user: 'mailer', password: 'fake-mail-password' };
+// The login of every mail account here.
+export const MAIL_LOGIN = { user: 'mailer', password: 'fake-mail-password' };
 
-// What the owner does on the admin page, of a service with ROLE all.
-export async function settingsPage(service: Harness) {
-  const bearer = await service.zitadel.loginToken('owner', { roles: ['notify:admin'], email: 'owner@example.test' });
-  const send = async (method: string, path: string, body: unknown = {}) => {
-    const { status } = await call(service.url, method, `/admin/api/settings/${path}`, {
-      bearer,
-      origin: PUBLIC_URL,
-      body,
-    });
-    if (status !== 204) throw new Error(`${method} ${path}: ${status}`);
+const OWNER: By = { admin: { id: 'owner', email: 'owner@example.test' }, requestId: 'setup' };
+
+// A customer's accounts, one for each channel, that all its apps use. Not
+// over HTTP: the page takes only real mail ports, and the fake one has any.
+export async function accountsOf({ app }: Pick<Harness, 'app'>, customer = 'Test') {
+  const accounts = app.get(AccountsService);
+  const customersService = app.get(CustomersService);
+  const { id: customerId } = (await customersService.list()).find(({ name }) => name === customer)!;
+  const find = async (channel: AccountChannel) =>
+    (await accounts.list()).find((account) => account.customerId === customerId && account.channel === channel);
+  const use = async (channel: AccountChannel, accountId: string | null) => {
+    const apps = (await app.get(AppsService).list()).filter((one) => one.customerId === customerId);
+    for (const one of apps)
+      await accounts.changeApp(OWNER, customerId, one.app, { accounts: { [channel]: accountId } });
+  };
+  // Changes the account when there is one.
+  const save = async (channel: AccountChannel, body: PostAccount) => {
+    const saved = await find(channel);
+    if (saved) await accounts.change(OWNER, customerId, saved.id, body);
+    const { id } = saved ?? (await accounts.add(OWNER, customerId, body));
+    await use(channel, id);
+    return id;
   };
   return {
-    saveMail: async (smtp: FakeSmtp, from: string) => {
-      await send('PUT', 'email', { host: '127.0.0.1', port: 587, from, ...PAGE_LOGIN });
-      // The page allows only real mail ports; the fake one has any.
-      await service.app.get<Database>(DATABASE).db.update(mailSettings).set({ port: smtp.port });
+    customerId,
+    find,
+    saveMail: ({ port }: { port: number }, from = 'mail@example.test') => {
+      const account = { provider: 'smtp', name: 'Mail server', host: '127.0.0.1', port, from, ...MAIL_LOGIN };
+      return save('email', account as PostAccount);
     },
-    removeMail: () => send('DELETE', 'email'),
-    savePush: (accessToken: string) => send('PUT', 'push', { accessToken }),
-    removePush: () => send('DELETE', 'push'),
+    savePush: (accessToken: string) => save('push', { provider: 'expo', name: 'Expo', accessToken }),
+    switchOff: (channel: AccountChannel) => use(channel, null),
+    pause: (paused: boolean) => customersService.change(OWNER, customerId, { paused }),
   };
 }
 
@@ -504,6 +554,9 @@ export async function eventually<T>(check: () => Promise<T | undefined | false>,
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+// For what is asked again before the account's rest is over.
+export const END_RESTS = 'update account_status set rest_until = null';
 
 // Types most tests use.
 export const WISHORA_TYPES = {

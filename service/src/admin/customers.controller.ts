@@ -22,6 +22,8 @@ import {
 } from './admin.contract.js';
 import { AppsService } from '../apps/apps.service.js';
 import { type Admin, Allow, CurrentAdmin } from '../auth/access.js';
+import { BellStatus } from '../channel-status/bell-status.service.js';
+import { WorkerStatus } from '../channel-status/worker-status.service.js';
 import { RequestId } from '../common/request-id.js';
 import { CustomersService } from '../customers/customers.service.js';
 
@@ -33,6 +35,8 @@ export class CustomersController {
     private readonly customers: CustomersService,
     private readonly apps: AppsService,
     private readonly accounts: AccountsService,
+    private readonly bell: BellStatus,
+    private readonly worker: WorkerStatus,
   ) {}
 
   @Get()
@@ -40,7 +44,9 @@ export class CustomersController {
     const customers = await this.customers.list();
     const apps = await this.apps.list();
     const accounts = await this.accounts.list();
+    const bellFailures = await this.bell.failures();
     return {
+      workerSeenAt: (await this.worker.seenAt())?.toISOString() ?? null,
       customers: customers.map(({ id, name, pausedAt }) => {
         const own = accounts
           .filter((account) => account.customerId === id)
@@ -51,12 +57,16 @@ export class CustomersController {
           pausedAt: pausedAt?.toISOString() ?? null,
           apps: apps
             .filter(({ customerId }) => customerId === id)
-            .map(({ app, publisherId, registered }) => ({
-              app,
-              publisherId,
-              registered,
-              accounts: { email: usedFor(own, app, 'email'), push: usedFor(own, app, 'push') },
-            })),
+            .map(({ app, publisherId, registered }) => {
+              const failure = bellFailures.get(app) ?? null;
+              return {
+                app,
+                publisherId,
+                registered,
+                bell: { state: failure ? 'failing' : 'working', failure },
+                accounts: { email: usedFor(own, app, 'email'), push: usedFor(own, app, 'push') },
+              };
+            }),
           accounts: own,
         };
       }),

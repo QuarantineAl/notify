@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
+import { AccountsModule } from '../accounts/accounts.module.js';
 import { AppsModule } from '../apps/apps.module.js';
 import { PushQueue } from './push-queue.js';
 import { PushWorker } from './push.worker.js';
 
 // Ways to reach a person beside the bell (ROLE worker or all).
 @Module({
-  imports: [AppsModule],
+  imports: [AccountsModule, AppsModule],
   providers: [PushQueue, PushWorker],
   exports: [PushQueue],
 })

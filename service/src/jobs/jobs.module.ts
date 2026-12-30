@@ -1,5 +1,5 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
-import { PgBoss } from 'pg-boss';
+import { PgBoss, type ScheduleOptions, type SendOptions } from 'pg-boss';
 import { type Config, works } from '../config.js';
 import { connectionOptions } from '../db/database.js';
 
@@ -22,18 +22,46 @@ export const COUNT_DAYS = 'count-days';
 // would keep it for a week).
 export const DONE_JOB_SECONDS = 3_600;
 
+// pg-boss for everybody else. A job that is sent names its customer, because
+// ONE_PER_CUSTOMER doesn't limit one without a group. Only the queues that
+// work for everybody run on a schedule.
+export type Boss = Pick<PgBoss, 'work' | 'findJobs'> & {
+  send(
+    queue: typeof FAN_OUT | typeof PUSH | typeof DIGEST | typeof CHANNEL_TEST,
+    job: object,
+    options: SendOptions & { group: { id: string } },
+  ): Promise<string | null>;
+  schedule(
+    queue: typeof PUSH_RECEIPTS | typeof DIGEST_SWEEP | typeof RETENTION | typeof COUNT_DAYS,
+    cron: string,
+    data: null,
+    options: ScheduleOptions,
+  ): Promise<void>;
+};
+
 // How the worker takes jobs that people wait for.
-export const ONE_BY_ONE = {
+export const ONE_PER_CUSTOMER = {
   // One job at a time, so a failing one retries alone.
   batchSize: 1,
-  localConcurrency: 2,
+  // Four customers at once, but only one job of each, counted over all
+  // workers: whoever has trouble holds up only themselves.
+  localConcurrency: 4,
+  groupConcurrency: 1,
   // Sending a job wakes the worker (useListenNotify); after a job it
   // fetches again at once until the queue is empty, instead of waiting
   // for the next poll. The polls only back that up.
   burstWhenBatchFull: true,
   pollingIntervalSeconds: 1,
   notifyPollingIntervalSeconds: 10,
+  // How often a running job says that its worker is alive.
+  heartbeatRefreshSeconds: 5,
 };
+
+// A killed worker says nothing more, and its job would hold up the customer
+// until it expires, after 15 minutes. After this long without a word it is
+// tried again; pg-boss looks once a minute. Much longer than one refresh: a
+// job that still runs would go to a second worker, and its push out twice.
+const DEAD_AFTER = { heartbeatSeconds: 30 };
 
 class BossStopper implements OnApplicationShutdown {
   constructor(@Inject(BOSS) private readonly boss: PgBoss) {}
@@ -81,16 +109,18 @@ export class JobsModule {
               retryDelay: 5,
               retryBackoff: true,
               retryDelayMax: 600,
+              ...DEAD_AFTER,
               deadLetter: FAN_OUT_DEAD,
               notify: true,
             });
             await boss.createQueue(PUSH_DEAD, { deleteAfterSeconds: DONE_JOB_SECONDS });
-            // About three minutes of retries: a push that comes much later
+            // Three to five minutes of retries: a push that comes much later
             // is only noise.
             await boss.createQueue(PUSH, {
               retryLimit: 5,
               retryDelay: 5,
               retryBackoff: true,
+              ...DEAD_AFTER,
               deadLetter: PUSH_DEAD,
               notify: true,
             });
@@ -104,12 +134,14 @@ export class JobsModule {
               retryDelay: 60,
               retryBackoff: true,
               retryDelayMax: 3_600,
+              ...DEAD_AFTER,
               deadLetter: DIGEST_DEAD,
               notify: true,
             });
             await boss.createQueue(DIGEST_SWEEP, { retryLimit: 0 });
             // An admin waits for it and can ask again. Its job holds the
-            // answer; it goes after an hour, also when no worker took it.
+            // answer; it goes after an hour, also when no worker took it. It
+            // expires so soon that it needs no DEAD_AFTER.
             await boss.createQueue(CHANNEL_TEST, {
               retryLimit: 0,
               expireInSeconds: 60,

@@ -1,12 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
 import { paramsValidator } from '../apps/params-schema.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { idempotencyKeys } from '../db/schema.js';
-import { BOSS, DONE_JOB_SECONDS, FAN_OUT } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, DONE_JOB_SECONDS, FAN_OUT } from '../jobs/jobs.module.js';
 import type { PostEvent } from './events.contract.js';
 import type { FanOutJob } from './fan-out.js';
 
@@ -19,7 +18,7 @@ export interface Accepted {
 export class EventsService {
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
     private readonly apps: AppsService,
   ) {}
 
@@ -92,7 +91,8 @@ export class EventsService {
         once: type.once,
         channels: { inApp, push, digest: inApp && email === 'digest' },
       };
-      await this.boss.send(FAN_OUT, job, { db: executor, deleteAfterSeconds: DONE_JOB_SECONDS });
+      const group = { id: await this.apps.customerIdOf(event.app, db) };
+      await this.boss.send(FAN_OUT, job, { db: executor, group, deleteAfterSeconds: DONE_JOB_SECONDS });
       return { eventId: row.id, duplicate: false };
     });
   }

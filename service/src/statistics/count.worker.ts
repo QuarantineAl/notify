@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import type { PgBoss } from 'pg-boss';
+import { AppsService } from '../apps/apps.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
-import { BOSS, COUNT_DAYS } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, COUNT_DAYS } from '../jobs/jobs.module.js';
+import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { countDays } from './count.js';
 
@@ -14,7 +15,8 @@ export class CountWorker implements OnApplicationBootstrap {
 
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(BOSS) private readonly boss: PgBoss,
+    @Inject(BOSS) private readonly boss: Boss,
+    private readonly apps: AppsService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -22,9 +24,14 @@ export class CountWorker implements OnApplicationBootstrap {
     await this.boss.work(COUNT_DAYS, () => orWarn(this.logger, 'Counting the days', () => this.count()));
   }
 
-  private async count(): Promise<void> {
+  async count(today = new Date()): Promise<void> {
     const started = performance.now();
-    await countDays(this.database.db, new Date());
+    await forEach(
+      this.logger,
+      await this.apps.list(),
+      ({ app }) => `Counting the days of ${app}`,
+      ({ app }) => countDays(this.database.db, today, app),
+    );
     this.logger.log(`Counted the last days in ${Math.round(performance.now() - started)} ms`);
   }
 }

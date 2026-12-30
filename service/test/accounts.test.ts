@@ -102,7 +102,15 @@ describe('customers and their accounts on the admin page', () => {
       id,
       name: 'Menu',
       pausedAt: changedAt,
-      apps: [{ app: 'menu', publisherId: '444', registered: false, accounts: { email: null, push } }],
+      apps: [
+        {
+          app: 'menu',
+          publisherId: '444',
+          registered: false,
+          bell: { state: 'working', failure: null },
+          accounts: { email: null, push },
+        },
+      ],
       accounts: [
         { id: push, channel: 'push', provider: 'expo', name: 'Expo', smtp: null, usedBy: ['menu'], ...untested },
         {
@@ -178,6 +186,8 @@ describe('customers and their accounts on the admin page', () => {
       ['PATCH /:id/apps/:app', `/${one}/apps/wishora`, { accounts: { email: theirs } }],
       ['PUT /:id/accounts/:accountId', `/${one}/accounts/${theirs}`, MAIL],
       ['DELETE /:id/accounts/:accountId', `/${one}/accounts/${theirs}`],
+      ['POST /:id/accounts/:accountId/tests', `/${one}/accounts/${theirs}/tests`],
+      ['GET /:id/tests/:testId', `/${one}/tests/${NOBODY}`],
     ];
     const withId = adminRoutes(service).filter((route) => route.includes(`${CUSTOMERS}/`));
     expect([...new Set(requests.map(([route]) => route.replace('/', `${CUSTOMERS}/`)))].sort()).toEqual(withId);
@@ -204,7 +214,9 @@ describe('customers and their accounts on the admin page', () => {
     const sealed = (await database.db.select().from(accounts)).flatMap((row) => [row.secretSealed, row.keyMark]);
     expect(sealed).toHaveLength(4);
     for (const route of gets) {
-      const text = JSON.stringify((await send('GET', route.slice(4).replace(':id', one))).body);
+      const text = JSON.stringify(
+        (await send('GET', route.slice(4).replace(':id', one).replace(':testId', NOBODY))).body,
+      );
       for (const secret of [PASSWORD, TOKEN, ...sealed]) expect(text, route).not.toContain(secret);
     }
   });
@@ -216,17 +228,23 @@ describe('customers and their accounts on the admin page', () => {
     expect(routes).toEqual([
       `DELETE ${CUSTOMERS}/:id/accounts/:accountId`,
       `GET ${CUSTOMERS}`,
+      `GET ${CUSTOMERS}/:id/tests/:testId`,
       `GET ${HISTORY}`,
       `PATCH ${CUSTOMERS}/:id`,
       `PATCH ${CUSTOMERS}/:id/apps/:app`,
       `POST ${CUSTOMERS}`,
       `POST ${CUSTOMERS}/:id/accounts`,
+      `POST ${CUSTOMERS}/:id/accounts/:accountId/tests`,
       `POST ${CUSTOMERS}/:id/apps`,
       `PUT ${CUSTOMERS}/:id/accounts/:accountId`,
     ]);
     for (const route of routes) {
       const [method, path] = route.split(' ') as [string, string];
-      const at = path.replace(':id', one).replace(':app', 'wishora').replace(':accountId', NOBODY);
+      const at = path
+        .replace(':id', one)
+        .replace(':app', 'wishora')
+        .replace(':accountId', NOBODY)
+        .replace(':testId', NOBODY);
       expect((await send(method, at, {}, '')).status, route).toBe(401);
       expect(await send(method, at, {}, person), route).toMatchObject({ body: { code: 'admin-role-needed' } });
       if (method === 'GET') continue;

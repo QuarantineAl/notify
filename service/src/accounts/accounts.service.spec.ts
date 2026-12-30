@@ -70,6 +70,8 @@ describe('AccountsService', () => {
       DATABASE_USER: 'unused',
       DATABASE_PASSWORD: 'unused',
       NOTIFY_SETTINGS_KEY: KEY,
+      NOTIFY_PUBLIC_URL: 'https://notify.example.test',
+      NOTIFY_UNSUBSCRIBE_SECRET: 'x'.repeat(32),
     });
     const appsService = new AppsService(database);
     return new AccountsService(
@@ -111,8 +113,8 @@ describe('AccountsService', () => {
 
     it('is the account chosen for it, with its secret', async () => {
       const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
-      await service.use(by, one, 'wishora', 'email', mail);
-      await service.use(by, one, 'wishora', 'push', push);
+      await service.changeApp(by, one, 'wishora', { accounts: { email: mail } });
+      await service.changeApp(by, one, 'wishora', { accounts: { push } });
       const email = {
         state: 'on',
         sender: {
@@ -154,8 +156,8 @@ describe('AccountsService', () => {
 
     it('a paused customer: paused, but a test still works', async () => {
       const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
-      await service.use(by, one, 'wishora', 'email', mail);
-      await service.use(by, one, 'wishora', 'push', push);
+      await service.changeApp(by, one, 'wishora', { accounts: { email: mail } });
+      await service.changeApp(by, one, 'wishora', { accounts: { push } });
       await customersService().change(by, one, { paused: true });
       expect(await service.mailFor('wishora')).toEqual({ state: 'paused' });
       expect(await service.pushFor('wishora')).toEqual({ state: 'paused' });
@@ -174,7 +176,7 @@ describe('AccountsService', () => {
     });
 
     it('is what its own transaction sees', async () => {
-      await service.use(by, one, 'wishora', 'email', await add(one, MAIL));
+      await service.changeApp(by, one, 'wishora', { accounts: { email: await add(one, MAIL) } });
       const undone = database.transaction(async ({ db }) => {
         await db.delete(appAccounts);
         expect(await service.mailFor('wishora', db)).toEqual({ state: 'off' });
@@ -215,7 +217,7 @@ describe('AccountsService', () => {
       ['no key', null],
     ])('does not open with %s', async (_what, settingsKeys) => {
       const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
-      await service.use(by, one, 'wishora', 'email', mail);
+      await service.changeApp(by, one, 'wishora', { accounts: { email: mail } });
       const worker = withConfig({ settingsKeys });
       expect(await worker.mailFor('wishora')).toEqual({ state: 'unreadable' });
       expect(await worker.pushOf(push)).toEqual({ state: 'unreadable' });
@@ -488,7 +490,7 @@ describe('AccountsService', () => {
       vi.spyOn(AdminLog.prototype, 'add').mockRejectedValue(new Error('no history'));
       await expect(add(one, EXPO)).rejects.toThrow('no history');
       await expect(change(id, { ...MAIL, host: other.host })).rejects.toThrow('no history');
-      await expect(service.use(by, one, 'wishora', 'email', id)).rejects.toThrow('no history');
+      await expect(service.changeApp(by, one, 'wishora', { accounts: { email: id } })).rejects.toThrow('no history');
       await expect(service.remove(by, one, id)).rejects.toThrow('no history');
       expect(await database.db.select().from(accounts)).toEqual([before]);
       expect(await service.mailFor('wishora')).toEqual({ state: 'off' });
@@ -498,9 +500,11 @@ describe('AccountsService', () => {
   describe('choosing', () => {
     it('knows no account or app of another customer', async () => {
       const [own, theirs] = [await add(one, MAIL), await add(two, MAIL)];
-      await expect(service.use(by, one, 'wishora', 'email', theirs)).rejects.toMatchObject(missing);
-      await expect(service.use(by, one, 'menuqr', 'email', own)).rejects.toMatchObject(missing);
-      await expect(service.use(by, one, 'menuqr', 'email', null)).rejects.toMatchObject(missing);
+      await expect(service.changeApp(by, one, 'wishora', { accounts: { email: theirs } })).rejects.toMatchObject(
+        missing,
+      );
+      await expect(service.changeApp(by, one, 'menuqr', { accounts: { email: own } })).rejects.toMatchObject(missing);
+      await expect(service.changeApp(by, one, 'menuqr', { accounts: { email: null } })).rejects.toMatchObject(missing);
       await expect(change(theirs, MAIL)).rejects.toMatchObject(missing);
       await expect(service.remove(by, one, theirs)).rejects.toMatchObject(missing);
       await expect(add(NOBODY, MAIL)).rejects.toMatchObject(missing);
@@ -510,7 +514,7 @@ describe('AccountsService', () => {
 
     it('refuses an account of another channel', async () => {
       const mail = await add(one, MAIL);
-      await expect(service.use(by, one, 'wishora', 'push', mail)).rejects.toMatchObject({
+      await expect(service.changeApp(by, one, 'wishora', { accounts: { push: mail } })).rejects.toMatchObject({
         kind: 'invalid',
         code: 'wrong-channel',
         errors: [{ path: 'accounts.push' }],
@@ -519,10 +523,10 @@ describe('AccountsService', () => {
 
     it('an account in use can not be removed', async () => {
       const id = await add(one, MAIL);
-      await service.use(by, one, 'wishora', 'email', id);
+      await service.changeApp(by, one, 'wishora', { accounts: { email: id } });
       await expect(service.remove(by, one, id)).rejects.toMatchObject({ kind: 'invalid', code: 'account-in-use' });
       expect(await service.mailFor('wishora')).toMatchObject({ state: 'on' });
-      await service.use(by, one, 'wishora', 'email', null);
+      await service.changeApp(by, one, 'wishora', { accounts: { email: null } });
       await service.remove(by, one, id);
       expect(await service.list()).toEqual([]);
     });
@@ -534,9 +538,10 @@ describe('AccountsService', () => {
         await add(one, EXPO),
       ];
       await database.db.delete(adminLog);
-      await service.use(by, one, 'wishora', 'push', null);
-      for (const id of [mail, mail, second, null, null]) await service.use(by, one, 'wishora', 'email', id);
-      await service.use(by, one, 'wishora', 'push', push);
+      await service.changeApp(by, one, 'wishora', { accounts: { push: null } });
+      for (const id of [mail, mail, second, null, null])
+        await service.changeApp(by, one, 'wishora', { accounts: { email: id } });
+      await service.changeApp(by, one, 'wishora', { accounts: { push } });
       const entry = { customerId: one, object: 'app', subject: 'wishora', action: 'changed' };
       expect(await history()).toEqual([
         { ...entry, fields: ['email'] },
@@ -575,7 +580,7 @@ describe('AccountsService', () => {
     it('shows each account by name, with the apps that use it', async () => {
       await customersService().addApp(by, one, { app: 'termini', publisherId: '333' });
       const [mail, push] = [await add(one, { ...MAIL, name: 'zeta' }), await add(one, { ...EXPO, name: 'Alpha' })];
-      for (const app of ['wishora', 'termini']) await service.use(by, one, app, 'email', mail);
+      for (const app of ['wishora', 'termini']) await service.changeApp(by, one, app, { accounts: { email: mail } });
       const untested = { customerId: one, state: 'untested', failure: null, lastSuccessAt: null };
       const changedAt = async (id: string) => (await row(id)).changedAt.toISOString();
       expect(await service.list()).toStrictEqual([
@@ -600,6 +605,15 @@ describe('AccountsService', () => {
           usedBy: ['termini', 'wishora'],
         },
       ]);
+    });
+
+    it('finds one account, but not for another customer', async () => {
+      const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
+      await service.changeApp(by, one, 'wishora', { accounts: { push } });
+      expect(await service.find(one, mail)).toEqual(await view(mail));
+      expect(await service.find(one, push)).toMatchObject({ id: push, usedBy: ['wishora'] });
+      expect(await service.find(two, mail)).toBeUndefined();
+      expect(await service.find(one, NOBODY)).toBeUndefined();
     });
 
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 29, 12, minute));

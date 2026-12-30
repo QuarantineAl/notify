@@ -1,4 +1,5 @@
 import { createTransport, type Transporter } from 'nodemailer';
+import { MAIL_REST_SECONDS } from '../channel-status/rest.js';
 import { failureOf } from '../common/failures.js';
 import type { EmailConfig } from '../config.js';
 
@@ -21,7 +22,7 @@ export class SmtpError extends Error {
     readonly code: string,
     detail: string,
   ) {
-    super(`The mail server did not take it (${detail})`);
+    super(`The mail server did not take or confirm it (${detail})`);
     this.name = 'SmtpError';
   }
 
@@ -29,42 +30,51 @@ export class SmtpError extends Error {
   get channelDown(): boolean {
     return failureOf(this.code).channelDown;
   }
+
+  // Undefined when the server only refused this one mail.
+  get restAtMostSeconds(): number | undefined {
+    return ['mail-unreachable', 'mail-login-refused'].includes(this.code) ? MAIL_REST_SECONDS : undefined;
+  }
 }
 
 // nodemailer's codes for a server that isn't there, breaks off, can't encrypt
-// or doesn't greet like a mail server.
-const UNREACHABLE = ['EPROTOCOL', 'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS'];
+// or doesn't greet like a mail server, and for our own time that is over.
+const UNREACHABLE = ['EPROTOCOL', 'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS', 'EABORT'];
+
+// The server had the whole mail, but we never heard what became of it.
+export const UNCONFIRMED = 'mail-unconfirmed';
+
+// How long the mail server may be silent, and how long one mail may take in
+// all, also when the server is only slow at every step.
+export interface MailTimes {
+  answerMs: number;
+  totalMs: number;
+}
 
 // The only file that knows how emails are sent. Another provider is a change
 // of settings (design, Email in detail).
 export class Smtp {
-  private readonly transport: Transporter;
-
   constructor(
     private readonly config: EmailConfig,
     // notify's own address; its host name ends each Message-ID.
     private readonly publicUrl: string,
-    // A server may take minutes to answer once it has the mail (RFC 5321);
-    // giving up sooner sends it again. Less than a job may take (15 min).
-    answerTimeoutMs = 600_000,
-  ) {
-    this.transport = createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.security === 'tls',
-      // Never the password or a person's mail in the clear.
-      requireTLS: config.security === 'starttls',
-      ignoreTLS: config.security === 'none',
-      auth: config.login ? { user: config.login.user, pass: config.login.password } : undefined,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: answerTimeoutMs,
-    });
-  }
+    // A server may take minutes to answer once it has the mail (RFC 5321).
+    // We give up sooner, since its customer's other mails wait.
+    private readonly times: MailTimes,
+  ) {}
 
   async send(email: Email): Promise<void> {
+    const transport = this.transport();
+    let handedOver = false;
+    // nodemailer's errors don't say whether the server had the mail already.
+    transport.use('stream', ({ message }, done) => {
+      message.processFunc((source) => source.once('end', () => (handedOver = true)));
+      done();
+    });
     try {
-      await this.transport.sendMail({
+      await transport.sendMail({
+        // nodemailer closes the connection then.
+        signal: AbortSignal.timeout(this.times.totalMs),
         messageId: `<${email.id}@${new URL(this.publicUrl).hostname}>`,
         from: { name: email.fromName, address: this.config.from },
         // As an object: a string would be read as a list of addresses.
@@ -83,8 +93,28 @@ export class Smtp {
       });
     } catch (error) {
       const refusal = error as Refusal;
-      throw new SmtpError(codeOf(refusal), `${refusal.code ?? 'unknown'}, ${refusal.responseCode ?? '-'}`);
+      const code = codeOf(refusal);
+      throw new SmtpError(
+        code === 'mail-unreachable' && handedOver ? UNCONFIRMED : code,
+        `${refusal.code ?? 'unknown'}, ${refusal.responseCode ?? '-'}`,
+      );
     }
+  }
+
+  private transport(): Transporter {
+    const { host, port, security, login } = this.config;
+    return createTransport({
+      host,
+      port,
+      secure: security === 'tls',
+      // Never the password or a person's mail in the clear.
+      requireTLS: security === 'starttls',
+      ignoreTLS: security === 'none',
+      auth: { user: login.user, pass: login.password },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: this.times.answerMs,
+    });
   }
 }
 
