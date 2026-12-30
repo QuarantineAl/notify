@@ -103,6 +103,7 @@ describe('customers and their accounts on the admin page', () => {
       id,
       name: 'Menu',
       pausedAt: changedAt,
+      removing: false,
       apps: [
         {
           app: 'menu',
@@ -179,6 +180,7 @@ describe('customers and their accounts on the admin page', () => {
     const app = { app: 'new', publisherId: '333' };
     const requests: [route: string, path: string, body?: unknown][] = [
       ['PATCH /:id', `/${NOBODY}`, { paused: true }],
+      ['POST /:id/removal', `/${NOBODY}/removal`, { name: 'One' }],
       ['POST /:id/apps', `/${NOBODY}/apps`, app],
       ['POST /:id/accounts', `/${NOBODY}/accounts`, EXPO],
       ['PATCH /:id/apps/:app', `/${one}/apps/menuqr`, { publisherId: '333' }],
@@ -244,6 +246,7 @@ describe('customers and their accounts on the admin page', () => {
       `POST ${CUSTOMERS}/:id/accounts/:accountId/tests`,
       `POST ${CUSTOMERS}/:id/apps`,
       `POST ${CUSTOMERS}/:id/people`,
+      `POST ${CUSTOMERS}/:id/removal`,
       `PUT ${CUSTOMERS}/:id/accounts/:accountId`,
     ]);
     for (const route of routes) {

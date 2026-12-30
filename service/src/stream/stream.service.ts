@@ -1,12 +1,14 @@
-import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { errorText } from '../common/error-text.js';
 import type { Response } from 'express';
 import type { Person } from '../auth/access.js';
+import { CustomersService } from '../customers/customers.service.js';
 import { InboxService } from '../inbox/inbox.service.js';
 import { SignalHub } from './signal-hub.js';
 
 const HEARTBEAT_MS = 25_000;
 const PAGE = 100;
+const CHECK_MS = 10_000;
 // Longer than any fan-out transaction can take to commit (statements stop
 // after 10 seconds), so a row that shows late is still found.
 const LATE_SECONDS = 60;
@@ -18,14 +20,36 @@ const LATE_SECONDS = 60;
 // Last-Event-ID gets every notification it missed (design, SSE). Sending
 // one twice is harmless: the client fetches again; missing one is not.
 @Injectable()
-export class StreamService implements BeforeApplicationShutdown {
+export class StreamService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger('Stream');
-  private readonly open = new Set<Response>();
+  // With the app each is of.
+  private readonly open = new Map<Response, string>();
+  private check: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly hub: SignalHub,
     private readonly inbox: InboxService,
+    private readonly customers: CustomersService,
   ) {}
+
+  onApplicationBootstrap(): void {
+    this.check = setInterval(() => void this.endRemoved(), CHECK_MS).unref();
+  }
+
+  // The token is checked only when a stream opens. So those of an app whose
+  // customer is being removed are ended here. The client asks again, and is
+  // refused.
+  private async endRemoved(): Promise<void> {
+    for (const app of new Set(this.open.values())) {
+      try {
+        if (await this.customers.isOpen(app)) continue;
+      } catch (error) {
+        this.logger.error(`Whether ${app} is being removed could not be read: ${errorText(error)}`);
+        continue;
+      }
+      for (const [response, of] of this.open) if (of === app) response.end();
+    }
+  }
 
   async start(person: Person, lastEventId: number | null, response: Response): Promise<void> {
     // Clean-up is in place before anything waits, so a client that leaves
@@ -40,7 +64,7 @@ export class StreamService implements BeforeApplicationShutdown {
       this.open.delete(response);
     };
     response.on('close', cleanUp);
-    this.open.add(response);
+    this.open.set(response, person.app);
 
     response.status(200).set({
       'content-type': 'text/event-stream; charset=utf-8',
@@ -122,6 +146,7 @@ export class StreamService implements BeforeApplicationShutdown {
   // closes the server first, and it would wait for open streams forever.
   // Clients reconnect to another copy at once.
   beforeApplicationShutdown(): void {
-    for (const response of this.open) response.end();
+    clearInterval(this.check);
+    for (const response of this.open.keys()) response.end();
   }
 }

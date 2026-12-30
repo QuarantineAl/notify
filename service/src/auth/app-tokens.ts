@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
 import { z } from 'zod';
 import { AppsService } from '../apps/apps.service.js';
+import { CustomersService } from '../customers/customers.service.js';
 import type { Person } from './access.js';
 
 // An address that isn't one is left out: the bell doesn't need it.
@@ -14,7 +15,10 @@ const ALGORITHMS = ['ES256', 'ES384', 'EdDSA', 'Ed25519', 'RS256', 'PS256'];
 // accepted, so a key can be rotated without downtime.
 @Injectable()
 export class AppTokens {
-  constructor(private readonly apps: AppsService) {}
+  constructor(
+    private readonly apps: AppsService,
+    private readonly customers: CustomersService,
+  ) {}
 
   async verify(token: string): Promise<Person | null> {
     let app: unknown;
@@ -27,7 +31,7 @@ export class AppTokens {
     }
     if (typeof app !== 'string' || app === '') return null;
     const keys = await this.apps.publicKeys(app);
-    if (!keys.length) return null;
+    if (!keys.length || !(await this.customers.isOpen(app))) return null;
     try {
       const { payload } = await jwtVerify(token, createLocalJWKSet({ keys }), {
         algorithms: ALGORITHMS,

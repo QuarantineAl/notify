@@ -22,8 +22,9 @@ import { SecretBox } from './secret-box.js';
 // settings a result is of.
 export type Sender<T> = { accountId: string; customerId: string; settingsAt: Date; value: T };
 
-// off: no account is chosen. paused: its customer is. unreadable: no key
-// opens the secret, or the saved settings are damaged. None of them ever falls back to another account.
+// off: no account is chosen. paused: its customer is, or it is being removed.
+// unreadable: no key opens the secret, or the saved settings are damaged. None
+// of them ever falls back to another account.
 export type SenderState<T> = { state: 'on'; sender: Sender<T> } | { state: 'off' | 'paused' | 'unreadable' };
 
 const OFF = { state: 'off' } as const;
@@ -73,7 +74,8 @@ export class AccountsService implements OnModuleInit {
   }
 
   // For what isn't sent for an app: tests, and the receipts of what was sent
-  // already. So a paused customer doesn't matter here.
+  // already. So a paused customer doesn't matter here. One that is being
+  // removed has no account any more.
   async mailOf(accountId: string): Promise<SenderState<EmailConfig>> {
     return this.mail(await this.byId(accountId));
   }
@@ -112,7 +114,7 @@ export class AccountsService implements OnModuleInit {
 
   private async isPaused(app: string, db: Db): Promise<boolean> {
     const customer = await this.customers.require(await this.apps.customerIdOf(app, db), db);
-    return customer.pausedAt !== null;
+    return customer.pausedAt !== null || customer.removingSince !== null;
   }
 
   private async usedBy(app: string, channel: AccountChannel, db: Db): Promise<AccountRow | undefined> {
@@ -126,7 +128,9 @@ export class AccountsService implements OnModuleInit {
 
   private async byId(id: string): Promise<AccountRow | undefined> {
     const [account] = await this.database.db.select().from(accounts).where(eq(accounts.id, id));
-    return account;
+    if (!account) return undefined;
+    const removing = await this.customers.removingAmong([account.customerId]);
+    return removing.size ? undefined : account;
   }
 
   // For writing something about an account that may be removed at any moment:
@@ -155,14 +159,14 @@ export class AccountsService implements OnModuleInit {
     return views.map((view) => (scope.allows(view.customerId, 'manage') ? view : { ...view, smtp: null }));
   }
 
-  // Undefined also for another customer's.
-  async find(customerId: CustomerId, id: string): Promise<AccountView | undefined> {
-    const [account] = await this.views(and(eq(accounts.id, id), eq(accounts.customerId, customerId)));
+  // Undefined also for another customer's. `db`: inside a transaction, that
+  // transaction's.
+  async find(customerId: CustomerId, id: string, db: Db = this.database.db): Promise<AccountView | undefined> {
+    const [account] = await this.views(and(eq(accounts.id, id), eq(accounts.customerId, customerId)), db);
     return account;
   }
 
-  private async views(which?: SQL): Promise<(AccountView & { customerId: string })[]> {
-    const { db } = this.database;
+  private async views(which?: SQL, db: Db = this.database.db): Promise<(AccountView & { customerId: string })[]> {
     const rows = await db
       .select({ account: accounts, status: accountStatus })
       .from(accounts)
@@ -185,7 +189,7 @@ export class AccountsService implements OnModuleInit {
     // Asked before the transaction, which must not wait for a name's lookup.
     const privateAllowed = await isPrivate(body);
     return this.save(async ({ db }) => {
-      await this.customers.require(customerId, db);
+      await this.customers.requireUnremoved(customerId, db);
       if (privateAllowed && !by.admin.isOwner) throw privateAddress();
       const { name, provider } = body;
       const { channel, settings: schema, secretOf } = PROVIDERS[provider];
@@ -205,6 +209,7 @@ export class AccountsService implements OnModuleInit {
   async change(by: By, customerId: CustomerId, id: string, body: PutAccount): Promise<void> {
     const isPrivateNow = await isPrivate(body);
     await this.save(async ({ db }) => {
+      await this.customers.requireUnremoved(customerId, db);
       const account = await this.lock(db, customerId, id);
       if (account.provider !== body.provider) throw wrongChannel('provider');
       const {
@@ -264,6 +269,7 @@ export class AccountsService implements OnModuleInit {
 
   async remove(by: By, customerId: CustomerId, id: string): Promise<void> {
     await this.save(async ({ db }) => {
+      await this.customers.requireUnremoved(customerId, db);
       const { name } = await this.lock(db, customerId, id);
       await db.delete(accounts).where(eq(accounts.id, id));
       await this.log.add(db, { ...by, customerId, subject: name, action: 'removed', object: 'account' });
@@ -279,6 +285,7 @@ export class AccountsService implements OnModuleInit {
     { publisherId, accounts: chosen = {} }: PatchApp,
   ): Promise<void> {
     await this.save(async ({ db }) => {
+      await this.customers.requireUnremoved(customerId, db);
       await this.apps.requireOf(customerId, app, db);
       if (publisherId !== undefined) await this.customers.changePublisher(db, by, customerId, app, publisherId);
       for (const channel of ['email', 'push'] as const) {

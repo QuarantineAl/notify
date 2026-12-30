@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createRemoteJWKSet, errors, type JWTPayload, jwtVerify } from 'jose';
 import { errorText } from '../common/error-text.js';
 import type { Config, OidcConfig } from '../config.js';
+import { CustomersService } from '../customers/customers.service.js';
 import { CONFIG } from '../db/db.module.js';
 import { MembersService } from '../members/members.service.js';
 import type { Admin } from './access.js';
@@ -30,6 +31,7 @@ export class AdminTokens {
   constructor(
     @Inject(CONFIG) config: Config,
     private readonly members: MembersService,
+    private readonly customers: CustomersService,
   ) {
     if (!config.oidc) throw new Error('The admin login needs the OIDC settings');
     this.oidc = config.oidc;
@@ -47,7 +49,9 @@ export class AdminTokens {
     // The owner first: they stay it when they are on a customer's list too.
     if (isOwner) return { admin, scope: Scope.everything };
     if (!hasRole(claims, projectId, MEMBER_ROLE)) return { admin, scope: null };
-    return { admin, scope: Scope.of(await this.members.membershipsOf(admin.id)) };
+    const memberships = await this.members.membershipsOf(admin.id);
+    const removing = await this.customers.removingAmong(memberships.map(({ customerId }) => customerId));
+    return { admin, scope: Scope.of(memberships.filter(({ customerId }) => !removing.has(customerId))) };
   }
 
   private async claimsOf(token: string): Promise<(JWTPayload & { sub: string }) | null> {

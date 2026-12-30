@@ -299,6 +299,16 @@ describe('all answers of /admin/api', () => {
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.push })).status).toBe(422);
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.email })).status).toBe(204);
       },
+      [`POST ${CUSTOMER}/removal`]: async () => {
+        const route = `POST ${CUSTOMER}/removal`;
+        expect((await send(route, { id: customer, body: { name: 'SECRET-name' } })).status).toBe(422);
+        expect((await send(route, { id: customer, body: { field: 'SECRET-value' } })).status).toBe(400);
+        const { name } = (await send(`GET ${PATH}/customers`)).body.customers[0];
+        expect((await send(route, { id: customer, body: { name } })).status).toBe(202);
+        await eventually(async () =>
+          (await send(`GET ${PATH}/customers`)).body.customers.every(({ id }: { id: string }) => id !== customer),
+        );
+      },
       [`GET ${PATH}/me`]: async () => {
         // Its own id is the one id a login may see, so not the marked one.
         const me = { id: 'admin-2', email: 'o@example.test', owner: true, customers: [] };
@@ -312,7 +322,7 @@ describe('all answers of /admin/api', () => {
     expect(adminRoutes(service)).toEqual(Object.keys(requests).sort());
 
     // Deleting comes last, so that there is something left to leak.
-    const deletes = Object.keys(requests).filter((route) => route.startsWith('DELETE'));
+    const deletes = Object.keys(requests).filter((route) => /^DELETE|removal$/.test(route));
     for (const route of Object.keys(requests)) if (!deletes.includes(route)) await requests[route]!();
     for (const route of adminRoutes(service)) {
       // A refusal names who and which request in the log, so none marked.
@@ -333,12 +343,13 @@ describe('all answers of /admin/api', () => {
 
     const sealed = await database.db.select({ sealed: accounts.secretSealed }).from(accounts);
     expect(sealed).toHaveLength(4);
-    for (const route of deletes) await requests[route]!();
-
-    // A new table must be filled above.
+    // A new table must be filled above. Only a removal fills retired_apps.
     for (const table of Object.values(schema)) {
-      if (is(table, PgTable)) expect(await database.db.$count(table)).toBeGreaterThan(0);
+      if (is(table, PgTable) && table !== schema.retiredApps)
+        expect(await database.db.$count(table)).toBeGreaterThan(0);
     }
+    for (const route of deletes) await requests[route]!();
+    expect(await database.db.$count(schema.retiredApps)).toBe(1);
     expect(answers.join('\n')).not.toMatch(/secret[- ]/i);
     expect(logs()).toContain('Refused person-1');
     expect(logs()).toContain('EAUTH');

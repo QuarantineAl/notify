@@ -39,6 +39,9 @@ export const customers = pgTable(
     name: text('name').notNull(),
     // Since when nothing is sent for it. Null: not paused.
     pausedAt: timestamp('paused_at', { withTimezone: true }),
+    // Since when it is being removed, with all it has (removal/). Never taken
+    // back. Null: it isn't.
+    removingSince: timestamp('removing_since', { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex('customers_name').on(sql`lower(${t.name})`)],
@@ -90,6 +93,13 @@ export const apps = pgTable(
     uniqueIndex('apps_customer_app').on(t.customerId, t.app),
   ],
 );
+
+// The names of apps that were removed. They are never used again: an old
+// unsubscribe link carries the name and would act on the new app.
+export const retiredApps = pgTable('retired_apps', {
+  app: text('app').primaryKey(),
+  retiredAt: timestamp('retired_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 // Compared exactly with JavaScript's dates, which have no microseconds.
 const inMilliseconds = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
@@ -476,6 +486,7 @@ export const schema = {
   customers,
   members,
   apps,
+  retiredApps,
   accounts,
   appAccounts,
   accountStatus,

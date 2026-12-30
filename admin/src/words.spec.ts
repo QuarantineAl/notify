@@ -41,6 +41,7 @@ const bistro = (accounts: AccountView[]): CustomerView => ({
   id: 'customer-1',
   name: 'Bistro Group',
   pausedAt: null,
+  removing: false,
   apps: [],
   accounts,
   people: [],

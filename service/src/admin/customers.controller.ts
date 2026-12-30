@@ -17,6 +17,8 @@ import {
   postAppSchema,
   type PostCustomer,
   postCustomerSchema,
+  type PostRemoval,
+  postRemovalSchema,
   type PutAccount,
   putAccountSchema,
 } from './admin.contract.js';
@@ -63,7 +65,7 @@ export class CustomersController {
     const bellFailures = await this.bell.failuresOf(apps.map(({ app }) => app));
     return {
       workerSeenAt: (await this.worker.seenAt())?.toISOString() ?? null,
-      customers: customers.map(({ id, name, pausedAt }) => {
+      customers: customers.map(({ id, name, pausedAt, removingSince }) => {
         const own = accounts
           .filter((account) => account.customerId === id)
           .map(({ customerId: _customerId, ...account }) => account);
@@ -71,6 +73,7 @@ export class CustomersController {
           id,
           name,
           pausedAt: pausedAt?.toISOString() ?? null,
+          removing: removingSince !== null,
           apps: apps
             .filter(({ customerId }) => customerId === id)
             .map(({ app, publisherId, registered }) => {
@@ -112,6 +115,18 @@ export class CustomersController {
     @Body({ schema: patchCustomerSchema }) body: PatchCustomer,
   ): Promise<void> {
     return this.customers.change({ admin, requestId }, id, body);
+  }
+
+  @Post(':id/removal')
+  @Needs('own')
+  @HttpCode(202)
+  askRemoval(
+    @CurrentAdmin() admin: Admin,
+    @RequestId() requestId: string,
+    @CustomerOf() id: CustomerId,
+    @Body({ schema: postRemovalSchema }) { name }: PostRemoval,
+  ): Promise<void> {
+    return this.customers.askRemoval({ admin, requestId }, id, name);
   }
 
   @Post(':id/apps')

@@ -4,6 +4,7 @@ import { AppsService } from '../apps/apps.service.js';
 import { type CustomerId, Scope } from '../auth/scope.js';
 import type { Database } from '../db/database.js';
 import { adminLog, apps, customers } from '../db/schema.js';
+import type { Boss } from '../jobs/jobs.module.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { CustomersService } from './customers.service.js';
 
@@ -18,7 +19,7 @@ describe('CustomersService', () => {
   beforeAll(async () => {
     database = await pgliteDatabase();
     appsService = new AppsService(database);
-    service = new CustomersService(database, appsService, new AdminLog(database));
+    service = new CustomersService(database, appsService, new AdminLog(database), {} as Boss);
   });
 
   afterAll(async () => {
@@ -163,7 +164,9 @@ describe('CustomersService', () => {
     await expect(add('Other')).rejects.toThrow('no history');
     await expect(service.change(by, id, { paused: true })).rejects.toThrow('no history');
     await expect(service.addApp(by, id, { app: 'wishora', publisherId: '111' })).rejects.toThrow('no history');
-    expect(await service.list(Scope.everything)).toEqual([{ id, name: 'Qualitech', pausedAt: null }]);
+    expect(await service.list(Scope.everything)).toEqual([
+      { id, name: 'Qualitech', pausedAt: null, removingSince: null },
+    ]);
     expect(await appsService.appOfPublisher('111')).toBeNull();
   });
 });

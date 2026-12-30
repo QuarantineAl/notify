@@ -184,10 +184,12 @@ describe('a database that 0.6.0 has used', () => {
 
     expect(await everyRow()).toEqual({
       ...before,
+      customers: before.customers!.map((row) => ({ ...(row as object), removing_since: null })),
       admin_log: before.admin_log!.map((row) => ({ ...(row as object), by_team: true })),
       accounts: before.accounts!.map((row) => ({ ...(row as object), private_allowed: true })),
     });
     expect((await client.query('select * from members')).rows).toEqual([]);
+    expect((await client.query('select * from retired_apps')).rows).toEqual([]);
     // From now on each row has to say it.
     const unsaid = client.query(
       `insert into admin_log (admin_id, action, object, result, request_id) values ('x', 'added', 'app', 'ok', 'r')`,
