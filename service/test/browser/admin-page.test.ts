@@ -1039,6 +1039,46 @@ describe('the login', () => {
     await expect.poll(() => asked).toBe(1);
   });
 
+  it('says that a page may be out of date after a save found the login ended, and asks once at each return', async () => {
+    const customer = await seedBistro();
+    const visited = await prepare();
+    const { page } = visited;
+    await page.clock.install();
+    await page.goto(`/customers/${customer}`);
+    await heading(visited, 'Bistro Group').waitFor();
+    visited.login.token = await admin.zitadel.loginToken('owner', { ...OWNER, expiresIn: -60 });
+    visited.expected.add('401');
+    await button(visited, 'Pause sending').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Pause sending' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Your login has ended' });
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    const old = page.getByText('This may be out of date.');
+    await old.waitFor();
+    await visited.looksRight();
+
+    let asked = 0;
+    page.on('request', (request) => (asked += Number(request.url().endsWith('/customers'))));
+    const comeBack = async () => {
+      const answered = page.waitForResponse('**/admin/api/customers');
+      await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+      await (await answered).finished();
+    };
+    await comeBack();
+    await page.clock.runFor(90_000);
+    expect(asked).toBe(1);
+    // It was read already.
+    expect(await dialog.count()).toBe(0);
+    expect(await old.count()).toBe(1);
+
+    // Signed in again in another tab, where somebody also changed the name.
+    visited.login.token = owner;
+    await database.db.update(customers).set({ name: 'Bistro Two' });
+    await comeBack();
+    await heading(visited, 'Bistro Two').waitFor();
+    await old.waitFor({ state: 'detached' });
+  });
+
   it('says that the role is missing, and nothing else', async () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const visited = await prepare(await admin.zitadel.loginToken('owner', { roles: [] }));

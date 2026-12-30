@@ -48,6 +48,8 @@ export const access = createValue<'ok' | 'login-ended' | 'login-end-read' | 'rol
 
 export const loginHasEnded = (): boolean => access.get() === 'login-ended' || access.get() === 'login-end-read';
 
+export const LOGIN_ENDED = 'Your login has ended.';
+
 export type Customers = CustomersView & {
   // By the server's clock: the device's can be wrong.
   answeredAt: Date;
@@ -64,8 +66,8 @@ export const api = {
     return read<HistoryPage>(`history${query && `?${query}`}`, signal);
   },
 
-  customers: async (signal?: AbortSignal): Promise<Customers> => {
-    const { body, date } = await request('GET', 'customers', { signal });
+  customers: async (signal?: AbortSignal, inBackground?: boolean): Promise<Customers> => {
+    const { body, date } = await request('GET', 'customers', { signal, inBackground });
     return { ...(body as CustomersView), answeredAt: date };
   },
 
@@ -118,12 +120,14 @@ interface Options {
   body?: unknown;
   signal?: AbortSignal;
   timeoutMs?: number;
+  // Nobody pressed anything for it.
+  inBackground?: boolean;
 }
 
 async function request(
   method: string,
   path: string,
-  { body, signal, timeoutMs = TIMEOUT_MS }: Options = {},
+  { body, signal, timeoutMs = TIMEOUT_MS, inBackground = false }: Options = {},
 ): Promise<{ body: unknown; date: Date }> {
   const timeout = AbortSignal.timeout(timeoutMs);
   let response: Response;
@@ -152,7 +156,11 @@ async function request(
     if (loginHasEnded()) access.set('ok');
     return { body: answer, date: new Date(response.headers.get('date') ?? Date.now()) };
   }
-  throw problemOf(method, response, isJson ? answer : null);
+  const problem = problemOf(method, response, isJson ? answer : null);
+  if (problem.kind === 'role-needed') access.set('role-needed');
+  // Not again in the background once it was read.
+  if (problem.kind === 'login-ended' && !(inBackground && loginHasEnded())) access.set('login-ended');
+  throw problem;
 }
 
 // `answer` is null when it isn't the service's: then the login proxy or
@@ -165,8 +173,7 @@ function problemOf(method: string, { type, status }: Response, answer: unknown):
     );
   }
   if (type === 'opaqueredirect' || status === 401 || answer === null) {
-    access.set('login-ended');
-    return new ApiError('login-ended', `Your login has ended.${method === 'GET' ? '' : ' Nothing was changed.'}`);
+    return new ApiError('login-ended', `${LOGIN_ENDED}${method === 'GET' ? '' : ' Nothing was changed.'}`);
   }
   const {
     code,
@@ -177,10 +184,7 @@ function problemOf(method: string, { type, status }: Response, answer: unknown):
     message: string;
     errors?: { path: string; message: string }[];
   };
-  if (code === 'admin-role-needed') {
-    access.set('role-needed');
-    return new ApiError('role-needed', message);
-  }
+  if (code === 'admin-role-needed') return new ApiError('role-needed', message);
   return new ApiError('refused', message, Object.fromEntries(errors.map((error) => [error.path, error.message])));
 }
 
