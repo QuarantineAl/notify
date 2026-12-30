@@ -56,6 +56,10 @@ export const loginHasEnded = (): boolean => access.get() === 'login-ended' || ac
 export const rightsInDoubt = createValue(0);
 export const doubtRights = (): void => rightsInDoubt.set(rightsInDoubt.get() + 1);
 
+// Whether the newest `me` said that the reader is notify's owner, who can look
+// in its logs.
+let isOwner = false;
+
 export const LOGIN_ENDED = 'Your login has ended.';
 
 export type Customers = CustomersView & {
@@ -67,8 +71,11 @@ export type Customers = CustomersView & {
 export type TestOutcome = { code: string | null } | 'no-answer';
 
 export const api = {
-  me: async (signal?: AbortSignal, options: Pick<Options, 'timeoutMs' | 'inBackground'> = {}) =>
-    (await request('GET', 'me', { signal, ...options })).body as MeView,
+  me: async (signal?: AbortSignal, options: Pick<Options, 'timeoutMs' | 'inBackground'> = {}) => {
+    const mine = (await request('GET', 'me', { signal, ...options })).body as MeView;
+    isOwner = mine.owner;
+    return mine;
+  },
   // Of one customer or of all, after the page whose `next` is `before`.
   history: ({ customer, before }: { customer?: string; before?: number }, signal?: AbortSignal) => {
     const query = [customer && `customer=${customer}`, before && `before=${before}`].filter(Boolean).join('&');
@@ -191,7 +198,8 @@ async function request(
 // another one in front of it has answered.
 function problemOf(method: string, { type, status }: Response, answer: unknown): ApiError {
   if (status >= 500) {
-    return new ApiError('failed', "notify could not answer. Try again. If it stays like this, tell notify's team.");
+    const then = isOwner ? "look in notify-admin's log" : "tell notify's team";
+    return new ApiError('failed', `notify could not answer. Try again. If it stays like this, ${then}.`);
   }
   if (type === 'opaqueredirect' || status === 401 || answer === null) {
     return new ApiError('login-ended', `${LOGIN_ENDED}${method === 'GET' ? '' : ' Nothing was changed.'}`);

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { type CustomerId, Scope } from '../auth/scope.js';
-import type { Database } from '../db/database.js';
+import type { Database, HeldCustomer } from '../db/database.js';
 import { adminLog, apps, customers } from '../db/schema.js';
 import type { Boss } from '../jobs/jobs.module.js';
 import { pgliteDatabase } from '../testing/pglite.js';
@@ -45,6 +45,17 @@ describe('CustomersService', () => {
       })
       .from(adminLog)
       .orderBy(adminLog.seq);
+
+  // For the type check: what runs under a lock takes only what was locked.
+  it('a held customer can not be turned into another one', async () => {
+    const id = await add('Held');
+    await service.holding(id, async (held) => {
+      // @ts-expect-error: a copy with another id is not held
+      // oxlint-disable-next-line typescript/no-misused-spread -- such a copy is what is tried
+      const other: HeldCustomer = { ...held, id: NOBODY };
+      expect(other.id).toBe(NOBODY);
+    });
+  });
 
   it('lists the customers by name, whatever the case', async () => {
     for (const name of ['beta', 'Gamma', 'Alpha']) await add(name);

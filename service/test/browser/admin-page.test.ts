@@ -436,7 +436,7 @@ describe('Customers', () => {
     await visited.looksRight();
     answer.release();
     await button(visited, 'Try again').waitFor();
-    expect(await main(visited).innerText()).toContain("tell notify's team");
+    expect(await main(visited).innerText()).toContain("look in notify-admin's log");
     await visited.looksRight();
     broken = false;
     await button(visited, 'Try again').click();
@@ -1144,7 +1144,7 @@ describe("a customer's people", () => {
     const visited = await start('/', await loginOf(DRITA));
     const { page } = visited;
     const top = page.getByRole('banner').locator('.address');
-    await heading(visited, 'Customers').waitFor();
+    await heading(visited, 'Your customers').waitFor();
     await link(visited, 'Salon Arta').waitFor();
     expect(await page.getByRole('row').count()).toBe(3);
     expect(await button(visited, 'Add a customer').count()).toBe(0);
@@ -1163,6 +1163,20 @@ describe("a customer's people", () => {
     await heading(visited, 'Salon Arta').waitFor();
     expect(new URL(page.url()).pathname).toBe(`/customers/${salon}`);
     expect(await controls(visited)).toEqual([]);
+  });
+
+  it('a manager who leaves one of two customers reads that they were taken off its list', async () => {
+    const [bistro, salon] = [await seedBistro(), await seedCustomer(database, { name: 'Salon Arta', apps: [] })];
+    await putOnList(bistro, DRITA, 'manager');
+    await putOnList(bistro, BESNIK, 'manager');
+    await putOnList(salon, DRITA, 'viewer');
+    const visited = await start(`/customers/${bistro}#person/${DRITA}`, await loginOf(DRITA));
+    await button(visited, 'Remove').click();
+    await visited.page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+    await heading(visited, 'You were taken off the list of Bistro Group').waitFor();
+    await visited.looksRight();
+    await link(visited, 'Salon Arta').click();
+    await heading(visited, 'Salon Arta').waitFor();
   });
 
   it('a manager reads what they can do about a failure, and nothing about our logs and keys', async () => {

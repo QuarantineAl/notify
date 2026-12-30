@@ -37,6 +37,21 @@ describe('the failure codes', () => {
       'viewer',
       "The saved secret can't be opened. Someone who can change settings has to enter it again. If that doesn't help, tell notify's team.",
     ],
+    [
+      'mail-address-private',
+      'team',
+      'The mail server has a private address, so notify does not connect to it. Enter one that can be reached from the internet, or save it again if it should be private.',
+    ],
+    [
+      'mail-address-private',
+      'manager',
+      "The mail server has a private address, so notify does not connect to it. Enter one that can be reached from the internet, or ask notify's team to save it if it should be private.",
+    ],
+    [
+      'mail-address-private',
+      'viewer',
+      "The mail server has a private address, so notify does not connect to it. Someone who can change settings has to enter one that can be reached from the internet, or ask notify's team to save it if it should be private.",
+    ],
   ])('say what to do about %s to the %s', (code, reader, text) => {
     expect(failureMeaning(code, reader)).toBe(text);
   });

@@ -8,6 +8,7 @@ import { Dialog } from '../components/dialog.js';
 import { Field } from '../components/field.js';
 import { FormResult } from '../components/form-result.js';
 import { PageTitle } from '../components/page-title.js';
+import { leftCustomer } from '../me.js';
 import { isLastOne } from '../rights.js';
 import { useForm } from '../use-form.js';
 import { LAST_ONE, personName, ROLES } from '../words.js';
@@ -60,7 +61,11 @@ export function PersonForm({ me, customer, person, heading, reload, onDone }: Pe
       : change(() => api.addPerson(customer.id, { id: id.trim(), role }), `The person ${id.trim()} was added.`);
   const remove = ({ id: personId }: PersonView) => {
     setAsking(false);
-    void form.run('remove', () => change(() => api.removePerson(customer.id, personId), `${title} was removed.`));
+    const work = async () => {
+      await api.removePerson(customer.id, personId);
+      if (isReader) leftCustomer.set({ id: customer.id, name: customer.name });
+    };
+    void form.run('remove', () => change(work, `${title} was removed.`));
   };
   const check = (): FieldErrors => (person || id.trim() ? {} : { id: 'Enter their id.' });
 

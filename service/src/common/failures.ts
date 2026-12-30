@@ -4,6 +4,8 @@ export interface Failure {
   meaning: string;
   // What someone who can change settings does about it, after "has to".
   fix?: string;
+  // In place of `fix` for notify's team, when that would send them to itself.
+  teamFix?: string;
   // What only notify's team can do. It names our logs and keys, so a
   // customer's people read "Tell notify's team." instead.
   forTeam?: string;
@@ -41,6 +43,7 @@ export const FAILURES: Record<string, Failure> = {
   'mail-address-private': {
     meaning: 'The mail server has a private address, so notify does not connect to it.',
     fix: "enter one that can be reached from the internet, or ask notify's team to save it if it should be private",
+    teamFix: 'enter one that can be reached from the internet, or save it again if it should be private',
     channelDown: true,
   },
   'mail-unconfirmed': {
@@ -111,7 +114,8 @@ export function failureOf(code: string): Failure {
 
 // What it means, and what this reader can do about it.
 export function failureMeaning(code: string, reader: Reader): string {
-  const { meaning, fix, forTeam } = failureOf(code);
+  const { meaning, forTeam, fix: anyFix, teamFix } = failureOf(code);
+  const fix = (reader === 'team' && teamFix) || anyFix;
   const sentences = [meaning];
   if (fix) {
     sentences.push(

@@ -19,6 +19,10 @@ export async function askForCustomers(signal: AbortSignal, inBackground: boolean
   return view;
 }
 
+// The customer whose list the reader took themselves off, to say so where it
+// was open.
+export const leftCustomer = createValue<{ id: string; name: string } | null>(null);
+
 async function askWho(signal: AbortSignal, inBackground: boolean): Promise<MeView> {
   const mine = await api.me(signal, { inBackground });
   // Overtaken by a newer one at the last moment.

@@ -157,6 +157,20 @@ describe('api', () => {
     expect(access.get()).toBe('ok');
   });
 
+  it('sends the owner to the log of the page, and nobody else', async () => {
+    const text = async () => (await problem(api.changeCustomer('c', { paused: true }))).message;
+    const answers = (owner: boolean) =>
+      fetched.mockImplementation(async (path) =>
+        (path as string).endsWith('/me') ? json(200, { owner }) : json(500, { code: 'internal-error' }),
+      );
+    answers(true);
+    await api.me();
+    expect(await text()).toBe("notify could not answer. Try again. If it stays like this, look in notify-admin's log.");
+    answers(false);
+    await api.me();
+    expect(await text()).toBe("notify could not answer. Try again. If it stays like this, tell notify's team.");
+  });
+
   it('has a plain message without a connection', async () => {
     fetched.mockRejectedValue(new TypeError('Failed to fetch'));
     expect(await problem(api.me())).toMatchObject({

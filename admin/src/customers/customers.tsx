@@ -9,9 +9,10 @@ import { Link } from '../components/link.js';
 import { PageTitle } from '../components/page-title.js';
 import { State } from '../components/state.js';
 import { Table } from '../components/table.js';
-import { askForCustomers } from '../me.js';
+import { askForCustomers, leftCustomer } from '../me.js';
 import { rightsOf } from '../rights.js';
 import { type Answer, useAnswer } from '../use-answer.js';
+import { useValue } from '../value.js';
 import { CHANNEL_NAMES, CHANNELS, channelState, listName, troublesOf, when, type Worker, workerOf } from '../words.js';
 import { Customer } from './customer.js';
 import { NameForm } from './name-form.js';
@@ -50,6 +51,7 @@ function CustomerList({ me, answer }: { me: MeView; answer: Answer<View> }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [adding, setAdding] = useState(false);
   const { data, reload } = answer;
+  const title = me.owner ? 'Customers' : 'Your customers';
   const troubles = data ? troublesOf(data, me) : [];
   const mayRepair = (id: string) => data!.customers.some((one) => one.id === id && rightsOf(me, one).manage);
 
@@ -62,8 +64,8 @@ function CustomerList({ me, answer }: { me: MeView; answer: Answer<View> }) {
   return (
     <>
       <div className="head">
-        <PageTitle page="Customers" ref={heading}>
-          Customers
+        <PageTitle page={title} ref={heading}>
+          {title}
         </PageTitle>
         {data && me.owner && (
           <Button look="main" onClick={() => setAdding(true)}>
@@ -160,13 +162,17 @@ function NoCustomer({ me, id, answer, last }: NoCustomerProps) {
   const theirs = me.customers.find((one) => one.id === id)?.name;
   const isGone = answer.data !== null && !answer.problem && !theirs;
   const wasRemoved = isGone && last?.removing;
+  const left = useValue(leftCustomer);
+  const hasLeft = isGone && left?.id === id;
   const title = wasRemoved
     ? `${last!.name} was removed`
-    : isGone
-      ? me.owner
-        ? 'There is no such customer'
-        : "You can't open this customer"
-      : (theirs ?? 'Customer');
+    : hasLeft
+      ? `You were taken off the list of ${left.name}`
+      : isGone
+        ? me.owner
+          ? 'There is no such customer'
+          : "You can't open this customer"
+        : (theirs ?? 'Customer');
   return (
     <>
       <Link className="crumb" href="/">
@@ -177,7 +183,8 @@ function NoCustomer({ me, id, answer, last }: NoCustomerProps) {
         {title}
       </PageTitle>
       {wasRemoved && <p>Everything it had here is deleted.</p>}
-      {isGone && !wasRemoved && (
+      {hasLeft && <p>You can't open it any more. Only notify's team can add you again.</p>}
+      {isGone && !wasRemoved && !hasLeft && (
         <p>
           The address may be incomplete, or{' '}
           {me.owner ? 'the customer was removed.' : "you are no longer on this customer's list."}
