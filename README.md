@@ -7,10 +7,10 @@ phone push, and email, with read state shared across web and phone.
 Apps decide *who* is told *what*; notify stores, delivers, retries and
 tracks. It runs next to the apps, as a catalog app of
 [the platform](https://github.com/QuarantineAl/platform). One copy can serve
-several organizations, its *customers*: each has its own apps, and its own
-accounts to send with.
+several organizations, its *customers*: each has its own apps, its own
+accounts to send with, and its own people who look after them.
 
-Version 0.5.0 runs on dev, and production doesn't run notify yet. New here?
+Version 0.6.0 runs on dev, and production doesn't run notify yet. New here?
 Start with [setting it up](#setting-it-up). Also:
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): every step across all repositories,
@@ -57,7 +57,7 @@ One image, started once per role:
 | `ROLE` | What it does |
 |---|---|
 | `api` | Takes events from apps, and serves people's bell and the public page `/v1/unsubscribe` |
-| `worker` | Writes the bell's lines, sends pushes and emails, counts and cleans up. Serves only its health check |
+| `worker` | Writes the bell's lines, sends pushes and emails, counts, cleans up and removes customers. Serves only its health check |
 | `admin` | Serves [the owner's page](#the-owners-page), and nothing of `/v1` but the health check |
 | `all` | All three in one process, for development and tests |
 
@@ -109,6 +109,9 @@ Everything here is done on the owner's page, by someone with the role
 6. **Edit** the app and choose the account under *Push* and *Email*. *Off*
    means that nothing is sent there.
 
+A mail server must be on the internet: see
+[a mail server's address](#a-mail-servers-address).
+
 Any order works. But events that have waited go out as soon as an account is
 chosen. If phones shouldn't ring for old news, choose the push account about ten
 minutes after the app's start. News nobody has read can still be in the daily
@@ -117,12 +120,111 @@ email.
 Without accounts an app still has its bell. notify never sends with another
 customer's account instead.
 
+## A customer's people
+
+A customer can look after its own part of the page. Its people see only their
+own organization. There are three kinds of people:
+
+| May | notify's team (`notify:admin`) | *Can change settings* | *Can only look* |
+|---|---|---|---|
+| See apps, accounts, their states, people and history | Every customer | Their own | Their own |
+| See how a mail account logs in: server, port, user, sender | Yes | Yes | No |
+| Add, test, change and remove accounts, and choose which one each app sends with | Yes | Yes | No |
+| Change what a person can do, and remove them | Yes | Yes, but one who can change settings has to stay | No |
+| Add customers, apps and people | Yes | No | No |
+| Rename, pause and remove a customer, change an app's machine user | Yes | No | No |
+
+In the history a customer's people read "notify's team" for us, without a name
+or address.
+
+### Give someone access
+
+1. **We give their login the role** `notify:member` in notify's project in
+   Zitadel. On the platform:
+
+   ```sh
+   quarantine user grant eva@example.com notify notify:member
+   ```
+
+   Their address has to be confirmed. The role alone shows nothing.
+2. **They sign in once.** The page says *You are not on any customer's list*
+   and shows their id, with a *Copy* button. They send us the id.
+3. **We add them.** Open the customer, press *Add* next to *People*, enter the
+   id as *Their Zitadel user id*, choose *Can change settings* or *Can only
+   look*, and press *Add*.
+
+Their page opens by itself within half a minute. A person can be on several
+customers' lists, and do something else on each.
+
+The page shows a person by their address once they have visited after being
+added. Until then it shows their id and *Not signed in yet*.
+
+### Take access away
+
+Under *People*, press *Edit* next to them, then *Remove*. It counts at their
+next request. Then take the role away, unless they are on another list:
+
+```sh
+quarantine user revoke eva@example.com notify notify:member
+```
+
+## Removing a customer
+
+Only notify's team can do it. Open the customer, press *Remove this customer*,
+enter its name and press *Remove for good*. **It can't be undone.**
+
+**At once**
+
+- notify refuses what its apps send, and what their people ask for. Open
+  streams end within seconds.
+- No push or email goes out for it any more, also none that was waiting.
+- Its people no longer see it on the page, and nobody can change it.
+- Unsubscribe links of old emails still say that they worked.
+
+**Then the worker deletes** its apps, accounts with their passwords and tokens,
+people, notifications, phones, addresses, preferences, waiting jobs, numbers
+and history, in small steps. A worker that is stopped goes on later. The list
+of customers says *Being removed* until it is done. If it isn't done after
+three hours, the worker logs an error every hour.
+
+**What stays**
+
+- One line in the history that says who removed it, for a year. Only notify's
+  team sees it.
+- The names of its apps. No app can use one again.
+- Backups made before, until they expire.
+
+## A mail server's address
+
+A mail server has to have a public address. Otherwise a customer could use
+*Send me a test* to look around inside our network. notify looks the name up
+before each connection and connects to exactly the address it checked. The page
+also refuses to save a private one for a customer's people.
+
+One exception, for a mail server of our own: a server with a private address at
+the moment notify's team saves it is allowed to have one. Accounts saved before
+0.7.0 are allowed too, until notify's team saves them again.
+
+## Coming from 0.6.0
+
+Start 0.7.0. It updates the database by itself, and nothing is lost. For a
+customer's people the role `notify:member` is needed in Zitadel.
+
+Going back to 0.6.0 works on the same database, and only the owner can open its
+page then. But 0.6.0 doesn't know about:
+
+- removals: a customer that is being removed would send again, and nothing goes
+  on deleting it;
+- the names of removed apps: it lets one be used again;
+- the check for public addresses: it connects to any server, also to one that a
+  customer's people saved and that turned private since.
+
 ## Coming from 0.5.0
 
-0.6.0 can't take over a database that 0.5.0 has used. Every app now needs a
+0.6.0 and newer can't take over a database that 0.5.0 has used. Every app now needs a
 customer, and the job queues have new settings that an existing one doesn't get.
 So notify doesn't start on it: it says why and changes nothing, and 0.5.0 still
-runs on that database. For 0.6.0 it has to be emptied:
+runs on that database. It has to be emptied first:
 
 1. Stop all of notify's containers.
 2. Empty its database. Run this in it as an administrator, with notify's own
@@ -134,7 +236,7 @@ runs on that database. For 0.6.0 it has to be emptied:
    create schema public authorization "<notify's user>";
    ```
 
-3. Start 0.6.0, with [the variables](#running-it) the worker needs now. Remove
+3. Start the new version, with [the variables](#running-it) the worker needs now. Remove
    `NOTIFY_PUBLISHERS`, `NOTIFY_EXPO_ACCESS_TOKEN` and the `NOTIFY_SMTP_*` ones:
    nobody reads them, and another value than `none` in `NOTIFY_SMTP_SECURITY`
    stops notify.
@@ -155,8 +257,11 @@ out by itself, within about ten minutes. An app that calls the API directly must
 
 *Customers* lists the organizations that use notify. What is broken is on top,
 with a button that leads to the repair. A customer's page has its accounts, its
-apps and its history. There you can also *pause sending*: pushes and emails
-stop, and the bell goes on. *History* says who changed what.
+apps, its people and its history. There you can also *pause sending*: pushes and
+emails stop, and the bell goes on. *History* says who changed what.
+
+[A customer's people](#a-customers-people) open the same page and see only their
+own organization.
 
 - A change counts from the next email or push on, without a restart.
 - Mail passwords and tokens are encrypted in the database, and the page never
@@ -182,11 +287,13 @@ of `ROLE=admin`, and give no other way in from outside. The proxy must:
 `/v1/unsubscribe` on the same address must go to `ROLE=api` instead, without a
 login: people open it from an email.
 
-In Zitadel, the people who may use the page need the role `notify:admin` in
-notify's project. The ID token must hold their roles, and their confirmed
-email address for *Send me a test*, which goes only there. Taking the role
-away counts once the person's ID token runs out or they sign in again, so let
-ID tokens live 12 hours at most.
+In Zitadel, the people who may use the page need a role in notify's project:
+`notify:admin` for notify's team, `notify:member` for a customer's people. The
+proxy has to let both in. The ID token must hold their roles, and their
+confirmed email address: *Send me a test* goes only there, and it is how a
+customer's page names its people. Taking a role away counts once the person's ID
+token runs out or they sign in again, so let ID tokens live 12 hours at most.
+Taking someone off a customer's list counts at their next request.
 
 notify checks the token itself on every request, with Zitadel's public keys,
 so `ROLE=admin` must be able to reach `OIDC_ISSUER`. It ignores headers that
@@ -285,7 +392,7 @@ the app's next event works.
   right back end sends its own.
 - When an account is removed, notify no longer asks what became of the pushes
   it sent.
-- Apps can't be removed or renamed yet, and customers can't be removed.
+- An app can't be renamed, and is only removed with its customer.
 
 What comes later is in the [roadmap](docs/ROADMAP.md#customers).
 

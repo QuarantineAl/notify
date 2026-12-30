@@ -459,6 +459,21 @@ describe('removing a customer, without a worker', () => {
     ]);
   });
 
+  it('what was refused goes too of someone who was taken off the list and never changed anything', async () => {
+    await to.fill(gone);
+    const former = String(Math.floor(Math.random() * 1e15));
+    // We added them, they were refused something, and they are on no list now.
+    await to.rows(
+      `insert into admin_log (admin_id, admin_email, by_team, action, object, customer_id, subject, result, request_id)
+       values ('1', 'owner@team.test', true, 'added', 'person', $2, $1, 'ok', 'r'),
+              ($1, 'former@people.test', false, 'refused', 'request', null, 'PATCH /customers/:id', 'refused', 'r')`,
+      [former, gone.id],
+    );
+    await to.askRemoval(gone);
+    await removeAll(gone.id);
+    expect(await to.rows('select 1 from admin_log where admin_id = $1', [former])).toEqual([]);
+  });
+
   it('what was refused stays for someone who did something for another customer', async () => {
     await to.fill(gone);
     const left = String(Math.floor(Math.random() * 1e15));

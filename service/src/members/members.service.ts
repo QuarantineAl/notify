@@ -73,7 +73,7 @@ export class MembersService {
   // Only our own login can be told apart here: adding another one of our own
   // people is up to us.
   async add({ db, id: customerId }: HeldCustomer, by: By, { id, role }: PostPerson): Promise<void> {
-    if (id === by.admin.id) throw invalidId('own-login', 'You see every customer already');
+    if (id === by.admin.id) throw invalidId('own-login', 'This is your own id. You see every customer already');
     const added = await db
       .insert(members)
       .values({ customerId, userId: id, role })
@@ -114,7 +114,11 @@ export class MembersService {
     if (admin.isOwner || role !== 'manager') return;
     const managers = and(eq(members.customerId, customerId), eq(members.role, 'manager'));
     if ((await db.$count(members, managers)) > 1) return;
-    throw new NotifyError('invalid', 'last-manager', 'This is the only manager. Make someone else one first');
+    throw new NotifyError(
+      'invalid',
+      'last-manager',
+      'Nobody else can change settings here. Let someone else do that first',
+    );
   }
 
   private async record(

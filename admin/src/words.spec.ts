@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FAILURES } from '../../service/src/common/failures.js';
-import type { AccountView, CustomerView, HistoryEntry } from '../../service/src/admin/admin.contract.js';
+import { failureMeaning } from '../../service/src/common/failures.js';
+import type { AccountView, CustomerView, HistoryEntry, MeView } from '../../service/src/admin/admin.contract.js';
 import type { Customers } from './api.js';
 import {
   accountDetail,
+  accountTrouble,
   ago,
   channelState,
   failureText,
@@ -46,6 +47,13 @@ const bistro = (accounts: AccountView[]): CustomerView => ({
   accounts,
   people: [],
 });
+const owner: MeView = { id: '1', email: null, owner: true, customers: [] };
+const member = (role: 'manager' | 'viewer'): MeView => ({
+  id: '301',
+  email: null,
+  owner: false,
+  customers: [{ id: 'customer-1', name: 'Bistro Group', role }],
+});
 const expo = { provider: 'expo', channel: 'push', name: 'Expo', smtp: null } as const;
 
 describe('the worker', () => {
@@ -62,11 +70,11 @@ describe('a failure', () => {
   it("doesn't say the day of a failure of today", () => {
     const since = new Date();
     const failure = { code: 'mail-refused', since: since.toISOString() };
-    expect(failureText(failure)).toBe(`Since ${time(since)}. ${FAILURES['mail-refused']!.meaning}`);
+    expect(failureText(failure, 'viewer')).toBe(`Since ${time(since)}. ${failureMeaning('mail-refused', 'viewer')}`);
   });
 
   it('has a sentence for a code it does not know', () => {
-    expect(failureText({ code: 'Strange', since: minutesAgo(30) })).toContain('does not know this code');
+    expect(failureText({ code: 'Strange', since: minutesAgo(30) }, 'team')).toContain('does not know this code');
   });
 });
 
@@ -81,7 +89,7 @@ describe('what is broken', () => {
     ['unreadable settings', account({ state: 'unreadable', smtp: null }), 'Enter everything again'],
     ['an unreadable token', account({ ...expo, state: 'unreadable' }), 'Enter a new token'],
   ])('offers what helps against %s', (_what, broken, action) => {
-    expect(troublesOf(view(minutesAgo(1), [bistro([account(), broken])]))).toEqual([
+    expect(troublesOf(view(minutesAgo(1), [bistro([account(), broken])]), owner)).toEqual([
       expect.objectContaining({
         repair: { action, customerId: 'customer-1', accountId: 'account-1', whose: `${broken.name} of Bistro Group` },
       }),
@@ -97,19 +105,48 @@ describe('what is broken', () => {
       bell: { state: 'failing', failure } as const,
       accounts: { push: null, email: null },
     };
-    expect(troublesOf(view(minutesAgo(1), [{ ...bistro([]), apps: [app] }]))).toMatchObject([
+    expect(troublesOf(view(minutesAgo(1), [{ ...bistro([]), apps: [app] }]), owner)).toMatchObject([
       { title: 'The bell of menuqr is failing for Bistro Group', repair: null },
     ]);
   });
 
   it('is only the worker when that is gone: the rest is old', () => {
-    expect(troublesOf(view(minutesAgo(12), [bistro([failing('mail-refused')])]))).toMatchObject([
+    expect(troublesOf(view(minutesAgo(12), [bistro([failing('mail-refused')])]), owner)).toMatchObject([
       { title: 'The worker does not answer', repair: null },
     ]);
   });
 
+  it('sends nobody but our own people to the log', () => {
+    expect(troublesOf(view(minutesAgo(12)), member('manager'))).toEqual([
+      {
+        title: 'notify has stopped sending',
+        text: "It stopped 12 min ago. Nothing is sent until it runs again. Tell notify's team.",
+        repair: null,
+      },
+    ]);
+  });
+
+  it('says to each reader what they can do about it', () => {
+    const broken = view(minutesAgo(1), [bistro([failing('mail-login-refused')])]);
+    expect(troublesOf(broken, member('manager'))[0]!.text).toContain('Enter them again.');
+    expect(troublesOf(broken, member('viewer'))[0]!.text).toContain(
+      'Someone who can change settings has to enter them again.',
+    );
+  });
+
+  it('tells damaged settings from a damaged secret, except to who never sees the settings', () => {
+    const damaged = account({ state: 'unreadable', smtp: null });
+    expect(accountTrouble(damaged, 'manager')).toBe("What is saved can't be read. Enter everything again.");
+    expect(accountTrouble(damaged, 'viewer')).toBe(failureMeaning('unreadable', 'viewer'));
+  });
+
   it('is nothing before a worker ever ran', () => {
-    expect(troublesOf(view(null, [bistro([failing('mail-refused')])]))).toEqual([]);
+    expect(troublesOf(view(null, [bistro([failing('mail-refused')])]), owner)).toEqual([]);
+  });
+
+  it('is nothing of a customer that is being removed', () => {
+    const removing = { ...bistro([failing('mail-refused')]), removing: true };
+    expect(troublesOf(view(minutesAgo(1), [removing]), owner)).toEqual([]);
   });
 });
 
@@ -132,16 +169,18 @@ describe('the line of an account', () => {
   it('says where, for which apps and how it goes', () => {
     const at = new Date();
     const used = account({ usedBy: ['bookings', 'menuqr'], lastSuccessAt: at.toISOString() });
-    expect(accountDetail(used, 'seen')).toBe(
+    expect(accountDetail(used, 'seen', 'team')).toBe(
       `smtp.bistro.example, used by bookings and menuqr. Last sent today at ${time(at)}.`,
     );
-    expect(accountDetail(account({ ...expo, state: 'untested' }), 'seen')).toBe(
+    expect(accountDetail(account({ ...expo, state: 'untested' }), 'seen', 'team')).toBe(
       'No app uses it. Nothing was sent or tested since it was saved.',
     );
   });
 
   it('leaves out how it goes while no worker has said so', () => {
-    expect(accountDetail(account({ state: 'untested' }), 'never seen')).toBe('smtp.bistro.example, no app uses it.');
+    expect(accountDetail(account({ state: 'untested' }), 'never seen', 'team')).toBe(
+      'smtp.bistro.example, no app uses it.',
+    );
   });
 });
 
@@ -165,6 +204,10 @@ describe('the history', () => {
         fields: ['host', 'user', 'accessToken'],
       },
     ],
+    ['Gave Bistro access', { action: 'added', object: 'person' }],
+    ['Changed what Bistro can do', { action: 'changed', object: 'person', fields: ['role'] }],
+    ['Took access from Bistro', { action: 'removed', object: 'person' }],
+    ['Removed the customer Bistro', { action: 'removed', object: 'customer' }],
     ['Refused PATCH /customers/:id', { action: 'refused', object: 'request', subject: 'PATCH /customers/:id' }],
     // One from a later version, or from before the customers.
     ['exported key', { action: 'exported', object: 'key', subject: null }],

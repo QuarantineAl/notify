@@ -139,14 +139,19 @@ export class Removal {
 
 // A refused request is of no customer, but has the address of who asked. So
 // those of the customer's people go too, unless they are on another
-// customer's list or in its history. Its people: those on its list, and who
-// else did something for it.
+// customer's list or in its history. Its people: those on its list, who else
+// did something for it, and who we added to it and took off again.
 function refusedToItsPeople(db: Db, customerId: string): SQL | undefined {
   const onItsList = db.select({ id: members.userId }).from(members).where(eq(members.customerId, customerId));
   const inItsHistory = db
     .select({ id: sql<string>`log.admin_id` })
     .from(sql`${adminLog} log`)
     .where(sql`log.customer_id = ${customerId} and not log.by_team`);
+  // The subject of such a line is their id.
+  const addedToIt = db
+    .select({ id: sql<string>`log.subject` })
+    .from(sql`${adminLog} log`)
+    .where(sql`log.customer_id = ${customerId} and log.action = 'added' and log.object = 'person'`);
   const ofOthers = db
     .select({ id: members.userId })
     .from(members)
@@ -159,7 +164,7 @@ function refusedToItsPeople(db: Db, customerId: string): SQL | undefined {
     isNull(adminLog.customerId),
     eq(adminLog.action, 'refused'),
     eq(adminLog.byTeam, false),
-    inArray(adminLog.adminId, onItsList.union(inItsHistory)),
+    inArray(adminLog.adminId, onItsList.union(inItsHistory).union(addedToIt)),
     notInArray(adminLog.adminId, ofOthers.union(inOtherHistory)),
   );
 }

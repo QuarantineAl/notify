@@ -9,7 +9,7 @@ interface Control {
 interface FieldProps {
   label: string;
   hint?: ReactNode;
-  error?: string;
+  error?: ReactNode;
   // The input or select, with what ties it to its label and messages.
   children: (control: Control) => ReactNode;
 }

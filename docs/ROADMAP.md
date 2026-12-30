@@ -120,11 +120,15 @@ people. The [design](plans/2026-12-30-customers-design.md) was approved on
 | [x] CU-1 | notify | Customers, their apps and accounts, and the owner's Customers page ([plan](plans/2026-12-30-customers-part-1.md)). QuarantineAl/notify#31, #32 and #33, released in 0.6.0, 2026-12-30 | A-1 |
 | [x] CU-2 | platform | The new variables of the worker, the old ones gone, the guide. QuarantineAl/platform#112, released in v1.26.0, 2026-12-30 | CU-1 |
 | [x] CU-3 | platform-quarantine | 0.6.0 on dev, with [an empty database](../README.md#coming-from-050); **Owner** set up the customer, its app and accounts. QuarantineAl/platform-quarantine#263; bell and push seen on a real phone, 2026-12-30 | CU-2, A-3 |
-| [ ] CU-4 | notify, platform | ([plan](plans/2026-12-30-customers-part-2.md)) People of a customer, as manager or viewer, who see only their own; the role `notify:member`; removing a customer. With it the check that a customer's mail server has a public address | CU-3 |
+| [ ] CU-4 | notify, platform | ([plan](plans/2026-12-30-customers-part-2.md)) People of a customer, as manager or viewer, who see only their own; the role `notify:member`; removing a customer. With it the check that a customer's mail server has a public address. Built as version 0.7.0, not on dev yet | CU-3 |
 | [ ] CU-5 | notify, platform | The dashboard with filters, failed events with retry, Find a person, `/health/channels` and the Uptime Kuma check | CU-4 |
 | [ ] CU-6 | notify | SMS, and single emails to people without an account | Q-3 |
 | [ ] CU-7 | notify | Pushes without Expo, straight to Google and Apple through Firebase. Before CU-6 if an app needs it first | Q-3 |
 | [ ] CU-8 | notify, platform | Limits and plans; apps on other servers. Each when needed, with a design of its own | Q-3 |
+
+In a release after 0.7.0, once nobody goes back to 0.6.0, drop the defaults of
+`admin_log.by_team` and `accounts.private_allowed`. They are only there for
+0.6.0.
 
 Production (Q-3) comes after CU-5, and never before CU-1: 0.6.0 needs an empty
 database.

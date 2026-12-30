@@ -14,7 +14,7 @@ export class Refusals {
 
   async notAllowed(request: AuthedRequest): Promise<NotifyError> {
     await this.record(request, 'not-allowed');
-    return new NotifyError('forbidden', 'not-allowed', 'Your role does not allow this');
+    return new NotifyError('forbidden', 'not-allowed', 'You may not do this here');
   }
 
   // A customer of others, or none at all.

@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
-import type { AccountProvider, AccountView } from '../../../service/src/admin/admin.contract.js';
-import { failureMeaning } from '../../../service/src/common/failures.js';
+import type { AccountProvider, AccountView, MeView } from '../../../service/src/admin/admin.contract.js';
+import { failureMeaning, type Reader } from '../../../service/src/common/failures.js';
 import { pathOf } from '../address.js';
 import { api } from '../api.js';
 import { Button } from '../components/button.js';
@@ -12,7 +12,7 @@ import { Notice } from '../components/notice.js';
 import { PageTitle } from '../components/page-title.js';
 import { State } from '../components/state.js';
 import { type Result, useForm } from '../use-form.js';
-import { accountTrouble, capital, inWords, time, useOf, type Worker } from '../words.js';
+import { accountTrouble, capital, inWords, noTestResult, time, useOf, type Worker } from '../words.js';
 import {
   type AccountValues,
   changedAccount,
@@ -33,7 +33,7 @@ const PROVIDERS = {
     Fields: SmtpFields,
     test: 'Send me a test',
     testing: 'Sending…',
-    waiting: 'notify-worker sends the test. This can take up to a minute.',
+    waiting: 'notify sends the test. This can take up to a minute.',
   },
   expo: {
     name: 'Expo',
@@ -42,7 +42,7 @@ const PROVIDERS = {
     Fields: ExpoFields,
     test: 'Check it',
     testing: 'Checking…',
-    waiting: 'notify-worker asks Expo. This can take up to a minute.',
+    waiting: 'notify asks Expo. This can take up to a minute.',
   },
 };
 
@@ -51,7 +51,8 @@ interface AccountFormProps {
   // Null: a new one.
   account: AccountView | null;
   worker: Worker;
-  myAddress: string | null | undefined;
+  me: MeView;
+  reader: Reader;
   heading: RefObject<HTMLHeadingElement | null>;
   reload: () => Promise<void>;
   onAdded: (accountId: string) => void;
@@ -60,7 +61,7 @@ interface AccountFormProps {
 
 // What a customer sends with: save, test, remove.
 export function AccountForm(props: AccountFormProps) {
-  const { customerId, account, worker, myAddress, heading, reload, onAdded, onRemoved } = props;
+  const { customerId, account, worker, me, reader, heading, reload, onAdded, onRemoved } = props;
   const [chosen, setChosen] = useState<AccountProvider>('smtp');
   const provider = account?.provider ?? chosen;
   const words = PROVIDERS[provider];
@@ -105,13 +106,10 @@ export function AccountForm(props: AccountFormProps) {
       const at = new Date();
       await reload();
       if (outcome === 'no-answer') {
-        return {
-          kind: 'bad',
-          text: "The worker does not answer. The test may still arrive. If it doesn't, look in notify-worker's log.",
-        };
+        return { kind: 'bad', text: noTestResult(reader) };
       }
-      if (outcome.code !== null) return { kind: 'bad', text: failureMeaning(outcome.code) };
-      const mail = `The test email was sent to ${myAddress ?? 'your address'} at ${time(at)}.`;
+      if (outcome.code !== null) return { kind: 'bad', text: failureMeaning(outcome.code, reader) };
+      const mail = `The test email was sent to ${me.email ?? 'your address'} at ${time(at)}.`;
       return { kind: 'good', text: provider === 'smtp' ? mail : 'Expo accepts the token.' };
     });
 
@@ -132,8 +130,8 @@ export function AccountForm(props: AccountFormProps) {
   };
 
   const isOther = (mine: typeof doing) => doing !== null && doing !== mine;
-  const noTest = account && whyNoTest(account, isChanged, myAddress);
-  const trouble = account && worker !== 'never seen' ? accountTrouble(account) : null;
+  const noTest = account && whyNoTest(account, isChanged, me.email);
+  const trouble = account && worker !== 'never seen' ? accountTrouble(account, reader) : null;
   const title = account?.name ?? 'Add an account';
 
   return (
@@ -226,7 +224,7 @@ export function AccountForm(props: AccountFormProps) {
   );
 }
 
-function whyNoTest({ provider, state }: AccountView, isChanged: boolean, myAddress: string | null | undefined) {
+function whyNoTest({ provider, state }: AccountView, isChanged: boolean, myAddress: string | null) {
   if (isChanged) return 'Save first: a test uses what is saved.';
   if (state === 'unreadable') return "There is no test while the saved secret can't be opened.";
   if (provider === 'smtp' && myAddress === null) {

@@ -45,7 +45,10 @@ export class ChannelTests {
       await this.customers.requireUnremoved(customerId, db);
       const account = await this.accounts.find(customerId, accountId, db);
       if (!account) throw noSuchAccount();
-      if (account.state === 'unreadable') throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable'));
+      if (account.state === 'unreadable') {
+        const reader = admin.isOwner ? 'team' : 'manager';
+        throw new NotifyError('invalid', 'unreadable', failureMeaning('unreadable', reader));
+      }
       if (account.channel === 'email' && !admin.email) {
         throw new NotifyError('invalid', 'no-confirmed-address', 'Your login has no confirmed email address');
       }

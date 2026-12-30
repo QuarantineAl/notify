@@ -1,7 +1,8 @@
 # notify for several customers: design
 
-Status: **approved by the owner on 2026-12-30.** Part 1 is built, for 0.6.0
-([its plan](2026-12-30-customers-part-1.md)). Where building it changed
+Status: **approved by the owner on 2026-12-30.** Parts 1 and 2 are built, for
+0.6.0 ([plan](2026-12-30-customers-part-1.md)) and 0.7.0
+([plan](2026-12-30-customers-part-2.md)). Where building them changed
 something, this text says what was built.
 
 It changes two decisions of the
@@ -84,10 +85,11 @@ number tiles and the table that becomes cards on a phone.
 |---|---|---|---|
 | See numbers, states, failed events | All customers | Own | Own |
 | Find a person, retry, discard | All | Own | No |
+| See how a mail account logs in | All | Own | No |
 | Change and test accounts, choose which app uses which | All | Own | No |
-| Remove the customer's people, change their role | All | Own, not the last manager | No |
+| Remove the customer's people, change their role | All | Own, one manager has to stay | No |
 | Add people | Yes | No, they ask us | No |
-| Add customers and apps, pause a customer | Yes | No | No |
+| Add customers and apps, rename, pause or remove a customer, change an app's machine user | Yes | No | No |
 
 - The owner's role stays `notify:admin` in Zitadel.
 - A customer's people get the new Zitadel role `notify:member`. **Alone it
@@ -102,6 +104,10 @@ number tiles and the table that becomes cards on a phone.
   person can belong to several customers and then has the customer filter too.
 - Taking someone off the list works at their next request, not at their next
   login.
+- Someone with the role who is on no list sees their own id, to send to us.
+- A person's address shows on a customer's page only after they visited it
+  themselves, also when another customer's page has it. Otherwise adding an id
+  would tell an address. Our own people show none.
 - The builder checks first that a person from another Zitadel organization can
   get the role. If not, that is the first thing to solve, in the platform.
 
@@ -120,7 +126,10 @@ can share a mail server and a third can have its own.
   enter a private one (INSEC-06, confirmed 2026-12-30). That stays, for the
   owner only: otherwise a customer could use *Send me a test* to look around
   inside our network. The worker looks the name up, checks the address, and
-  connects to exactly that one.
+  connects to exactly that one. Each account keeps whether it may be private:
+  yes when its server has a private address as the owner saves it. Accounts from
+  before stay allowed until the owner saves them again. Of IPv6 only
+  `2000::/3`, and addresses that hold an IPv4 one, can be public.
 - The variables `NOTIFY_SMTP_*` and `NOTIFY_EXPO_ACCESS_TOKEN` go away. The
   page becomes the only place. One place is simpler, and variables can't
   belong to a customer. Only `NOTIFY_SMTP_SECURITY=none` stays, for a fake mail
@@ -198,7 +207,8 @@ New tables:
 | Table | Holds |
 |---|---|
 | `customers` | id, name, paused since |
-| `members` | customer, Zitadel id, the address from the last login, `manager` or `viewer` |
+| `members` | customer, Zitadel id, the address from the last visit and when that was, `manager` or `viewer` |
+| `retired_apps` | The names of removed apps |
 | `accounts` | id, customer, channel, provider, name, the provider's settings, the encrypted secret and its key's mark, when it was changed |
 | `app_accounts` | app, channel, account |
 | `account_status` | How each account is doing |
@@ -212,7 +222,9 @@ Changed:
 - `POST /v1/events` answers 503 `no-types-yet` while an app has sent no types,
   in place of 422 `unknown-type`. An app is now added before it sends them, and
   a client gives up for good after a 422: its waiting events would be lost.
-- `admin_log` gets the customer.
+- `admin_log` gets the customer, and whether notify's team did it.
+- `accounts` gets `private_allowed`, and `customers` since when it is being
+  removed.
 - `deliveries` gets the account it went out with. After an app changes its
   account, the old one's results are still asked for with the old token.
 - `mail_settings` and `push_settings` go.
@@ -239,15 +251,21 @@ with zod, and nothing is saved or read without that check.
 - The guard turns the login into a **scope**: "all customers" or a list of
   customer ids. It comes from the token and `members`, never from the request.
   A filter in the request can only narrow it.
-- The page's code can't reach the tables directly. It gets them through one
-  class that takes the scope and adds it to every query, and a lint rule
-  forbids the direct way in those folders. So forgetting the filter doesn't
-  compile or doesn't pass CI, instead of leaking.
-- Failed events and test results aren't in our tables but in pg-boss's jobs. The
-  same class reads, retries and discards those too. Each job names its customer
-  and account, and the worker checks them again.
+- Every route of the page says what it needs, and one that doesn't is refused.
+  The guard checks the customer in the address before any of our code runs.
+  Services get a customer id that only this check gives out, and lists take the
+  scope. A lint rule keeps queries out of the controllers. The design first
+  wanted one class that every query goes through, but each table belongs to one
+  module (ADR 0002), and that class would read them all. Why and how:
+  [ADR 0009](../../.ai/project/decisions/0009-the-guard-keeps-customers-apart.md).
+- Failed events and test results aren't in our tables but in pg-boss's jobs.
+  Each job names its customer and account, and the worker checks them again.
+  A test's result is read only under its own customer and by who asked for it.
+  Failed events are not on the page yet (part 3).
 - Something of another customer answers 404, like something that doesn't
-  exist. The refusal goes in the history (AUTHZ-09).
+  exist. The refusal goes in the history (AUTHZ-09): only the route, without a
+  customer, so only the owner sees it, at most 10 an hour for each login. Someone
+  on no list is only in the log.
 - One test fills two customers with marked values and calls **every** route of
   the page as each of them, also with the other's job ids. A new route without
   an entry in that test fails.
@@ -328,6 +346,11 @@ restart. One line stays in the history. Backups keep the data until they
 expire, and the agreement must say how long that is. Removing comes with
 part 2.
 
+What it leaves, besides that line (kept a year) and the backups, is the names of
+its apps. It also deletes the refused requests in the history of people who were
+only its own, since those carry their address. The worker logs an error when a
+removal isn't done after three hours.
+
 ### Alerts
 
 Uptime Kuma tells us when the worker, the bell or a queue has a problem. One
@@ -337,8 +360,8 @@ real fault. It shows on the dashboard, for us and for them.
 ### Also to do
 
 - ADRs for: customers inside one notify; no customer column in the app's own
-  tables; the class that adds the scope (an exception to ADR 0002); the page as
-  the only place for accounts (replaces that part of ADR 0005).
+  tables; how customers are kept apart (0009); the page as the only place for
+  accounts (replaces that part of ADR 0005).
 - In the platform, with part 1: `NOTIFY_PUBLISHERS` and the other variables out
   of the compose file and the guide. With part 2: the role `notify:member`.
   Before that it would let people past the login to a page that refuses them.

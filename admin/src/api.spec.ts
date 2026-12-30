@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { access, api, ApiError } from './api.js';
+import { access, api, ApiError, rightsInDoubt } from './api.js';
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -49,6 +49,10 @@ describe('api', () => {
     expect(await api.addAccount('c', account)).toEqual({ id: 'new-1' });
     await api.changeAccount('c', 'a', account);
     await api.removeAccount('c', 'a');
+    await api.addPerson('c', { id: '301', role: 'viewer' });
+    await api.changePerson('c', '301', { role: 'manager' });
+    await api.removePerson('c', '301');
+    await api.removeCustomer('c', 'Bistro');
     await api.history({ customer: 'c', before: 7 });
     expect(fetched.mock.calls.map(([path, options]) => [options!.method, path, options!.body])).toEqual([
       ['POST', '/admin/api/customers', '{"name":"Bistro"}'],
@@ -58,8 +62,18 @@ describe('api', () => {
       ['POST', '/admin/api/customers/c/accounts', JSON.stringify(account)],
       ['PUT', '/admin/api/customers/c/accounts/a', JSON.stringify(account)],
       ['DELETE', '/admin/api/customers/c/accounts/a', undefined],
+      ['POST', '/admin/api/customers/c/people', '{"id":"301","role":"viewer"}'],
+      ['PATCH', '/admin/api/customers/c/people/301', '{"role":"manager"}'],
+      ['DELETE', '/admin/api/customers/c/people/301', undefined],
+      ['POST', '/admin/api/customers/c/removal', '{"name":"Bistro"}'],
       ['GET', '/admin/api/history?customer=c&before=7', undefined],
     ]);
+  });
+
+  it.each([202, 204])('takes a %i without a body as done', async (status) => {
+    fetched.mockResolvedValue(new Response(null, { status }));
+    await api.removeCustomer('c', 'Bistro');
+    expect(access.get()).toBe('ok');
   });
 
   it("gives the time of the server's answer, not the device's", async () => {
@@ -114,12 +128,47 @@ describe('api', () => {
   });
 
   it.each([
+    [403, 'not-allowed', 1],
+    [403, 'role-needed', 1],
+    [404, 'not-found', 1],
+    [422, 'last-manager', 0],
+    [500, 'internal-error', 0],
+  ])('a %i %s puts in doubt what this login may do: %i', async (status, code, times) => {
+    const doubted = vi.fn<() => void>();
+    const stop = rightsInDoubt.subscribe(doubted);
+    fetched.mockImplementation(async () => json(status, { code, message: 'No' }));
+    await problem(api.changeCustomer('c', { paused: true }));
+    expect(doubted).toHaveBeenCalledTimes(times);
+    // Its own answer is the newest there is: asking again would never end.
+    await problem(api.me());
+    expect(doubted).toHaveBeenCalledTimes(times);
+    stop();
+  });
+
+  it.each([
     ['an error of the service', () => json(500, { code: 'internal-error', message: 'Something went wrong' })],
     ['a proxy without the service', () => html(502)],
   ])('has a plain message for %s', async (_what, answer) => {
     fetched.mockResolvedValue(answer());
-    expect(await problem(api.me())).toMatchObject({ kind: 'failed', message: expect.stringContaining('notify-admin') });
+    expect(await problem(api.me())).toMatchObject({
+      kind: 'failed',
+      message: expect.stringContaining("tell notify's team"),
+    });
     expect(access.get()).toBe('ok');
+  });
+
+  it('sends the owner to the log of the page, and nobody else', async () => {
+    const text = async () => (await problem(api.changeCustomer('c', { paused: true }))).message;
+    const answers = (owner: boolean) =>
+      fetched.mockImplementation(async (path) =>
+        (path as string).endsWith('/me') ? json(200, { owner }) : json(500, { code: 'internal-error' }),
+      );
+    answers(true);
+    await api.me();
+    expect(await text()).toBe("notify could not answer. Try again. If it stays like this, look in notify-admin's log.");
+    answers(false);
+    await api.me();
+    expect(await text()).toBe("notify could not answer. Try again. If it stays like this, tell notify's team.");
   });
 
   it('has a plain message without a connection', async () => {
@@ -138,7 +187,7 @@ describe('api', () => {
 
   it('gives up on a slow answer', async () => {
     fetched.mockImplementation(silence);
-    expect(await problem(api.me(undefined, 20))).toMatchObject({
+    expect(await problem(api.me(undefined, { timeoutMs: 20 }))).toMatchObject({
       kind: 'too-slow',
       message: expect.stringContaining('too long'),
     });

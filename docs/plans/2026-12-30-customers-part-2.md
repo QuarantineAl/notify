@@ -1,7 +1,5 @@
 # notify for several customers, part 2: people of a customer
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** a customer's people sign in to notify's page as manager or viewer and see only their own organization, and the owner can remove a customer with everything that belongs to it.
 
 **Architecture:** Zitadel says who someone is (`notify:admin` or `notify:member`), and the new table `members` says which customers they belong to and as what. The guard turns that into a scope and checks every route against it, before any of our code runs. A job removes a customer in small steps.
@@ -134,17 +132,17 @@ A customer that is being removed is unknown to everyone but the owner, and takes
 - Produces: `MembersService.membershipsOf(userId: string): Promise<{ customerId: string; role: MemberRole }[]>`, `visited(admin: Admin): Promise<void>` (keeps the address and `seen_at` to the hour, called by `GET me`).
 - Every service method that serves the page takes a `CustomerId` or a `Scope` in place of a `string`. What the worker and `/v1` call keeps its string and says in its comment that it isn't for the page.
 
-- [ ] **Step 1: Write the failing tests.** `scope.spec.ts`: `'the owner may do everything'`, `'a manager may see and manage their own customer and nothing else'`, `'a viewer may only see'`, `'no memberships: within() matches no row'`. `page-scope.test.ts` seeds two customers whose every value (names, app names, account names, host, user, from, people, history) contains `ALPHA` or `BETA`, and drives every route from one table `ROUTES: { method, path, body, needs }[]`:
+- [x] **Step 1: Write the failing tests.** `scope.spec.ts`: `'the owner may do everything'`, `'a manager may see and manage their own customer and nothing else'`, `'a viewer may only see'`, `'no memberships: within() matches no row'`. `page-scope.test.ts` seeds two customers whose every value (names, app names, account names, host, user, from, people, history) contains `ALPHA` or `BETA`, and drives every route from one table `ROUTES: { method, path, body, needs }[]`:
   - `'every route of the page is in ROUTES'`: compares it with the routes Nest registered under `/admin/api`, so a new one without an entry fails.
   - For each route, as Alpha's manager and as Alpha's viewer with **Beta's** ids (customer, account, app, person, test): 404 with the same body as for an id that doesn't exist, apart from the request id, and Beta's rows are unchanged.
   - For each route, as Alpha's viewer with Alpha's ids: 403 `not-allowed` where it needs more than `see`; as Alpha's manager: 403 where it needs `own`.
   - `'no answer to Alpha contains BETA'`, over all `GET`s, with and without query parameters.
   - `'someone with notify:member on no list gets an empty list and no history'`, `'without either role: 403 role-needed'`, `'notify:admin wins when someone is a member too'`, `'a person taken off the list is refused at the next request'`, `'a customer sees what the owner did as the team, without id or address'`, `'a refusal is in the history, at most 10 an hour'`.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Schema and migration.** `npm run db:generate -w notify-service -- --name members`. Check it on a database of 0.6.0 with a history: `old-database.test.ts` gets a case that 0.6.0's database is taken over with its rows.
-- [ ] **Step 4: Implement.** `@Allow('admin')` stays for "a login for the page". The guard: verify the token; `notify:admin` gives `Scope.everything`, `notify:member` gives `Scope.of(memberships)`, neither is 403 `role-needed`. Then the route's `@Needs`: none is 403; with `:id` in the path the scope must allow it (`see` missing → 404, more missing → 403 `not-allowed`); without `:id`, `own` needs the owner, and `see` leaves the narrowing to the `Scope` the service takes. The lint rule: no `drizzle-orm` and no `db/` import in `service/src/**/*.controller.ts` and `service/src/admin/`.
-- [ ] **Step 5: Run all tests.** Expected: all pass; tests of `/v1` unchanged.
-- [ ] **Step 6: Commit** `A customer's people see only their own organization`.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Schema and migration.** `npm run db:generate -w notify-service -- --name members`. Check it on a database of 0.6.0 with a history: `old-database.test.ts` gets a case that 0.6.0's database is taken over with its rows.
+- [x] **Step 4: Implement.** `@Allow('admin')` stays for "a login for the page". The guard: verify the token; `notify:admin` gives `Scope.everything`, `notify:member` gives `Scope.of(memberships)`, neither is 403 `role-needed`. Then the route's `@Needs`: none is 403; with `:id` in the path the scope must allow it (`see` missing → 404, more missing → 403 `not-allowed`); without `:id`, `own` needs the owner, and `see` leaves the narrowing to the `Scope` the service takes. The lint rule: no `drizzle-orm` and no `db/` import in `service/src/**/*.controller.ts` and `service/src/admin/`.
+- [x] **Step 5: Run all tests.** Expected: all pass; tests of `/v1` unchanged.
+- [x] **Step 6: Commit** `A customer's people see only their own organization`.
 
 ### Task 2: People of a customer
 
@@ -155,10 +153,10 @@ A customer that is being removed is unknown to everyone but the owner, and takes
 **Interfaces:**
 - Produces: `MembersService.add(by, customerId, { id, role })`, `changeRole(by, customerId, userId, role)`, `remove(by, customerId, userId)`, `listFor(scope: Scope): Promise<(PersonView & { customerId: string })[]>`.
 
-- [ ] **Step 1: Write the failing tests** in `people.test.ts`: `'the owner adds a person, who then sees the customer at the next request'`, `'refuses a person who is there already'`, `'a manager can not add people'`, `'a manager changes a role and removes a person'`, `'a manager can not remove or demote the last manager, also not themselves'`, `'the owner can remove the last manager'`, `'two managers who remove each other at once: one stays'` (two real transactions, one held open), `'a person of two customers sees both, each with its own role'`, `'the address appears after the first visit'`, `'each change is in the history, with the person’s address or id as its subject'`.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement.** Lock the customer's row (`for update`) before counting managers.
-- [ ] **Step 4: Run all tests. Step 5: Commit** `The owner adds people to a customer, and its managers look after them`.
+- [x] **Step 1: Write the failing tests** in `people.test.ts`: `'the owner adds a person, who then sees the customer at the next request'`, `'refuses a person who is there already'`, `'a manager can not add people'`, `'a manager changes a role and removes a person'`, `'a manager can not remove or demote the last manager, also not themselves'`, `'the owner can remove the last manager'`, `'two managers who remove each other at once: one stays'` (two real transactions, one held open), `'a person of two customers sees both, each with its own role'`, `'the address appears after the first visit'`, `'each change is in the history, with the person’s address or id as its subject'`.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement.** Lock the customer's row (`for update`) before counting managers.
+- [x] **Step 4: Run all tests. Step 5: Commit** `The owner adds people to a customer, and its managers look after them`.
 
 ### Task 3: A customer's mail server must be public
 
@@ -172,10 +170,10 @@ A customer that is being removed is unknown to everyone but the owner, and takes
 - `EmailConfig` gains `privateAllowed: boolean`. `accounts` gains `private_allowed` boolean not null: true for the rows of today, and no default afterwards.
 - Failure code `mail-address-private`: the account is down, and the page says what to do.
 
-- [ ] **Step 1: Write the failing tests.** `public-address.spec.ts`: a table of addresses that aren't public: 0.0.0.0, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4, 255.255.255.255, `::`, `::1`, `fc00::/7`, `fe80::/10`, `ff00::/8`, `2001:db8::/32`, and the same IPv4 ones inside `::ffff:`, `64:ff9b::/96`, `2002::/16`; and public ones, among them the first and last address next to each range. `'a name with one public and one private address is refused'`. In the service's tests: `'a manager can not save a mail server with a private address, by number or by name'` (400 `private-address` at `host`), `'the owner can'`, `'a manager who changes only the password keeps the owner’s private server'`, `'a manager who changes its server makes it public only'`, `'a name that turns private after saving is not connected to'` (a fake server that counts connections stays at 0), `'the certificate is checked against the name, not the number'`.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement.** Use Node's `net.BlockList` with IANA's special-purpose registries. `Smtp` looks the name up once, checks it, and gives nodemailer that address as `host` with `tls.servername` set to the name (left out for a number). On saving, a name that can't be looked up is allowed: the worker checks again before each connection. `NOTIFY_SMTP_SECURITY=none` keeps working for the developer's own machine, with the owner's accounts.
-- [ ] **Step 4: Run all tests. Step 5: Commit** `A customer's own mail server must have a public address`.
+- [x] **Step 1: Write the failing tests.** `public-address.spec.ts`: a table of addresses that aren't public: 0.0.0.0, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4, 255.255.255.255, `::`, `::1`, `fc00::/7`, `fe80::/10`, `ff00::/8`, `2001:db8::/32`, and the same IPv4 ones inside `::ffff:`, `64:ff9b::/96`, `2002::/16`; and public ones, among them the first and last address next to each range. `'a name with one public and one private address is refused'`. In the service's tests: `'a manager can not save a mail server with a private address, by number or by name'` (400 `private-address` at `host`), `'the owner can'`, `'a manager who changes only the password keeps the owner’s private server'`, `'a manager who changes its server makes it public only'`, `'a name that turns private after saving is not connected to'` (a fake server that counts connections stays at 0), `'the certificate is checked against the name, not the number'`.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement.** Use Node's `net.BlockList` with IANA's special-purpose registries. `Smtp` looks the name up once, checks it, and gives nodemailer that address as `host` with `tls.servername` set to the name (left out for a number). On saving, a name that can't be looked up is allowed: the worker checks again before each connection. `NOTIFY_SMTP_SECURITY=none` keeps working for the developer's own machine, with the owner's accounts.
+- [x] **Step 4: Run all tests. Step 5: Commit** `A customer's own mail server must have a public address`.
 
 ### Task 4: Removing a customer
 
@@ -191,10 +189,10 @@ A customer that is being removed is unknown to everyone but the owner, and takes
 **Interfaces:**
 - Produces: `CustomersService.askRemoval(by, id: CustomerId, name: string): Promise<void>`; `Removal.step(customerId: string): Promise<boolean>` (true while something is left).
 
-- [ ] **Step 1: Write the failing tests:** `'needs the exact name'`; `'from that moment its apps are refused'` (`/v1/events` 401, `/v1/me/*` 401, an unsubscribe link still says it worked, no push or email goes out, also for jobs that already waited); `'nothing is left in any table or job'`: the test asks the database's catalog for every table with a customer, an app or a job of ours, so that a new table is covered without a change here, and searches each for the marked values; `'the other customer has every row as before'`; `'goes on after the worker was killed halfway'`; `'a job that runs meanwhile can not bring rows back'`; `'one line stays in the history, and only the owner sees it'`; `'its apps’ names can not be used again'` (`app-taken`), `'its name and machine user can'`; `'10,000 notifications go in steps of 1,000, and another customer’s push goes out meanwhile'`.
-- [ ] **Step 2: Run them, see them fail.**
-- [ ] **Step 3: Implement.** The request sets `removing_since`, writes the history line and sends the job, in one transaction. The worker first deletes the customer's waiting jobs in every queue, waits for running ones, then deletes in steps of 1,000 rows per transaction, children first, and last the apps (their names go into `retired_apps`), the members, the accounts, the customer's history except that one line (now with no customer), and the customer. The job retries, and the worker looks once an hour for customers whose removal isn't done.
-- [ ] **Step 4: Run all tests. Step 5: Commit** `The owner can remove a customer with everything it has`.
+- [x] **Step 1: Write the failing tests:** `'needs the exact name'`; `'from that moment its apps are refused'` (`/v1/events` 401, `/v1/me/*` 401, an unsubscribe link still says it worked, no push or email goes out, also for jobs that already waited); `'nothing is left in any table or job'`: the test asks the database's catalog for every table with a customer, an app or a job of ours, so that a new table is covered without a change here, and searches each for the marked values; `'the other customer has every row as before'`; `'goes on after the worker was killed halfway'`; `'a job that runs meanwhile can not bring rows back'`; `'one line stays in the history, and only the owner sees it'`; `'its apps’ names can not be used again'` (`app-taken`), `'its name and machine user can'`; `'10,000 notifications go in steps of 1,000, and another customer’s push goes out meanwhile'`.
+- [x] **Step 2: Run them, see them fail.**
+- [x] **Step 3: Implement.** The request sets `removing_since`, writes the history line and sends the job, in one transaction. The worker first deletes the customer's waiting jobs in every queue, waits for running ones, then deletes in steps of 1,000 rows per transaction, children first, and last the apps (their names go into `retired_apps`), the members, the accounts, the customer's history except that one line (now with no customer), and the customer. The job retries, and the worker looks once an hour for customers whose removal isn't done.
+- [x] **Step 4: Run all tests. Step 5: Commit** `The owner can remove a customer with everything it has`.
 
 ### Task 5: The page for a customer's people
 
@@ -215,14 +213,14 @@ What each login sees:
 | People | *Add*, change, remove | change, remove; below: "To add someone, write to notify's team." | the list |
 | Name, pause, remove | yes | paused is said, no buttons | as a manager |
 
-- [ ] **Step 1: Write the failing browser tests,** each at 1280 and 375 px, light and dark, with the accessibility check: a manager's whole visit; a viewer's page has no button that changes something; a person of two customers changes between them; someone on no list reads "You are not on any customer's list yet" with their id and *Copy*; a person who is taken off the list while the page is open sees that at the next action, and the old content goes; the owner adds a person by id, with a hint where the id is; removing a customer asks for its name, says what is lost and that it can't be undone, and the list then says "Being removed"; the last manager's *Remove* isn't offered to a manager, with the reason.
-- [ ] **Step 2: Run them, see them fail. Step 3: Implement.** What may be done comes from `me`; the service refuses it anyway. **Step 4: Run all tests. Step 5: Commit** `Settings for a customer's own people`.
+- [x] **Step 1: Write the failing browser tests,** each at 1280 and 375 px, light and dark, with the accessibility check: a manager's whole visit; a viewer's page has no button that changes something; a person of two customers changes between them; someone on no list reads "You are not on any customer's list yet" with their id and *Copy*; a person who is taken off the list while the page is open sees that at the next action, and the old content goes; the owner adds a person by id, with a hint where the id is; removing a customer asks for its name, says what is lost and that it can't be undone, and the list then says "Being removed"; the last manager's *Remove* isn't offered to a manager, with the reason.
+- [x] **Step 2: Run them, see them fail. Step 3: Implement.** What may be done comes from `me`; the service refuses it anyway. **Step 4: Run all tests. Step 5: Commit** `Settings for a customer's own people`.
 
 ### Task 6: Documents and version
 
-- [ ] README: Roles, Adding people, Removing a customer (what stays: one line, and backups until they expire), the public mail server. `docs/ROADMAP.md`: CU-1 to CU-3 done, CU-4 built. The design: decision 1 above and what building changed. ADR 0009 for how customers are kept apart (guard, `@Needs`, `CustomerId`, lint rule, the route test). `.ai/project/profile.md`: new folders, INSEC-06.
-- [ ] Version 0.7.0 in all four packages. `npm run lint`, `format:check`, `typecheck`, all tests, the image. Commit `Documents and version 0.7.0`.
+- [x] README: Roles, Adding people, Removing a customer (what stays: one line, and backups until they expire), the public mail server. `docs/ROADMAP.md`: CU-1 to CU-3 done, CU-4 built. The design: decision 1 above and what building changed. ADR 0009 for how customers are kept apart (guard, `@Needs`, `CustomerId`, lint rule, the route test). `.ai/project/profile.md`: new folders, INSEC-06.
+- [x] Version 0.7.0 in all four packages. `npm run lint`, `format:check`, `typecheck`, all tests, the image. Commit `Documents and version 0.7.0`.
 
 ### Task 7: The platform (QuarantineAl/platform)
 
-- [ ] `catalog.yaml`: notify's version and the role `notify:member`. The guide `docs/site/guides/apps/notifications.md`: give a customer's person access (create them, verify the address, second factor, `quarantine user grant <email> notify notify:member`, their id from `quarantine user show <email> --json`, add them on the page), take it away (on the page at once; then the role), remove a customer. Its tests. A draft until 0.7.0 is released.
+- [x] `catalog.yaml`: notify's version and the role `notify:member`. The guide `docs/site/guides/apps/notifications.md`: give a customer's person access (create them, verify the address, second factor, `quarantine user grant <email> notify notify:member`, their id from `quarantine user show <email> --json`, add them on the page), take it away (on the page at once; then the role), remove a customer. Its tests. A draft until 0.7.0 is released.
