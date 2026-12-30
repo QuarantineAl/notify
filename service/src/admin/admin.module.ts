@@ -4,7 +4,9 @@ import { AdminLogModule } from '../admin-log/admin-log.module.js';
 import { AppsModule } from '../apps/apps.module.js';
 import { CustomersModule } from '../customers/customers.module.js';
 import { MembersModule } from '../members/members.module.js';
+import { StatisticsModule } from '../statistics/statistics.module.js';
 import { CustomersController } from './customers.controller.js';
+import { DashboardController } from './dashboard.controller.js';
 import { HistoryController } from './history.controller.js';
 import { HistoryService } from './history.service.js';
 import { MeController } from './me.controller.js';
@@ -13,8 +15,8 @@ import { PeopleService } from './people.service.js';
 
 // What the page asks for (ROLE=admin).
 @Module({
-  imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule, MembersModule],
-  controllers: [MeController, HistoryController, CustomersController, PeopleController],
+  imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule, MembersModule, StatisticsModule],
+  controllers: [MeController, DashboardController, HistoryController, CustomersController, PeopleController],
   providers: [HistoryService, PeopleService],
 })
 export class AdminModule {}

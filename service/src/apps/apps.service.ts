@@ -232,7 +232,8 @@ export class AppsService {
   }
 }
 
-function noSuchApp(): NotifyError {
+// Also for an app of others, so that nobody can tell them apart.
+export function noSuchApp(): NotifyError {
   return new NotifyError('not-found', 'not-found', 'There is no such app');
 }
 

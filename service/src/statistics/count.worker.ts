@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { AppsService } from '../apps/apps.service.js';
 import { Scope } from '../auth/scope.js';
+import { WorkerStatus } from '../channel-status/worker-status.service.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { BOSS, type Boss, COUNT_DAYS } from '../jobs/jobs.module.js';
@@ -18,6 +19,7 @@ export class CountWorker implements OnApplicationBootstrap {
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: Boss,
     private readonly apps: AppsService,
+    private readonly status: WorkerStatus,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -33,6 +35,8 @@ export class CountWorker implements OnApplicationBootstrap {
       ({ app }) => `Counting the days of ${app}`,
       ({ app }) => countDays(this.database.db, today, app),
     );
+    // Not when one app failed: the page then says how old the numbers are.
+    await this.status.counted();
     this.logger.log(`Counted the last days in ${Math.round(performance.now() - started)} ms`);
   }
 }

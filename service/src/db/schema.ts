@@ -193,12 +193,14 @@ export const bellStatus = pgTable('bell_status', {
   ...results,
 });
 
-// When a worker last said that it runs: one row.
+// When a worker last said that it runs, and last counted: one row.
 export const workerStatus = pgTable(
   'worker_status',
   {
     id: integer('id').primaryKey().default(1),
     seenAt: timestamp('seen_at', { withTimezone: true }).notNull(),
+    // When all apps were last counted for the statistics. Null: never yet.
+    countedAt: timestamp('counted_at', { withTimezone: true }),
   },
   (t) => [check('worker_status_one_row', sql`${t.id} = 1`)],
 );

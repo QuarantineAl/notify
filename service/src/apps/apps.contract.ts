@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { TYPE_NAME } from '../admin/admin.contract.js';
 import { isAppPath } from '../common/app-path.js';
 import { PARAM_NAME, paramsSchemaSchema } from './params-schema.js';
 import { LOCALE, localeTemplatesSchema } from './templates.js';
 
-export const TYPE_NAME = /^[a-z0-9]+([._-][a-z0-9]+)*$/;
+export { TYPE_NAME };
 
 export const channelsSchema = z
   .object({

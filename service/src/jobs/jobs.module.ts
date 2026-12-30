@@ -83,6 +83,25 @@ export async function jobRunsFor(sql: SqlExecutor, customerId: string): Promise<
   return rows.length > 0;
 }
 
+// The events that are not in the bell yet, also those that failed once and are
+// tried again. Not those that failed for good. `customerIds`: null for all.
+// Like deleteJobsOf: pg-boss can't count by customer, app or type.
+export async function waitingEvents(
+  sql: SqlExecutor,
+  customerIds: readonly string[] | null,
+  { app, type }: { app?: string; type?: string },
+): Promise<{ number: number; oldestSince: Date | null }> {
+  const { rows } = await sql.executeSql(
+    `select count(*)::int as number, min(created_on) as "oldestSince" from pgboss.job
+     where name = $1 and state in ('created', 'retry', 'active')
+       and ($2::text[] is null or group_id = any($2))
+       and ($3::text is null or data->>'app' = $3)
+       and ($4::text is null or data->>'type' = $4)`,
+    [FAN_OUT, customerIds, app ?? null, type ?? null],
+  );
+  return rows[0] as { number: number; oldestSince: Date | null };
+}
+
 // The jobs that remove the customer, also the one that runs: pg-boss doesn't
 // mind when a job is gone once it is done.
 export async function deleteRemovalJobsOf(boss: Boss, sql: SqlExecutor, customerId: string): Promise<void> {

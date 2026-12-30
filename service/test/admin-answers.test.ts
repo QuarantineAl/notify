@@ -295,6 +295,17 @@ describe('all answers of /admin/api', () => {
           accounts: [{ state: 'failing' }, { state: 'failing' }],
         });
       },
+      [`GET ${PATH}/dashboard`]: async () => {
+        const route = `GET ${PATH}/dashboard`;
+        const whole = await send(route);
+        expect(whole.body.problems).toMatchObject([{ kind: 'account' }, { kind: 'account' }]);
+        expect((await send(route, { query: `?customer=${customer}` })).body.table.rows).toMatchObject([
+          { key: 'new', failing: ['push', 'bell'] },
+        ]);
+        expect((await send(route, { query: '?app=wishora&type=gift.reserved&days=90' })).status).toBe(200);
+        expect((await send(route, { query: '?app=wishora&type=secret-type' })).status).toBe(404);
+        expect((await send(route, { query: '?customer=SECRET-id&app=SECRET-app&type=SECRET-type' })).status).toBe(400);
+      },
       [`DELETE ${ACCOUNT}`]: async () => {
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.push })).status).toBe(422);
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.email })).status).toBe(204);

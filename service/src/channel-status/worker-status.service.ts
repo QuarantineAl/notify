@@ -21,9 +21,25 @@ export class WorkerStatus {
     );
   }
 
+  // Every app was counted (statistics/).
+  async counted(): Promise<void> {
+    await orLog(this.logger, 'That the days are counted', () =>
+      this.database.db
+        .insert(workerStatus)
+        .values({ seenAt: sql`now()`, countedAt: sql`now()` })
+        .onConflictDoUpdate({ target: workerStatus.id, set: { countedAt: sql`excluded.counted_at` } }),
+    );
+  }
+
   // Null when no worker ever ran.
   async seenAt(): Promise<Date | null> {
     const [row] = await this.database.db.select().from(workerStatus);
     return row?.seenAt ?? null;
+  }
+
+  // Null before the first count.
+  async countedAt(): Promise<Date | null> {
+    const [row] = await this.database.db.select().from(workerStatus);
+    return row?.countedAt ?? null;
   }
 }

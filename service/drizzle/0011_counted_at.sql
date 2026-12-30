@@ -1,0 +1,1 @@
+ALTER TABLE "worker_status" ADD COLUMN "counted_at" timestamp with time zone;

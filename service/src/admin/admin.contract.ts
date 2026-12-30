@@ -192,6 +192,107 @@ export const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 export const appNameSchema = z.string().regex(APP_NAME, 'Small letters, digits and dashes, starting with a letter');
 const publisherIdSchema = z.string().regex(/^[0-9]{1,30}$/, 'The id of a machine user (digits)');
 
+// PUT /v1/types takes the same.
+export const TYPE_NAME = /^[a-z0-9]+([._-][a-z0-9]+)*$/;
+const typeNameSchema = z.string().max(100).regex(TYPE_NAME, 'Not the name of a type');
+
+export type Channel = 'push' | 'email';
+
+// GET /admin/api/dashboard: the numbers of these days, today included. Days are
+// in UTC.
+export const dashboardQuerySchema = z
+  .object({
+    days: z
+      .enum(['7', '30', '90'])
+      .default('30')
+      .transform((days) => Number(days) as 7 | 30 | 90),
+    customer: idSchema.optional(),
+    app: appNameSchema.optional(),
+    channel: z.enum(['push', 'email']).optional(),
+    // Only together with its app: two apps can have a type of the same name.
+    type: typeNameSchema.optional(),
+  })
+  .strict()
+  .refine(({ app, type }) => !type || app, { path: ['type'], message: 'A type needs its app' });
+
+export type DashboardQuery = z.infer<typeof dashboardQuerySchema>;
+
+// `sent`: Google, Apple or the mail server took it. `unanswered`: pushes that
+// Expo took and has not answered for, so neither sent nor failed. `skipped`: no
+// longer wanted when its turn came.
+export interface Counts {
+  sent: number;
+  failed: number;
+  skipped: number;
+  unanswered: number;
+}
+
+// Only of what the reader may see, and nothing of a customer that is being
+// removed.
+export interface DashboardView {
+  // When all apps were last counted. Null: never yet.
+  countedAt: string | null;
+  // For the filters, by name. `types`: of the chosen app, empty without one.
+  choices: {
+    customers: { id: string; name: string }[];
+    apps: { app: string; customerId: string }[];
+    types: string[];
+  };
+  // The worst first. They follow the filters, but not the type.
+  problems: Problem[];
+  totals: {
+    sent: number;
+    failed: number;
+    unanswered: number;
+    // In the bell, whatever the channel.
+    lines: number;
+    read: number;
+    // The full days of the period and as many before them. Null: no counts
+    // that far back.
+    compared: { sent: [now: number, before: number]; lines: [number, number]; read: [number, number] } | null;
+    // Now, not in the period.
+    waiting: { number: number; oldestSince: string | null };
+  };
+  // One entry for each day of the period, also for those with nothing. Without
+  // the channels that the filters leave out.
+  charts: { channel: Channel; days: { day: string; sent: number; failed: number }[] }[];
+  // False when a type is chosen: a daily email holds several.
+  emailCounted: boolean;
+  // Most sent first. A channel that the filters leave out is all 0.
+  table: {
+    by: 'customer' | 'app' | 'type';
+    rows: {
+      // The customer's id, or the name of the app or type.
+      key: string;
+      name: string;
+      push: Counts;
+      // Null by type: a daily email holds several.
+      email: Counts | null;
+      // Of the chosen channels, and always the bell. Never by type: a type has
+      // no account.
+      failing: (Channel | 'bell')[];
+    }[];
+  };
+}
+
+export type Problem =
+  // Null: no worker ever ran.
+  | { kind: 'worker'; seenAt: string | null }
+  | {
+      kind: 'account';
+      customerId: string;
+      customerName: string;
+      accountId: string;
+      accountName: string;
+      channel: Channel;
+      // One of common/failures.ts, or `unknown`.
+      code: string;
+      since: string;
+      // Those that send with it.
+      apps: string[];
+    }
+  | { kind: 'events'; customerId: string; customerName: string; number: number; since: string };
+
 // POST /admin/api/customers/<id>/apps.
 export const postAppSchema = z.object({ app: appNameSchema, publisherId: publisherIdSchema }).strict();
 

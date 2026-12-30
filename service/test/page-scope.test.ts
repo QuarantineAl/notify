@@ -28,10 +28,11 @@ const mail = (word: string) =>
     password: `${word} password`,
   }) as const satisfies PostAccount;
 
-// What stands in for :id, :app, :accountId, :personId and :testId.
+// What stands in for :id, :app, :type, :accountId, :personId and :testId.
 interface Ids {
   id: string;
   app: string;
+  type: string;
   accountId: string;
   personId: string;
   testId: string;
@@ -55,6 +56,18 @@ const ROUTES: Route[] = [
     path: '/history',
     needs: 'see',
     queries: ['?customer=:id', '?before=1000', '?customer=:id&before=1000'],
+  },
+  {
+    method: 'GET',
+    path: '/dashboard',
+    needs: 'see',
+    queries: [
+      '?customer=:id',
+      '?app=:app',
+      '?app=:app&type=:type',
+      '?customer=:id&app=:app&type=:type&channel=push&days=90',
+      '?channel=email&days=7',
+    ],
   },
   { method: 'GET', path: '/customers', needs: 'see' },
   { method: 'POST', path: '/customers', needs: 'own', body: () => ({ name: 'New' }) },
@@ -97,6 +110,7 @@ describe('who may see what on the page', () => {
   const nobody: Ids = {
     id: randomUUID(),
     app: 'app-nobody',
+    type: 'type-nobody',
     accountId: randomUUID(),
     personId: '404',
     testId: randomUUID(),
@@ -138,6 +152,31 @@ describe('who may see what on the page', () => {
     return found;
   }
 
+  // Numbers that say whose they are, something that waits and an account that
+  // fails.
+  async function fillDashboard(id: string, app: string, type: string, accountId: string, number: number) {
+    const { db } = database;
+    await db.execute(sql`
+      insert into event_types (app, type, params_schema, templates, channels) values (${app}, ${type}, '{}', '{}', '{}')`);
+    await db.execute(sql`
+      insert into daily_counts (day, app, type, channel, outcome, number)
+      select current_date - back, ${app}, case channel when 'email' then '' else ${type} end, channel, outcome,
+        ${number}::int + back
+      from unnest(array[0, 40, 200]) as back
+      cross join (values ('push', 'delivered'), ('push', 'failed'), ('push', 'sent'), ('email', 'sent'),
+        ('email', 'failed'), ('bell', 'lines'), ('bell', 'read')) as part (channel, outcome)`);
+    await db.execute(sql`
+      insert into digests (app, recipient, after_seq, upto_seq, created_at)
+      select ${app}, 'someone', 0, 1, make_timestamptz(${number / 100}, 1, 1, 0, 0, 0)
+      from generate_series(1, 7)`);
+    await db.execute(sql`
+      insert into account_status (account_id, settings_at, last_failure_at, failure_code, failing_since)
+      select id, changed_at, now(), 'mail-refused', now() from accounts where id = ${accountId}`);
+    await db.execute(sql`
+      insert into bell_status (app, last_failure_at, failure_code, failing_since)
+      values (${app}, now(), 'event-failed', now())`);
+  }
+
   async function fillCustomer(word: string, publisherId: string): Promise<Ids> {
     const app = `app-${word}`;
     const id = await seedCustomer(database, { name: `${word} company`, apps: [{ app, publisherId }] });
@@ -158,7 +197,9 @@ describe('who may see what on the page', () => {
     await database.db
       .insert(members)
       .values({ customerId: id, userId: personId, role: 'viewer', email: `p@${word}.test` });
-    return { id, app, accountId, personId, testId: asked.body.id };
+    const type = `type-${word}`;
+    await fillDashboard(id, app, type, accountId, word === 'alpha' ? 100_000 : 700_000);
+    return { id, app, type, accountId, personId, testId: asked.body.id };
   }
 
   beforeAll(async () => {
@@ -253,9 +294,20 @@ describe('who may see what on the page', () => {
       }
       const all = texts.join('\n').toLowerCase();
       // Or else there would be nothing to find.
-      for (const theirs of ['alpha company', 'app-alpha', 'alpha mail', 'manager@alpha.test'])
+      for (const theirs of ['alpha company', 'app-alpha', 'type-alpha', 'alpha mail', 'manager@alpha.test', '100000'])
         expect(all).toContain(theirs);
-      for (const theirs of ['beta', beta.id, beta.accountId, beta.testId, '200"', `"${beta.personId}"`])
+      for (const theirs of [
+        'beta',
+        beta.id,
+        beta.accountId,
+        beta.testId,
+        '200"',
+        `"${beta.personId}"`,
+        '700000',
+        '700040',
+        '1400000',
+        '7000-01-01',
+      ])
         expect(all).not.toContain(theirs);
     });
 
@@ -266,6 +318,27 @@ describe('who may see what on the page', () => {
       expect(answer).toStrictEqual(await send('GET', `/history?customer=${nobody.id}`, bearer));
     });
   });
+
+  // The sums of all customers would be of Alpha and Beta together.
+  it('the dashboard counts only what is in the scope', async () => {
+    const sentFor = async (bearer: string) => (await send('GET', '/dashboard', bearer)).body.totals.sent;
+    expect(await sentFor(await viewer())).toBe(200_000);
+    expect(await sentFor(await viewer('beta'))).toBe(1_400_000);
+    expect(await sentFor(await owner())).toBe(1_600_000);
+    const { waiting } = (await send('GET', '/dashboard', await viewer())).body.totals;
+    expect(waiting).toEqual({ number: 7, oldestSince: expect.stringContaining('1000-') });
+  });
+
+  it.each(['app=:app', 'app=:app&type=:type', 'customer=:own&app=:app', 'app=:mine&type=:type'])(
+    'the dashboard with Beta’s %s is as unknown as with one that does not exist',
+    async (query) => {
+      const bearer = await viewer();
+      const path = `/dashboard?${query}`.replace(':own', alpha.id).replace(':mine', alpha.app);
+      const answer = await send('GET', fill(path, beta), bearer);
+      expect(answer).toMatchObject({ status: 404, body: NOT_FOUND });
+      expect(answer).toStrictEqual(await send('GET', fill(path, nobody), bearer));
+    },
+  );
 
   it('a manager may use each route that needs no more', async () => {
     const bearer = await manager();
