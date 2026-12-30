@@ -5,6 +5,7 @@ import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import type { DatabaseConfig } from '../config.js';
 import { schema } from './schema.js';
+import type { CustomerId } from '../auth/scope.js';
 
 // Any Drizzle database over notify's schema: node-postgres in the service,
 // PGlite in unit tests.
@@ -19,6 +20,16 @@ export interface SqlExecutor {
 export interface Tx {
   db: Db;
   sql: SqlExecutor;
+}
+
+declare const held: unique symbol;
+// A transaction that holds one customer's row, so that nobody else changes what
+// belongs to it meanwhile. Only CustomersService.holding makes one: what is
+// only safe then asks for this and not for any Db.
+export interface HeldCustomer {
+  readonly id: CustomerId;
+  readonly db: Db;
+  readonly [held]: true;
 }
 
 // Any key, as long as no other code in this database uses it.

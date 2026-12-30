@@ -1,19 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { MemberRole, PersonView, PostPerson } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { Admin } from '../auth/access.js';
 import type { CustomerId, Membership, Scope } from '../auth/scope.js';
 import { NotifyError } from '../common/notify-error.js';
-import type { Database, Db } from '../db/database.js';
+import type { Database, Db, HeldCustomer } from '../db/database.js';
 import { DATABASE } from '../db/db.module.js';
 import { members } from '../db/schema.js';
 
 // Which customers someone belongs to, and as what. Every change is in the
 // history.
 //
-// The changes take the caller's `db`: that of CustomersService.holding, so
-// that they come one after the other for a customer.
+// The changes need the customer held (CustomersService.holding), so that they
+// come one after the other.
 @Injectable()
 export class MembersService {
   constructor(
@@ -33,8 +33,15 @@ export class MembersService {
   // Keeps who they are for the others of their customers. Called whenever the
   // page is opened, and writes only when something changed, or once an hour.
   async visited({ id, email, isOwner }: Admin): Promise<void> {
-    // Of our own people a customer sees no address.
-    if (isOwner) return;
+    // Of our own people a customer sees no address, also not one kept from
+    // before they were ours.
+    if (isOwner) {
+      await this.database.db
+        .update(members)
+        .set({ email: null })
+        .where(and(eq(members.userId, id), isNotNull(members.email)));
+      return;
+    }
     const thisHour = sql`date_trunc('hour', now())`;
     await this.database.db
       .update(members)
@@ -63,20 +70,20 @@ export class MembersService {
     return rows.map(({ seenAt, ...person }) => ({ ...person, seenAt: seenAt?.toISOString() ?? null }));
   }
 
-  async add(db: Db, by: By, customerId: CustomerId, { id, role }: PostPerson): Promise<void> {
-    const [added] = await db
+  // Only our own login can be told apart here: adding another one of our own
+  // people is up to us.
+  async add({ db, id: customerId }: HeldCustomer, by: By, { id, role }: PostPerson): Promise<void> {
+    if (id === by.admin.id) throw invalidId('own-login', 'You see every customer already');
+    const added = await db
       .insert(members)
       .values({ customerId, userId: id, role })
       .onConflictDoNothing()
-      .returning({ email: members.email });
-    if (!added) {
-      const message = 'This person is on the list already';
-      throw new NotifyError('invalid', 'already-there', message, [{ path: 'id', message }]);
-    }
-    await this.record(db, by, customerId, added.email ?? id, 'added');
+      .returning({ userId: members.userId });
+    if (!added.length) throw invalidId('already-there', 'This person is on the list already');
+    await this.record(db, by, customerId, id, 'added');
   }
 
-  async changeRole(db: Db, by: By, customerId: CustomerId, userId: string, role: MemberRole): Promise<void> {
+  async changeRole({ db, id: customerId }: HeldCustomer, by: By, userId: string, role: MemberRole): Promise<void> {
     const person = await this.personOf(db, customerId, userId);
     if (person.role === role) return;
     await this.keepAManager(db, by, customerId, person.role);
@@ -84,7 +91,7 @@ export class MembersService {
     await this.record(db, by, customerId, person.email ?? userId, 'changed', ['role']);
   }
 
-  async remove(db: Db, by: By, customerId: CustomerId, userId: string): Promise<void> {
+  async remove({ db, id: customerId }: HeldCustomer, by: By, userId: string): Promise<void> {
     const person = await this.personOf(db, customerId, userId);
     await this.keepAManager(db, by, customerId, person.role);
     await db.delete(members).where(isPerson(customerId, userId));
@@ -120,6 +127,11 @@ export class MembersService {
   ): Promise<void> {
     await this.log.add(db, { ...by, customerId, subject, action, object: 'person', fields });
   }
+}
+
+// About the id in the body.
+function invalidId(code: string, message: string): NotifyError {
+  return new NotifyError('invalid', code, message, [{ path: 'id', message }]);
 }
 
 function isPerson(customerId: CustomerId, userId: string) {

@@ -98,6 +98,22 @@ describe('the people of a customer', () => {
     expect(await peopleOf(bistro)).toEqual([]);
   });
 
+  // A customer never sees who our own people are.
+  it('refuses the owner’s own login', async () => {
+    const answer = await add(bistro, '1', 'manager');
+    expect(answer).toMatchObject({ status: 422, body: { code: 'own-login', errors: [{ path: 'id' }] } });
+    expect(await peopleOf(bistro)).toEqual([]);
+  });
+
+  it('a customer does not see the address of one of our own people on its list', async () => {
+    await seed(bistro, ANA, 'manager');
+    await seed(bistro, BEN, 'viewer');
+    await me(ben());
+    // The same login, now one of our own.
+    await me(service.zitadel.loginToken(BEN, { roles: ['notify:admin'], email: 'ben@bistro.test' }));
+    expect(await peopleOf(bistro, ana())).toContainEqual(expect.objectContaining({ id: BEN, email: null }));
+  });
+
   it('a manager can not add people', async () => {
     await seed(bistro, ANA, 'manager');
     expect(await add(bistro, BEN, 'viewer', ana())).toMatchObject({ status: 403, body: { code: 'not-allowed' } });
@@ -122,6 +138,8 @@ describe('the people of a customer', () => {
   it('a manager can not remove or demote the last manager, also not themselves', async () => {
     await seed(bistro, ANA, 'manager');
     await seed(bistro, BEN, 'viewer');
+    // A manager elsewhere does not count here.
+    await seed(cafe, CLEO, 'manager');
     const refused = { status: 422, body: { code: 'last-manager' } };
     expect(await remove(bistro, ANA, ana())).toMatchObject(refused);
     expect(await change(bistro, ANA, 'viewer', ana())).toMatchObject(refused);
@@ -153,9 +171,9 @@ describe('the people of a customer', () => {
     try {
       let answer: ReturnType<typeof second> | undefined;
       // Ana removes Ben, and it is not committed yet when Ben's request comes.
-      await service.app.get(CustomersService).holding(bistro, async ({ db }) => {
+      await service.app.get(CustomersService).holding(bistro, async (held) => {
         const by = { admin: { id: ANA, email: null, isOwner: false }, requestId: 'r' };
-        await service.app.get(MembersService).remove(db, by, bistro, BEN);
+        await service.app.get(MembersService).remove(held, by, BEN);
         let answered = false;
         answer = second(ANA).finally(() => (answered = true));
         // It waits for the first one, or else it is already through.

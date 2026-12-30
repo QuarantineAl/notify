@@ -2,8 +2,6 @@ import { Body, Controller, Delete, HttpCode, Param, Patch, Post } from '@nestjs/
 import { type Admin, Allow, CurrentAdmin, CustomerOf, Needs } from '../auth/access.js';
 import type { CustomerId } from '../auth/scope.js';
 import { RequestId } from '../common/request-id.js';
-import { CustomersService } from '../customers/customers.service.js';
-import { MembersService } from '../members/members.service.js';
 import {
   type PatchPerson,
   patchPersonSchema,
@@ -11,16 +9,14 @@ import {
   postPersonSchema,
   userIdSchema,
 } from './admin.contract.js';
+import { PeopleService } from './people.service.js';
 
 // The people of a customer: the owner adds them, and its managers look after
 // them. They are listed with the customer (CustomersController).
 @Controller('admin/api/customers/:id/people')
 @Allow('admin')
 export class PeopleController {
-  constructor(
-    private readonly customers: CustomersService,
-    private readonly members: MembersService,
-  ) {}
+  constructor(private readonly people: PeopleService) {}
 
   // Giving someone a role needs a command only we can run, so only we add.
   @Post()
@@ -32,7 +28,7 @@ export class PeopleController {
     @CustomerOf() id: CustomerId,
     @Body({ schema: postPersonSchema }) body: PostPerson,
   ): Promise<void> {
-    return this.customers.holding(id, ({ db }) => this.members.add(db, { admin, requestId }, id, body));
+    return this.people.add({ admin, requestId }, id, body);
   }
 
   @Patch(':personId')
@@ -45,9 +41,7 @@ export class PeopleController {
     @Param('personId', { schema: userIdSchema }) personId: string,
     @Body({ schema: patchPersonSchema }) body: PatchPerson,
   ): Promise<void> {
-    return this.customers.holding(id, ({ db }) =>
-      this.members.changeRole(db, { admin, requestId }, id, personId, body.role),
-    );
+    return this.people.changeRole({ admin, requestId }, id, personId, body.role);
   }
 
   @Delete(':personId')
@@ -59,6 +53,6 @@ export class PeopleController {
     @CustomerOf() id: CustomerId,
     @Param('personId', { schema: userIdSchema }) personId: string,
   ): Promise<void> {
-    return this.customers.holding(id, ({ db }) => this.members.remove(db, { admin, requestId }, id, personId));
+    return this.people.remove({ admin, requestId }, id, personId);
   }
 }

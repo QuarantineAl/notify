@@ -5,7 +5,7 @@ import { AppsService } from '../apps/apps.service.js';
 import { noSuchCustomer } from '../auth/refusals.js';
 import type { CustomerId, Scope } from '../auth/scope.js';
 import { DATABASE } from '../db/db.module.js';
-import type { Database, Db, Tx } from '../db/database.js';
+import type { Database, Db, HeldCustomer, Tx } from '../db/database.js';
 import { refusing } from '../db/refusals.js';
 import { customers } from '../db/schema.js';
 
@@ -51,11 +51,11 @@ export class CustomersService {
   // Runs `work` in a transaction that holds the customer's row, so that
   // changes to what belongs to it come one after the other. For modules that
   // may not read the table themselves.
-  async holding<T>(id: CustomerId, work: (tx: Tx) => Promise<T>): Promise<T> {
+  async holding<T>(id: CustomerId, work: (held: HeldCustomer) => Promise<T>): Promise<T> {
     return this.database.transaction(async (tx) => {
       const [row] = await tx.db.select(CUSTOMER).from(customers).where(eq(customers.id, id)).for('update');
       found(row);
-      return work(tx);
+      return work({ id, db: tx.db } as HeldCustomer);
     });
   }
 

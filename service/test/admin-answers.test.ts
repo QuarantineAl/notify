@@ -67,7 +67,7 @@ describe('all answers of /admin/api', () => {
     const [customer] = await db.select().from(schema.customers).limit(1);
     await db.insert(schema.members).values({
       customerId: customer!.id,
-      userId: 'SECRET-member',
+      userId: '271',
       role: 'viewer',
       email: 'SECRET-member@example.test',
     });
@@ -153,7 +153,10 @@ describe('all answers of /admin/api', () => {
         },
       );
       const text = await response.text();
-      answers.push(text);
+      // A customer's people are listed with their address, on purpose. Nowhere
+      // else, and never in the log.
+      const listed = route === `GET ${PATH}/customers` && response.status === 200;
+      answers.push(listed ? text.replaceAll('SECRET-member@example.test', '') : text);
       return { status: response.status, body: text ? JSON.parse(text) : null };
     };
     interface Request {
@@ -277,7 +280,13 @@ describe('all answers of /admin/api', () => {
         expect((await send(`PATCH ${PERSON}`, wrong)).status).toBe(400);
       },
       [`DELETE ${PERSON}`]: async () => {
-        expect((await send(`DELETE ${PERSON}`, { id: customer, personId: '314' })).status).toBe(204);
+        // The one with an address. Only here, after the history was read: it
+        // names them by it.
+        const seeded = eq(schema.members.userId, '271');
+        const [row] = await database.db.select().from(schema.members).where(seeded);
+        const at = { id: row!.customerId, personId: '271' };
+        expect((await send(`PATCH ${PERSON}`, { ...at, body: { role: 'manager' } })).status).toBe(204);
+        expect((await send(`DELETE ${PERSON}`, at)).status).toBe(204);
       },
       [`GET ${PATH}/customers`]: async () => {
         const [added] = (await send(`GET ${PATH}/customers`)).body.customers;
@@ -330,9 +339,7 @@ describe('all answers of /admin/api', () => {
     for (const table of Object.values(schema)) {
       if (is(table, PgTable)) expect(await database.db.$count(table)).toBeGreaterThan(0);
     }
-    // A customer's own people are on the page with id and address, on purpose.
-    // The log may hold neither.
-    expect(answers.join('\n').replaceAll(/SECRET-member(@example\.test)?/g, '')).not.toMatch(/secret[- ]/i);
+    expect(answers.join('\n')).not.toMatch(/secret[- ]/i);
     expect(logs()).toContain('Refused person-1');
     expect(logs()).toContain('EAUTH');
     expect(logs()).not.toMatch(/secret[- ]/i);

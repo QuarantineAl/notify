@@ -254,7 +254,7 @@ describe('who may see what on the page', () => {
       // Or else there would be nothing to find.
       for (const theirs of ['alpha company', 'app-alpha', 'alpha mail', 'manager@alpha.test'])
         expect(all).toContain(theirs);
-      for (const theirs of ['beta', beta.id, beta.accountId, beta.testId, '200"', beta.personId])
+      for (const theirs of ['beta', beta.id, beta.accountId, beta.testId, '200"', `"${beta.personId}"`])
         expect(all).not.toContain(theirs);
     });
 
