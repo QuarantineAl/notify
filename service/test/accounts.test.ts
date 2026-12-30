@@ -9,7 +9,7 @@ import type { Config } from '../src/config.js';
 import { CustomersService } from '../src/customers/customers.service.js';
 import type { Database, Db } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
-import { accounts, adminLog, appAccounts, apps, customers } from '../src/db/schema.js';
+import { accounts, adminLog, appAccounts, apps, customers, members } from '../src/db/schema.js';
 import { seedCustomer } from './support/customers.js';
 import {
   adminRoutes,
@@ -20,6 +20,7 @@ import {
   startService,
   WISHORA_TYPES,
 } from './support/harness.js';
+import { type FakeNetwork, fakeNetwork } from './support/network.js';
 
 const CUSTOMERS = '/admin/api/customers';
 const HISTORY = '/admin/api/history';
@@ -357,6 +358,110 @@ describe('customers and their accounts on the admin page', () => {
       await database.db.execute(sql`delete from event_types`);
       await api.close();
     }
+  });
+
+  // What a customer could reach inside our own network with a server of theirs.
+  describe('a mail server with a private address', () => {
+    const MANAGER = '77';
+    let network: FakeNetwork;
+    let manager: string;
+    const path = (id: string) => `${CUSTOMERS}/${one}/accounts/${id}`;
+    const row = async (id: string) => (await database.db.select().from(accounts).where(eq(accounts.id, id)))[0]!;
+    const addAs = (bearer: string, host: string) =>
+      send('POST', `${CUSTOMERS}/${one}/accounts`, { ...MAIL, host }, bearer);
+    const refused = {
+      status: 400,
+      body: {
+        statusCode: 400,
+        code: 'private-address',
+        message: 'The mail server has a private address',
+        errors: [
+          {
+            path: 'host',
+            message: 'This server has a private address. Enter one that can be reached from the internet.',
+          },
+        ],
+      },
+    };
+
+    beforeEach(async () => {
+      network = fakeNetwork({ 'smtp.example.test': ['8.8.8.8'], 'inside.example.test': ['8.8.8.8', '10.0.0.7'] });
+      await database.db.insert(members).values({ customerId: one, userId: MANAGER, role: 'manager' });
+      manager = await service.zitadel.loginToken(MANAGER, { roles: ['notify:member'], email: 'ana@one.test' });
+    });
+
+    afterEach(async () => {
+      await database.db.delete(members);
+    });
+
+    it.each(['10.0.0.7', '127.0.0.1', '::1', '::ffff:10.0.0.7', 'inside.example.test'])(
+      'a manager can not save a mail server with a private address, by number or by name (%s)',
+      async (host) => {
+        expect(await addAs(manager, host)).toStrictEqual(refused);
+        expect(await database.db.$count(accounts)).toBe(0);
+        const id = (await addAs(manager, saved.host)).body.id as string;
+        const before = [await row(id), await database.db.$count(adminLog)];
+        expect(await send('PUT', path(id), { ...MAIL, host }, manager)).toStrictEqual(refused);
+        // It is said also before the password is asked for again.
+        expect(await send('PUT', path(id), { ...saved, host }, manager)).toStrictEqual(refused);
+        expect([await row(id), await database.db.$count(adminLog)]).toEqual(before);
+      },
+    );
+
+    it.each(['10.0.0.7', 'inside.example.test'])('the owner can (%s)', async (host) => {
+      const { status, body } = await addAs(login, host);
+      expect(status).toBe(201);
+      expect(await row(body.id)).toMatchObject({ privateAllowed: true, settings: { host } });
+      expect(network.lookups).toEqual([]);
+    });
+
+    it('a manager can save a name that can not be looked up: the worker checks it again', async () => {
+      const { status, body } = await addAs(manager, 'smtp.unknown.test');
+      expect(status).toBe(201);
+      expect(await row(body.id)).toMatchObject({ privateAllowed: false });
+      expect(network.lookups).toEqual(['smtp.unknown.test']);
+    });
+
+    it('a manager who changes only the password keeps the owner’s private server', async () => {
+      const host = 'inside.example.test';
+      const { id } = (await addAs(login, host)).body;
+      for (const change of [
+        { password: 'fake-new-password' },
+        { name: 'Renamed' },
+        { from: 'other@example.test' },
+        { user: 'someone', password: 'fake-other-password' },
+      ]) {
+        expect(await send('PUT', path(id), { ...saved, host, ...change }, manager)).toMatchObject({ status: 204 });
+        expect(await row(id), JSON.stringify(change)).toMatchObject({ privateAllowed: true, settings: { host } });
+        // Back to what it was, as the owner.
+        expect((await send('PUT', path(id), { ...MAIL, host })).status).toBe(204);
+      }
+    });
+
+    it.each([
+      ['another host', { host: 'smtp.example.test' }],
+      ['another port', { host: '8.8.8.8', port: 465 }],
+    ])('a manager who changes its server makes it public only (%s)', async (_what, change) => {
+      const { id } = (await addAs(login, '8.8.8.8')).body;
+      expect((await send('PUT', path(id), { ...MAIL, ...change }, manager)).status).toBe(204);
+      expect(await row(id)).toMatchObject({ privateAllowed: false });
+      // The owner's new password is no new server.
+      expect((await send('PUT', path(id), { ...MAIL, ...change, password: 'fake-new-password' })).status).toBe(204);
+      expect(await row(id)).toMatchObject({ privateAllowed: false });
+      expect((await send('PUT', path(id), { ...MAIL, host: '10.0.0.7' })).status).toBe(204);
+      expect(await row(id)).toMatchObject({ privateAllowed: true });
+    });
+
+    it('a manager can not take over the owner’s private server with another port', async () => {
+      const { id } = (await addAs(login, '10.0.0.7')).body;
+      expect(await send('PUT', path(id), { ...MAIL, host: '10.0.0.7', port: 465 }, manager)).toStrictEqual(refused);
+      expect(await row(id)).toMatchObject({ privateAllowed: true, settings: { port: 587 } });
+    });
+
+    it('the page does not say who chose the server', async () => {
+      await addAs(manager, saved.host);
+      expect(JSON.stringify(await list())).not.toMatch(/private/i);
+    });
   });
 
   describe('two admins at once', () => {

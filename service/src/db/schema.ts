@@ -111,6 +111,9 @@ export const accounts = pgTable(
     secretSealed: text('secret_sealed').notNull(),
     // Says which key sealed the secret.
     keyMark: text('key_mark').notNull(),
+    // Whether the owner chose the server: only then it may be on our own
+    // network.
+    privateAllowed: boolean('private_allowed').notNull(),
     // Says which settings a result is of. Always later than the one before.
     changedAt: inMilliseconds('changed_at').notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

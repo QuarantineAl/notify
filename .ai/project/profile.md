@@ -72,7 +72,7 @@ service/                 the notify service (npm workspace `notify-service`)
 │   ├── inbox/           /v1/me list, count, read; DELETE /v1/recipients/<sub>
 │   ├── devices/         PUT and DELETE /v1/me/devices/<id>: a person's phones
 │   ├── channels/        phone push: expo.ts (the only file that knows Expo), its queue and worker
-│   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), the sweep, its texts, people's addresses
+│   ├── email/           the daily digest: smtp.ts (the only file that knows SMTP), public-address.ts (whether a customer's server is on the internet), the sweep, its texts, people's addresses
 │   ├── preferences/     GET and PUT /v1/me/preferences; /v1/unsubscribe, the one public page
 │   ├── stream/          /v1/me/stream (SSE) and the one LISTEN connection per copy
 │   ├── admin/           ROLE=admin: serves the built page; /admin/api/me, customers and history; admin.contract.ts, whose types the page shares
@@ -131,7 +131,7 @@ None.
 
 | Rule ID | Where | What is wrong | Risk |
 | --- | --- | --- | --- |
-| `INSEC-06` | `service/src/accounts/`, the mail server of an account | It may be a private address: an own mail server is often internal. Only the owner can add an account, and only ports 465, 587 and 2525 are possible. Confirmed by the owner on 2026-12-30. Before customers' own people can add accounts, theirs must be public (roadmap, CU-4). | Someone with the owner's login could make the worker connect to those ports inside the network. |
+| `INSEC-06` | `service/src/accounts/`, the mail server of an account that notify's owner chose | It may be a private address: an own mail server is often internal. Only for the owner (`private_allowed`), and only ports 465, 587 and 2525 are possible. Confirmed by the owner on 2026-12-30. A server that a customer's manager chose must be public: checked when it is saved and before each connection, which goes to the checked address (`service/src/email/public-address.ts`). | Someone with the owner's login could make the worker connect to those ports inside the network. |
 
 ## 9. Rule files loaded for this stack
 

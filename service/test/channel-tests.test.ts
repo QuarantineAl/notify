@@ -3,8 +3,8 @@ import { eq, sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service.js';
-import type { AccountChannel, AccountView } from '../src/admin/admin.contract.js';
-import { AdminLog } from '../src/admin-log/admin-log.service.js';
+import type { AccountChannel, AccountView, PutAccount } from '../src/admin/admin.contract.js';
+import { AdminLog, type By } from '../src/admin-log/admin-log.service.js';
 import type { CustomerId } from '../src/auth/scope.js';
 import { AccountStatus } from '../src/channel-status/account-status.service.js';
 import { ChannelTestWorker } from '../src/channel-tests/channel-tests.worker.js';
@@ -25,6 +25,7 @@ import {
   startService,
 } from './support/harness.js';
 import { captureLogs } from './support/logs.js';
+import { fakeNetwork } from './support/network.js';
 
 // As the platform runs it: admin asks, the worker tests.
 describe('the tests an admin can start', () => {
@@ -225,6 +226,31 @@ describe('the tests an admin can start', () => {
     vi.spyOn(worker.app.get(AccountsService), 'find').mockResolvedValue(undefined);
     for (const channel of ['email', 'push'] as const) expect(await run(channel)).toMatchObject({ code: 'channel-off' });
     expect(smtp.mails).toEqual([]);
+  });
+
+  // Saved at a public address by a customer's manager, and then the name moves
+  // to where the fake mail server is: inside.
+  it('a name that turns private after saving is not connected to', async () => {
+    const network = fakeNetwork({ 'smtp.example.test': ['8.8.8.8'] });
+    const manager: By = { admin: { id: '77', email: 'ana@bistro.test', isOwner: false }, requestId: 'r' };
+    // Not over HTTP, which takes only the usual ports.
+    const moved = {
+      provider: 'smtp',
+      name: 'Mail server',
+      host: 'smtp.example.test',
+      port: smtp.port,
+      from: 'mail@example.test',
+      ...MAIL_LOGIN,
+    } as PutAccount;
+    await admin.app.get(AccountsService).change(manager, accounts.customerId, ids.email, moved);
+    network.names['smtp.example.test'] = ['127.0.0.1'];
+    const opened = smtp.opened;
+    const logs = captureLogs();
+    expect(await run('email')).toMatchObject({ code: 'mail-address-private' });
+    expect(await account('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-address-private' } });
+    expect(smtp.opened).toBe(opened);
+    expect(network.connections).toEqual([]);
+    expect(logs()).not.toContain('127.0.0.1');
   });
 
   describe('of another customer', () => {

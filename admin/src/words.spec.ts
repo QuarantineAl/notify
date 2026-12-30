@@ -73,6 +73,7 @@ describe('what is broken', () => {
   it.each([
     ['a refused password', failing('mail-login-refused'), 'Enter the password again'],
     ['a server that is gone', failing('mail-unreachable'), 'Check the mail server'],
+    ['a private address', failing('mail-address-private'), 'Check the mail server'],
     ['a refused token', failing('UNAUTHORIZED', expo), 'Enter a new token'],
     ["Expo's own trouble", failing('unreachable', expo), 'Open the account'],
     ['an unreadable password', account({ state: 'unreadable' }), 'Enter the password again'],

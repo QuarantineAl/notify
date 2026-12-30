@@ -824,6 +824,7 @@ describe('the mail server’s answers', () => {
     security: 'none',
     login: MAIL_LOGIN,
     from: 'mail@example.test',
+    privateAllowed: true,
   });
   const failure = async (sending: Promise<void>): Promise<SmtpError> => {
     const error = await sending.then(

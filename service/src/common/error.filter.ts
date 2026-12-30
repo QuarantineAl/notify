@@ -4,6 +4,7 @@ import { errorText } from './error-text.js';
 import { NotifyError, type NotifyErrorKind } from './notify-error.js';
 
 const STATUS: Record<NotifyErrorKind, number> = {
+  'wrong-value': HttpStatus.BAD_REQUEST,
   invalid: HttpStatus.UNPROCESSABLE_ENTITY,
   forbidden: HttpStatus.FORBIDDEN,
   'not-found': HttpStatus.NOT_FOUND,
