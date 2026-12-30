@@ -1,8 +1,8 @@
 # An admin page for notify: design
 
-Status: **approved by the owner on 2026-12-29.** Part 1 is built
-([its plan](2026-12-29-admin-page-part-1.md)), waits for its merge and runs
-nowhere yet. The service itself is designed in
+Status: **approved by the owner on 2026-12-29.** Part 1
+([its plan](2026-12-29-admin-page-part-1.md)) is released as 0.5.0 and runs on
+dev since 2026-12-30. The service itself is designed in
 QuarantineAl/platform `docs/superpowers/specs/2026-12-26-notify-design.md`.
 
 ## Why

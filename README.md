@@ -8,9 +8,9 @@ Apps decide *who* is told *what*; notify stores, delivers, retries and
 tracks. Each organization runs its own copy next to its apps, as a catalog
 app of [the platform](https://github.com/QuarantineAl/platform).
 
-The bell, phone push and the daily email are released (0.4.0). The first part
-of [the owner's page](#the-owners-page) is built, for 0.5.0: it waits for its
-merge and runs nowhere yet. Start here:
+The bell, phone push, the daily email and the first part of
+[the owner's page](#the-owners-page) are released (0.5.0) and run on dev.
+Production doesn't run notify yet. Start here:
 
 - [docs/ROADMAP.md](docs/ROADMAP.md): every step across all repositories,
   in order, with what is done.
