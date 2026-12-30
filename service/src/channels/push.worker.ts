@@ -68,7 +68,8 @@ export class PushWorker implements OnApplicationBootstrap {
   }
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.boss.work<PushJob>(PUSH_DEAD, async (jobs: Job<PushJob>[]) => {
+    // Until it is empty, and not one job at each look.
+    await this.boss.work<PushJob>(PUSH_DEAD, { burstWhenBatchFull: true }, async (jobs: Job<PushJob>[]) => {
       for (const job of jobs) await this.giveUp(job.data);
     });
     await this.boss.work<PushJob>(PUSH, ONE_PER_CUSTOMER, async (jobs: Job<PushJob>[]) => {

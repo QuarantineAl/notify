@@ -23,7 +23,7 @@ import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
 import { type DigestLine, digestTexts, writeDigest } from './digest.js';
-import { type MailTimes, Smtp, SmtpError } from './smtp.js';
+import { type MailTimes, Smtp, SmtpError, UNCONFIRMED } from './smtp.js';
 import { unsubscribeToken } from './unsubscribe-token.js';
 
 // Tuned with real use (design, Decided 4).
@@ -62,7 +62,8 @@ export class DigestWorker implements OnApplicationBootstrap {
   }
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.boss.work<DigestJob>(DIGEST_DEAD, async (jobs: Job<DigestJob>[]) => {
+    // Until it is empty, and not one job at each look.
+    await this.boss.work<DigestJob>(DIGEST_DEAD, { burstWhenBatchFull: true }, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await this.giveUp(data.digestId);
     });
     await this.boss.work<DigestJob>(DIGEST, ONE_PER_CUSTOMER, async (jobs: Job<DigestJob>[]) => {
@@ -135,7 +136,7 @@ export class DigestWorker implements OnApplicationBootstrap {
   // Everything is asked now, not when it was queued: since then the person
   // may have read it, turned emails off or left. Safe to run again: only one
   // that still waits is sent (IDEM-05).
-  async send(digestId: string): Promise<void> {
+  async send(digestId: string, mailTimes = MAIL_TIMES): Promise<void> {
     const { db } = this.database;
     const [digest] = await db
       .select()
@@ -165,8 +166,12 @@ export class DigestWorker implements OnApplicationBootstrap {
     const { defaultLocale } = await this.apps.textsFor(app, []);
     const token = unsubscribeToken({ app, tenant, sub: recipient }, this.unsubscribeSecret);
     const unsubscribeUrl = `${this.publicUrl}/v1/unsubscribe?t=${token}`;
+    // It went out once and may have arrived, so this try is the last. Ended
+    // before it starts, since the worker can die meanwhile.
+    const isLast = digest.error === UNCONFIRMED;
+    if (isLast) await this.save(digestId, 'failed', UNCONFIRMED);
     try {
-      await new Smtp(account, this.publicUrl, MAIL_TIMES).send({
+      await new Smtp(account, this.publicUrl, mailTimes).send({
         id: digestId,
         fromName: email.name,
         to: address.email,
@@ -176,8 +181,10 @@ export class DigestWorker implements OnApplicationBootstrap {
     } catch (error) {
       if (!(error instanceof SmtpError)) throw error;
       if (error.channelDown) {
-        await this.saveReason(digestId, error.code);
         await this.status.failed(accountId, settingsAt, error.code, error);
+        if (isLast)
+          return this.logger.warn(`Digest ${digestId} may have arrived, so it is not tried again: ${error.message}`);
+        await this.saveReason(digestId, error.code);
         throw error;
       }
       // Writing to it every day would make us look like spam. It is learned
@@ -200,12 +207,13 @@ export class DigestWorker implements OnApplicationBootstrap {
   }
 
   // Why it did not go out. It is tried again. Until then, and if it never
-  // works, the first reason is why.
+  // works, the first reason is why. Only UNCONFIRMED always counts.
   private async saveReason(id: string, code: string): Promise<void> {
+    const replaces = code === UNCONFIRMED ? undefined : isNull(digests.error);
     await this.database.db
       .update(digests)
       .set({ error: code, updatedAt: sql`now()` })
-      .where(and(eq(digests.id, id), eq(digests.status, 'pending'), isNull(digests.error)));
+      .where(and(eq(digests.id, id), eq(digests.status, 'pending'), replaces));
   }
 
   // The newest unread ones of this digest, as the bell shows them.
@@ -244,11 +252,13 @@ export class DigestWorker implements OnApplicationBootstrap {
     });
   }
 
+  // What was sent is sent, also when its last try had ended it already.
   private async save(id: string, status: 'sent' | 'failed' | 'skipped', error: string | null = null): Promise<void> {
+    const waits = status === 'sent' ? undefined : eq(digests.status, 'pending');
     await this.database.db
       .update(digests)
       .set({ status, error, updatedAt: sql`now()` })
-      .where(and(eq(digests.id, id), eq(digests.status, 'pending')));
+      .where(and(eq(digests.id, id), waits));
   }
 
   // The retries ran out: the mail server was down for hours.
@@ -260,20 +270,22 @@ export class DigestWorker implements OnApplicationBootstrap {
   // Ends a digest that was never sent, and gives the person's mark back, so
   // that a later one says it: tomorrow's after a failure, which keeps its
   // code. When emails were off (skipped), the 24 hours are given back too.
-  // If the mail server took the mail but its answer was lost, the news can be
-  // sent twice; losing it would be worse.
+  // One that may have arrived has failed, and its news stays in the bell only.
   private async endUnsaid(digestId: string, status: 'failed' | 'skipped'): Promise<void> {
     await this.database.transaction(async ({ db }) => {
       const [digest] = await db
-        .update(digests)
-        .set({
-          status,
-          error: status === 'failed' ? sql`coalesce(${digests.error}, 'gave-up')` : null,
-          updatedAt: sql`now()`,
-        })
+        .select()
+        .from(digests)
         .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')))
-        .returning();
+        .for('update');
       if (!digest) return;
+      const mayHaveArrived = digest.error === UNCONFIRMED;
+      const ends = mayHaveArrived ? 'failed' : status;
+      await db
+        .update(digests)
+        .set({ status: ends, error: ends === 'failed' ? (digest.error ?? 'gave-up') : null, updatedAt: sql`now()` })
+        .where(eq(digests.id, digestId));
+      if (mayHaveArrived) return;
       await db
         .update(emailAddresses)
         .set({ digestSeq: digest.afterSeq, ...(status === 'skipped' && { digestAt: null }) })

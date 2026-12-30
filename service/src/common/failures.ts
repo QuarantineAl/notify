@@ -22,6 +22,11 @@ export const FAILURES: Record<string, Failure> = {
     meaning: "The mail server can't be reached. Check its name and port.",
     channelDown: true,
   },
+  'mail-unconfirmed': {
+    meaning:
+      'The mail server took an email but did not confirm it in time. It may have arrived, so notify sends it twice at most.',
+    channelDown: true,
+  },
   'mail-refused': {
     meaning: "The mail server refused the email. Check the sender address and the account's limits.",
     channelDown: true,

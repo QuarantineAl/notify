@@ -545,6 +545,7 @@ describe('while emails are off', () => {
   beforeEach(async () => {
     await turnOn();
     await rows('truncate digests, email_addresses, notifications');
+    await rows(END_RESTS);
     await rows(
       `insert into email_addresses (app, recipient, email, digest_seq) values ('wishora', 'ana', 'ana@example.test', 0)`,
     );
@@ -659,6 +660,129 @@ describe('while emails are off', () => {
     expect(await digests()).toEqual([{ id, status: 'sent', error: null }]);
   });
 
+  describe('taken but not confirmed', () => {
+    const UNCONFIRMED = 'mail-unconfirmed';
+    const byAnswer = { answerMs: 150, totalMs: 15_000 };
+    const byTotal = { answerMs: 15_000, totalMs: 150 };
+    const send = (id: string, times = byAnswer) => worker.send(id, times);
+    const firstTry = async (id: string, times = byAnswer) => {
+      smtp.confirms = false;
+      await expect(send(id, times)).rejects.toThrow(SmtpError);
+      expect(await digests()).toEqual([{ id, status: 'pending', error: UNCONFIRMED }]);
+    };
+    // A day later, with the news still unread.
+    const nextSweep = async () => {
+      await rows(`update email_addresses set digest_at = digest_at - interval '25 hours'`);
+      await worker.sweep();
+    };
+    const endsForGood = async (id: string) => {
+      await send(id);
+      await nextSweep();
+      expect(await digests()).toEqual([{ id, status: 'failed', error: UNCONFIRMED }]);
+    };
+
+    beforeEach(() => {
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      smtp.confirms = true;
+    });
+
+    it.each([
+      ['the time to answer', byAnswer],
+      ['the total time', byTotal],
+    ])('goes out twice at most, and its news makes no new digest: over %s', async (_limit, times) => {
+      const id = await queued();
+      await firstTry(id, times);
+      expect(await accounts.find('email')).toMatchObject({ state: 'failing', failure: { code: UNCONFIRMED } });
+      // Without a rest: the second try goes out at once.
+      await send(id, times);
+      expect(smtp.mails).toHaveLength(2);
+      const ids = smtp.mails.map(({ source }) => /^Message-ID: (.*)$/im.exec(source)![1]);
+      expect(ids[0]).toBe(ids[1]);
+      await endsForGood(id);
+      expect(smtp.mails).toHaveLength(2);
+    });
+
+    it('is sent when the second try is confirmed', async () => {
+      const id = await queued();
+      await firstTry(id);
+      smtp.confirms = true;
+      await send(id);
+      expect(await digests()).toEqual([{ id, status: 'sent', error: null }]);
+    });
+
+    it('counts also after a try that failed for another reason', async () => {
+      const id = await queued();
+      smtp.refusals.push('451 try later');
+      await expect(send(id)).rejects.toThrow('451');
+      await firstTry(id);
+      await send(id);
+      await endsForGood(id);
+      expect(smtp.mails).toHaveLength(2);
+    });
+
+    it.each(['451 try later', '550 5.1.1 no such user'])('ends when the second try meets "%s"', async (refusal) => {
+      const id = await queued();
+      await firstTry(id);
+      smtp.refusals.push(refusal);
+      await send(id);
+      await endsForGood(id);
+      expect(smtp.mails).toHaveLength(1);
+    });
+
+    it('ends when the worker dies during the second try', async () => {
+      const id = await queued();
+      await firstTry(id);
+      vi.spyOn(Smtp.prototype, 'send').mockRejectedValueOnce(new Error('as if killed'));
+      await expect(send(id)).rejects.toThrow('killed');
+      await endsForGood(id);
+      expect(smtp.mails).toHaveLength(1);
+    });
+
+    it.each([
+      ['off', switchOff],
+      ['paused', pause],
+    ])('is not told again when emails are %s before the second try', async (_state, turnOff) => {
+      const id = await queued();
+      await firstTry(id);
+      await turnOff();
+      await send(id);
+      await turnOn();
+      await endsForGood(id);
+      expect(smtp.mails).toHaveLength(1);
+    });
+
+    it('is not told again when its retries run out during a rest', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      const id = await queued();
+      await firstTry(id);
+      await rows(`update account_status set rest_until = now() + interval '1 minute'`);
+      await expect(send(id)).rejects.toThrow('rests');
+      await worker.giveUp(id);
+      await endsForGood(id);
+      expect(smtp.mails).toHaveLength(1);
+    });
+  });
+
+  it('is tried as often as ever when the time was over before the server had the mail', async () => {
+    const id = await queued();
+    smtp.silent = true;
+    try {
+      for (let n = 1; n <= 3; n++) {
+        await expect(worker.send(id, { answerMs: 100, totalMs: 15_000 })).rejects.toThrow(SmtpError);
+        await rows(END_RESTS);
+      }
+      expect(await digests()).toEqual([{ id, status: 'pending', error: 'mail-unreachable' }]);
+    } finally {
+      smtp.silent = false;
+    }
+    await worker.send(id);
+    expect(await digests()).toEqual([{ id, status: 'sent', error: null }]);
+    expect(smtp.mails).toHaveLength(1);
+  });
+
   it('says only that it gave up when no try had a code', async () => {
     const id = await queued();
     const { digest_at: digestAt } = await mark();
@@ -742,14 +866,41 @@ describe('the mail server’s answers', () => {
   });
 
   it.each([
-    ['is given up after the time to answer', { ...TIMES, answerMs: 200 }],
-    ['is given up after the total time', { ...TIMES, totalMs: 200 }],
+    // The other limit is longer than a test may take.
+    ['is given up after the time to answer', { answerMs: 200, totalMs: 60_000 }],
+    ['is given up after the total time', { answerMs: 60_000, totalMs: 200 }],
   ])('a mail server that never answers %s, and the connection is closed', async (_when, times) => {
     server.silent = true;
     const sending = failure(new Smtp(config(server.port), PUBLIC_URL, times).send(mail));
-    await eventually(async () => server.open === 1);
     expect(await sending).toMatchObject({ code: 'mail-unreachable' });
+    expect(server.opened).toBe(1);
     await eventually(async () => server.open === 0);
+  });
+
+  it.each([
+    ['the time to answer', { answerMs: 200, totalMs: 60_000 }],
+    ['the total time', { answerMs: 60_000, totalMs: 200 }],
+  ])('a mail that is taken but not confirmed within %s is mail-unconfirmed', async (_limit, times) => {
+    server.confirms = false;
+    const error = await failure(new Smtp(config(server.port), PUBLIC_URL, times).send(mail));
+    expect(error).toMatchObject({ code: 'mail-unconfirmed', channelDown: true, restAtMostSeconds: undefined });
+    expect(server.mails).toHaveLength(1);
+  });
+
+  it('silence just before the mail is handed over is mail-unreachable', async () => {
+    server.silent = 'DATA';
+    const times = { answerMs: 200, totalMs: 60_000 };
+    expect(await failure(new Smtp(config(server.port), PUBLIC_URL, times).send(mail))).toMatchObject({
+      code: 'mail-unreachable',
+    });
+  });
+
+  it('a connection that breaks before the mail is confirmed is mail-unconfirmed too', async () => {
+    server.confirms = false;
+    const sending = failure(new Smtp(config(server.port), PUBLIC_URL, TIMES).send(mail));
+    await eventually(async () => server.mails.length === 1);
+    server.hangUp();
+    expect(await sending).toMatchObject({ code: 'mail-unconfirmed' });
   });
 
   it('a mail without an unsubscribe link has no headers for one', async () => {

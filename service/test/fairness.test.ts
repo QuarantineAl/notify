@@ -14,7 +14,7 @@ import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { DigestWorker } from '../src/email/digest.worker.js';
 import { FanOutWorker } from '../src/events/fan-out.worker.js';
-import { BOSS, DIGEST, PUSH } from '../src/jobs/jobs.module.js';
+import { BOSS, DIGEST, DIGEST_DEAD, PUSH, PUSH_DEAD } from '../src/jobs/jobs.module.js';
 import { seedCustomer } from './support/customers.js';
 import {
   accountsOf,
@@ -426,6 +426,28 @@ describe('one customer’s trouble', () => {
       ).reduce((sum, seconds) => sum + seconds, 0);
       expect(2 * restSeconds).toBeLessThan(atLeast);
     });
+  });
+
+  // Each queue has one place for all customers.
+  it.each([PUSH_DEAD, DIGEST_DEAD])('%s works all that waits, not one job at each look', async (queue) => {
+    const boss = service.app.get<PgBoss>(BOSS);
+    const digestId = randomUUID();
+    const ids = await boss.insert(
+      queue,
+      Array.from({ length: 5 }, () => ({ data: queue === PUSH_DEAD ? { deliveryIds: [] } : { digestId } })),
+      { returnId: true },
+    );
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const [took] = await eventually(async () => {
+      const done = await rows(
+        `select count(*)::int as count, extract(epoch from max(completed_on) - min(started_on))::float as seconds
+         from pgboss.job where id = any($1) and state = 'completed'`,
+        [ids],
+      );
+      return done[0].count === 5 && done;
+    }, 15_000);
+    // Less than the time between two looks.
+    expect(took.seconds).toBeLessThan(2);
   });
 
   // As in a deploy. A job left active would block its customer's queue until

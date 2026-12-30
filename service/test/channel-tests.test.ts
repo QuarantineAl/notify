@@ -162,6 +162,22 @@ describe('the tests an admin can start', () => {
     expect(smtp.mails).toEqual([]);
   });
 
+  it('says when the mail server took the mail but did not confirm it, and lets the account not rest', async () => {
+    const { id: logId } = await run('email');
+    captureLogs();
+    smtp.confirms = false;
+    const job = { logId, customerId: accounts.customerId, accountId: ids.email };
+    try {
+      expect(await worker.app.get(ChannelTestWorker).test(job, { answerMs: 5_000, totalMs: 150 })).toBe(
+        'mail-unconfirmed',
+      );
+    } finally {
+      smtp.confirms = true;
+    }
+    expect(await account('email')).toMatchObject({ state: 'failing', failure: { code: 'mail-unconfirmed' } });
+    expect(await database.db.select({ until: accountStatus.restUntil }).from(accountStatus)).toEqual([{ until: null }]);
+  });
+
   it('checks the Expo token without sending anything, also for an admin without an address', async () => {
     const bearer = await signIn('admin-no-address');
     expect(await run('push', bearer)).toMatchObject({ code: null });

@@ -277,8 +277,12 @@ export class FakeSmtp {
   login: { user: string; password: string } | null = null;
   // How long it takes for each answer.
   slowMs = 0;
-  // Greets, and then says nothing any more.
-  silent = false;
+  // Greets, and then says nothing any more. DATA: only when it is to get the mail.
+  silent: boolean | 'DATA' = false;
+  // Takes each mail, but never says so.
+  confirms = true;
+  // Connections it ever had.
+  opened = 0;
   port = 0;
   private server: TcpServer | null = null;
   private readonly sockets = new Set<Socket>();
@@ -310,6 +314,7 @@ export class FakeSmtp {
 
   private talk(socket: Socket): void {
     this.sockets.add(socket);
+    this.opened++;
     socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
     const write = (line: string) => socket.write(`${line}\r\n`);
     const say = (line: string) => (this.slowMs ? setTimeout(write, this.slowMs, line) : write(line));
@@ -318,7 +323,7 @@ export class FakeSmtp {
     let source: string[] | null = null;
     let rest = '';
     const read = (line: string) => {
-      if (this.silent) return;
+      if (this.silent === true) return;
       if (source) {
         if (line !== '.') {
           source.push(line.startsWith('..') ? line.slice(1) : line);
@@ -326,7 +331,7 @@ export class FakeSmtp {
         }
         this.mails.push({ from, to, source: source.join('\n') });
         source = null;
-        say('250 taken');
+        if (this.confirms) say('250 taken');
         return;
       }
       const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
@@ -348,6 +353,7 @@ export class FakeSmtp {
         if (refusal) return void say(refusal);
       }
       if (command === 'DATA') {
+        if (this.silent) return;
         source = [];
         return void say('354 go on');
       }

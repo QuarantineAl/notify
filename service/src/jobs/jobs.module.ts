@@ -1,5 +1,5 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
-import { PgBoss, type SendOptions } from 'pg-boss';
+import { PgBoss, type ScheduleOptions, type SendOptions } from 'pg-boss';
 import { type Config, works } from '../config.js';
 import { connectionOptions } from '../db/database.js';
 
@@ -23,13 +23,20 @@ export const COUNT_DAYS = 'count-days';
 export const DONE_JOB_SECONDS = 3_600;
 
 // pg-boss for everybody else. A job that is sent names its customer, because
-// ONE_PER_CUSTOMER doesn't limit one without a group.
-export type Boss = Pick<PgBoss, 'work' | 'schedule' | 'findJobs'> & {
+// ONE_PER_CUSTOMER doesn't limit one without a group. Only the queues that
+// work for everybody run on a schedule.
+export type Boss = Pick<PgBoss, 'work' | 'findJobs'> & {
   send(
     queue: typeof FAN_OUT | typeof PUSH | typeof DIGEST | typeof CHANNEL_TEST,
     job: object,
     options: SendOptions & { group: { id: string } },
   ): Promise<string | null>;
+  schedule(
+    queue: typeof PUSH_RECEIPTS | typeof DIGEST_SWEEP | typeof RETENTION | typeof COUNT_DAYS,
+    cron: string,
+    data: null,
+    options: ScheduleOptions,
+  ): Promise<void>;
 };
 
 // How the worker takes jobs that people wait for.
