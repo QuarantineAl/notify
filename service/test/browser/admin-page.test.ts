@@ -1013,6 +1013,8 @@ describe('the login', () => {
     await page.clock.install();
     await page.goto(`/customers/${customer}`);
     await heading(visited, 'Bistro Group').waitFor();
+    // On its own request: it would find the login ended too, and offer its own "Try again".
+    await section(visited, 'History').getByText('Nothing yet.').waitFor();
     visited.login.token = await admin.zitadel.loginToken('owner', { ...OWNER, expiresIn: -60 });
     visited.expected.add('401');
     await page.clock.runFor(30_000);
@@ -1046,6 +1048,8 @@ describe('the login', () => {
     await page.clock.install();
     await page.goto(`/customers/${customer}`);
     await heading(visited, 'Bistro Group').waitFor();
+    // On its own request: it would find the login ended too, and offer its own "Try again".
+    await section(visited, 'History').getByText('Nothing yet.').waitFor();
     visited.login.token = await admin.zitadel.loginToken('owner', { ...OWNER, expiresIn: -60 });
     visited.expected.add('401');
     await button(visited, 'Pause sending').click();
