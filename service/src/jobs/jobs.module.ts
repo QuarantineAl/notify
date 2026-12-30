@@ -84,8 +84,9 @@ export async function jobRunsFor(sql: SqlExecutor, customerId: string): Promise<
 }
 
 // The events that are not in the bell yet, also those that failed once and are
-// tried again. Not those that failed for good. `customerIds`: null for all.
-// Like deleteJobsOf: pg-boss can't count by customer, app or type.
+// tried again. Not those that failed for good. A big one that runs has written
+// some of its pushes already, so whoever adds those counts it twice for a
+// moment. `customerIds`: null for all. Like deleteJobsOf: pg-boss can't count by customer, app or type.
 export async function waitingEvents(
   sql: SqlExecutor,
   customerIds: readonly string[] | null,

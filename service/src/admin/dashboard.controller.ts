@@ -1,16 +1,16 @@
 import { Controller, Get, Query, Req } from '@nestjs/common';
 import { Allow, type AuthedRequest, CurrentScope, Needs } from '../auth/access.js';
-import { Refusals } from '../auth/refusals.js';
 import type { Scope } from '../auth/scope.js';
 import { DashboardService } from '../statistics/dashboard.service.js';
 import { type DashboardQuery, dashboardQuerySchema, type DashboardView } from './admin.contract.js';
+import { Filters } from './filters.js';
 
 @Controller('admin/api/dashboard')
 @Allow('admin')
 export class DashboardController {
   constructor(
     private readonly dashboard: DashboardService,
-    private readonly refusals: Refusals,
+    private readonly filters: Filters,
   ) {}
 
   @Get()
@@ -20,8 +20,7 @@ export class DashboardController {
     @CurrentScope() scope: Scope,
     @Query({ schema: dashboardQuerySchema }) query: DashboardQuery,
   ): Promise<DashboardView> {
-    // The service would not find it either. Here it is kept who asked.
-    if (query.customer && !scope.allows(query.customer, 'see')) throw await this.refusals.unknownCustomer(request);
+    await this.filters.check(request, query);
     return this.dashboard.view(scope, query);
   }
 }

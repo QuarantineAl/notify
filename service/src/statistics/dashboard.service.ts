@@ -85,11 +85,9 @@ export class DashboardService {
     );
     const chosen = query.type ? counts.filter(({ name }) => name === query.type) : counts;
     const inPeriod = chosen.filter(({ day }) => day >= from);
+    const before = chosen.filter(({ day }) => day < from);
     const byDay = groupBy(inPeriod, 'day');
-    const countsOf = (list: Count[], channel: Channel) => add(list, channels.includes(channel) ? channel : null);
-    const sentIn = (list: Count[]) => channels.reduce((total, channel) => total + countsOf(list, channel).sent, 0);
-    const push = countsOf(inPeriod, 'push');
-    const email = countsOf(inPeriod, 'email');
+    const { compared, ...totals } = totalsOf(inPeriod, before, to, channels);
 
     const broken = await this.brokenAccounts(scope, query, new Set(names.keys()));
     const bellFailures = await this.bell.failuresOf(appNames);
@@ -103,22 +101,6 @@ export class DashboardService {
     // It starts where there is something to compare.
     const by = query.app ? 'type' : query.customer || customers.length === 1 ? 'app' : 'customer';
     const groups = groupsOf(by, query.type ? [query.type] : types, apps, names);
-    const byName = groupBy(inPeriod, 'name');
-    const rows = groups.map((group) => {
-      const own = group.names.flatMap((name) => byName.get(name) ?? []);
-      return {
-        key: group.key,
-        name: group.name,
-        push: countsOf(own, 'push'),
-        email: by === 'type' ? null : countsOf(own, 'email'),
-        failing: failingOf(group),
-      };
-    });
-    const sentOf = (row: (typeof rows)[number]) => row.push.sent + (row.email?.sent ?? 0);
-
-    const full = inPeriod.filter(({ day }) => day < to);
-    const before = chosen.filter(({ day }) => day < from);
-    const compare = (number: (list: Count[]) => number): [number, number] => [number(full), number(before)];
     return {
       countedAt: countedAt?.toISOString() ?? null,
       choices: {
@@ -131,30 +113,19 @@ export class DashboardService {
         ...broken.map((account) => problemOf(account, names)).sort((a, b) => a.since.localeCompare(b.since)),
       ],
       totals: {
-        sent: push.sent + email.sent,
-        failed: push.failed + email.failed,
-        unanswered: push.unanswered,
-        lines: bellSum(inPeriod, 'lines'),
-        read: bellSum(inPeriod, 'read'),
-        compared: (await this.isCountedSince(appNames, beforeFrom))
-          ? {
-              sent: compare(sentIn),
-              lines: compare((list) => bellSum(list, 'lines')),
-              read: compare((list) => bellSum(list, 'read')),
-            }
-          : null,
+        ...totals,
+        compared: (await this.isCountedSince(appNames, beforeFrom)) ? compared : null,
         waiting: await this.waiting(apps, query),
       },
       charts: channels.map((channel) => ({
         channel,
         days: daysFrom(from, query.days).map((day) => {
-          const { sent, failed } = countsOf(byDay.get(day) ?? [], channel);
+          const { sent, failed } = add(byDay.get(day) ?? [], channel);
           return { day, sent, failed };
         }),
       })),
       emailCounted,
-      // The names are in order already, and sorting keeps that.
-      table: { by, rows: rows.sort((a, b) => sentOf(b) - sentOf(a)) },
+      table: { by, rows: rowsOf(by, groups, inPeriod, channels, failingOf) },
     };
   }
 
@@ -278,10 +249,54 @@ function groupsOf(
   }
 }
 
-// All 0 without a channel: the filters leave it out.
-function add(list: Count[], channel: Channel | null): Counts {
+// `before`: of as many days before the period. `today` is not over, so it is
+// left out of the comparison. `channels`: those that the filters leave in.
+function totalsOf(inPeriod: Count[], before: Count[], today: string, channels: Channel[]) {
+  const all = channels.map((channel) => add(inPeriod, channel));
+  const total = (what: keyof Counts) => all.reduce((sum, counts) => sum + counts[what], 0);
+  const full = inPeriod.filter(({ day }) => day < today);
+  const compare = (number: (list: Count[]) => number): [number, number] => [number(full), number(before)];
+  return {
+    sent: total('sent'),
+    failed: total('failed'),
+    unanswered: total('unanswered'),
+    lines: bellSum(inPeriod, 'lines'),
+    read: bellSum(inPeriod, 'read'),
+    compared: {
+      sent: compare((list) => channels.reduce((sum, channel) => sum + add(list, channel).sent, 0)),
+      lines: compare((list) => bellSum(list, 'lines')),
+      read: compare((list) => bellSum(list, 'read')),
+    },
+  };
+}
+
+// Most sent first. The groups are in order by name, and sorting keeps that.
+function rowsOf(
+  by: DashboardView['table']['by'],
+  groups: Group[],
+  inPeriod: Count[],
+  channels: Channel[],
+  failingOf: (group: Group) => (Channel | 'bell')[],
+): DashboardView['table']['rows'] {
+  const byName = groupBy(inPeriod, 'name');
+  const countsOf = (list: Count[], channel: Channel) => add(channels.includes(channel) ? list : [], channel);
+  const sentOf = (row: DashboardView['table']['rows'][number]) => row.push.sent + (row.email?.sent ?? 0);
+  return groups
+    .map((group) => {
+      const own = group.names.flatMap((name) => byName.get(name) ?? []);
+      return {
+        key: group.key,
+        name: group.name,
+        push: countsOf(own, 'push'),
+        email: by === 'type' ? null : countsOf(own, 'email'),
+        failing: failingOf(group),
+      };
+    })
+    .sort((a, b) => sentOf(b) - sentOf(a));
+}
+
+function add(list: Count[], channel: Channel): Counts {
   const counts: Counts = { sent: 0, failed: 0, skipped: 0, unanswered: 0 };
-  if (!channel) return counts;
   for (const one of list) {
     const meaning = one.channel === channel && MEANING[channel][one.outcome];
     if (meaning) counts[meaning] += one.number;

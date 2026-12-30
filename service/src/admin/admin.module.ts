@@ -7,6 +7,7 @@ import { MembersModule } from '../members/members.module.js';
 import { StatisticsModule } from '../statistics/statistics.module.js';
 import { CustomersController } from './customers.controller.js';
 import { DashboardController } from './dashboard.controller.js';
+import { Filters } from './filters.js';
 import { HistoryController } from './history.controller.js';
 import { HistoryService } from './history.service.js';
 import { MeController } from './me.controller.js';
@@ -17,6 +18,6 @@ import { PeopleService } from './people.service.js';
 @Module({
   imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule, MembersModule, StatisticsModule],
   controllers: [MeController, DashboardController, HistoryController, CustomersController, PeopleController],
-  providers: [HistoryService, PeopleService],
+  providers: [Filters, HistoryService, PeopleService],
 })
 export class AdminModule {}

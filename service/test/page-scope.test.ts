@@ -569,6 +569,26 @@ describe('who may see what on the page', () => {
     expect(all).toContain('{"team":false,"email":"manager@alpha.test"}');
   });
 
+  it('a filter that names an app of others is kept like a customer of others', async () => {
+    await addMember(alpha.id, 'curious', 'viewer');
+    const bearer = await loginOf('curious', 'curious@example.test');
+    const mine = eq(adminLog.adminId, 'curious');
+    for (const query of [`app=${alpha.app}`, `app=${beta.app}`, 'app=nothing', `customer=${beta.id}`]) {
+      await send('GET', `/dashboard?${query}`, bearer);
+    }
+    const kept = await database.db.select().from(adminLog).where(mine);
+    expect(kept).toHaveLength(3);
+    // Not which one, and nobody but the owner sees it.
+    for (const row of kept) expect(row).toMatchObject({ subject: 'GET /admin/api/dashboard', customerId: null });
+    expect(warned.mock.calls.map(String).join('\n')).not.toMatch(/app-beta|nothing/);
+    await Promise.all(Array.from({ length: 12 }, () => send('GET', `/dashboard?app=${beta.app}`, bearer)));
+    expect(await database.db.$count(adminLog, mine)).toBe(10);
+    // The owner may see all of them, so that is only a wrong address.
+    const before = await database.db.$count(adminLog);
+    expect((await send('GET', '/dashboard?app=nothing', await owner())).status).toBe(404);
+    expect(await database.db.$count(adminLog)).toBe(before);
+  });
+
   it('a refusal is in the history, at most 10 an hour', async () => {
     await addMember(alpha.id, 'prober', 'viewer');
     const bearer = await loginOf('prober', 'prober@example.test');

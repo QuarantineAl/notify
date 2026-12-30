@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AdminLog } from '../admin-log/admin-log.service.js';
 import { NotifyError } from '../common/notify-error.js';
+import { noSuchApp } from '../apps/apps.service.js';
 import { requestId } from '../common/request-id.js';
 import type { AuthedRequest } from './access.js';
 
@@ -21,6 +22,12 @@ export class Refusals {
   async unknownCustomer(request: AuthedRequest): Promise<NotifyError> {
     await this.record(request, 'not their customer');
     return noSuchCustomer();
+  }
+
+  // An app of others, or none at all.
+  async unknownApp(request: AuthedRequest): Promise<NotifyError> {
+    await this.record(request, 'not their app');
+    return noSuchApp();
   }
 
   // In the log and the history. That one gets only the route: a customer's id

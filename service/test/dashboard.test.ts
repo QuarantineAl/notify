@@ -90,6 +90,7 @@ describe('the dashboard’s numbers', () => {
     { app: 'wishora', type: 'group.chat', days: 30, people: ['ana', 'ben', 'fay'] },
     { app: 'wishora', type: 'gift.reserved', days: 58, people: ['ana'] },
     { app: 'wishora', type: 'gift.reserved', days: 89, people: ['ana', 'eva'] },
+    { app: 'wishora', type: 'gift.reserved', days: 120, people: ['ana', 'ben'] },
     { app: 'wishora', type: 'gift.reserved', days: 200, people: ['ana'] },
     { app: 'termini', type: 'booking', days: 0, people: ['ana', 'ben'] },
     { app: 'termini', type: 'booking', days: 12, people: ['ana'] },
@@ -373,6 +374,10 @@ describe('the dashboard’s numbers', () => {
       const own = byHand({ days: 30, app }).totals;
       for (const number of [own.sent, own.failed, own.unanswered, own.lines, own.read])
         expect(number).toBeGreaterThan(0);
+    }
+    for (const days of [7, 30, 90] as const) {
+      const [, before] = byHand({ days, app: 'wishora' }).totals.compared!.sent;
+      expect(before, `${days} days before`).toBeGreaterThan(0);
     }
     expect(count(seen, 'push').skipped).toBe(3);
     expect(count(seen, 'email')).toMatchObject({ failed: 3, skipped: 1 });
