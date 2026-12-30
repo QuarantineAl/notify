@@ -185,8 +185,9 @@ describe('a database that 0.6.0 has used', () => {
     expect(await everyRow()).toEqual({
       ...before,
       customers: before.customers!.map((row) => ({ ...(row as object), removing_since: null })),
-      admin_log: before.admin_log!.map((row) => ({ ...(row as object), by_team: true })),
+      admin_log: before.admin_log!.map((row) => ({ ...(row as object), by_team: true, number: null })),
       accounts: before.accounts!.map((row) => ({ ...(row as object), private_allowed: true })),
+      worker_status: before.worker_status!.map((row) => ({ ...(row as object), counted_at: null })),
     });
     expect((await client.query('select * from members')).rows).toEqual([]);
     expect((await client.query('select * from retired_apps')).rows).toEqual([]);

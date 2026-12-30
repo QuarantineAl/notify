@@ -6,19 +6,21 @@ import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { adminLog } from '../db/schema.js';
 
-export type AdminAction = 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed';
+export type AdminAction = 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed' | 'retried' | 'discarded';
 
 export interface AdminLogEntry {
   admin: Admin;
   action: AdminAction;
-  object: 'customer' | 'app' | 'account' | 'person';
+  object: 'customer' | 'app' | 'account' | 'person' | 'event';
   // Null for what belongs to no customer.
   customerId: string | null;
   // The name of the customer, app or account it was done to. Of a person:
-  // their address, or their id when that isn't known.
+  // their address, or their id when that isn't known. Of events: their app.
   subject: string | null;
   // Names of the changed fields, never their values.
   fields?: string[];
+  // How many events.
+  number?: number;
   requestId: string;
 }
 
@@ -37,6 +39,7 @@ export interface LogPage {
     customerId: string | null;
     subject: string | null;
     fields: string[];
+    number: number | null;
   }[];
   // Null when there is nothing older.
   next: number | null;
@@ -64,6 +67,7 @@ export class AdminLog {
         customerId: entry.customerId,
         subject: entry.subject,
         fields: entry.fields,
+        number: entry.number,
         result: 'ok',
         requestId: entry.requestId,
       })
@@ -107,6 +111,7 @@ export class AdminLog {
         customerId: adminLog.customerId,
         subject: adminLog.subject,
         fields: adminLog.fields,
+        number: adminLog.number,
       })
       .from(adminLog)
       .where(

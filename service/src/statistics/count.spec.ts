@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Boss } from '../jobs/jobs.module.js';
 import { AppsService } from '../apps/apps.service.js';
+import { WorkerStatus } from '../channel-status/worker-status.service.js';
 import type { Database } from '../db/database.js';
 import { dailyCounts, deliveries, digests, idempotencyKeys, notifications } from '../db/schema.js';
 import { InboxService } from '../inbox/inbox.service.js';
@@ -145,8 +146,9 @@ describe('countDays', () => {
     // The first by name, so that another comes after it.
     await database.db.execute(sql`alter table daily_counts add constraint refused check (app <> 'termini')`);
     try {
-      const worker = new CountWorker(database, {} as Boss, new AppsService(database));
+      const worker = new CountWorker(database, {} as Boss, new AppsService(database), new WorkerStatus(database));
       await expect(worker.count(TODAY)).rejects.toThrow('1 of 2');
+      expect(await new WorkerStatus(database).countedAt()).toBeNull();
     } finally {
       await database.db.execute(sql`alter table daily_counts drop constraint refused`);
       vi.restoreAllMocks();
@@ -297,7 +299,7 @@ describe('countDays', () => {
     await count(TODAY);
     expect(await counted()).toContain('2026-12-28 wishora chat bell lines 2');
 
-    await new InboxService(database, new AppsService(database)).forget('wishora', 'ben');
+    await new InboxService(database, {} as Boss, new AppsService(database)).forget('wishora', 'ben');
     await count(TODAY);
 
     // The event itself was for two people and holds no names.

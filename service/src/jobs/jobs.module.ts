@@ -1,7 +1,8 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
-import { PgBoss, type ScheduleOptions, type SendOptions } from 'pg-boss';
+import { type JobInsert, PgBoss, type ScheduleOptions, type SendOptions } from 'pg-boss';
 import { type Config, works } from '../config.js';
 import { connectionOptions, type SqlExecutor } from '../db/database.js';
+import type { FanOutJob } from '../events/fan-out.js';
 
 export const BOSS = Symbol('PgBoss');
 
@@ -28,6 +29,9 @@ const OF_A_CUSTOMER = [FAN_OUT, FAN_OUT_DEAD, PUSH, PUSH_DEAD, DIGEST, DIGEST_DE
 // would keep it for a week).
 export const DONE_JOB_SECONDS = 3_600;
 
+// How long an event that failed for good can be sent again.
+const DEAD_EVENT_SECONDS = 7 * 86_400;
+
 // pg-boss for everybody else. A job that is sent names its customer, because
 // ONE_PER_CUSTOMER doesn't limit one without a group, and removing a customer
 // finds its jobs by it. Only the queues that work for everybody run on a
@@ -38,6 +42,12 @@ export type Boss = Pick<PgBoss, 'work' | 'findJobs' | 'deleteJob'> & {
     job: object,
     options: SendOptions & { group: { id: string } },
   ): Promise<string | null>;
+  // Many at once.
+  insert(
+    queue: typeof FAN_OUT,
+    jobs: (JobInsert & { group: { id: string } })[],
+    options: { db: SqlExecutor },
+  ): Promise<unknown>;
   schedule(
     queue: typeof PUSH_RECEIPTS | typeof DIGEST_SWEEP | typeof RETENTION | typeof COUNT_DAYS | typeof REMOVAL_SWEEP,
     cron: string,
@@ -81,6 +91,200 @@ export async function jobRunsFor(sql: SqlExecutor, customerId: string): Promise<
     [customerId, OF_A_CUSTOMER],
   );
   return rows.length > 0;
+}
+
+// The events that are not in the bell yet, also those that failed once and are
+// tried again. Not those that failed for good. A big one that runs has written
+// some of its pushes already, so whoever adds those counts it twice for a
+// moment. `customerIds`: null for all. Like deleteJobsOf: pg-boss can't count by customer, app or type.
+export async function waitingEvents(
+  sql: SqlExecutor,
+  customerIds: readonly string[] | null,
+  { app, type }: { app?: string; type?: string },
+): Promise<{ number: number; oldestSince: Date | null }> {
+  const { rows } = await sql.executeSql(
+    `select count(*)::int as number, min(created_on) as "oldestSince" from pgboss.job
+     where name = $1 and state in ('created', 'retry', 'active')
+       and ($2::text[] is null or group_id = any($2))
+       and ($3::text is null or data->>'app' = $3)
+       and ($4::text is null or data->>'type' = $4)`,
+    [FAN_OUT, customerIds, app ?? null, type ?? null],
+  );
+  return rows[0] as { number: number; oldestSince: Date | null };
+}
+
+// ---- Events that failed for good ----
+//
+// They stay in pg-boss's dead-letter queue, which nobody works. pg-boss can't
+// look for jobs by customer, app or type, or a page at a time, so these read
+// its table.
+
+export interface DeadFilter {
+  customerIds: readonly string[];
+  app?: string;
+  type?: string;
+}
+
+const DEAD = `name = '${FAN_OUT_DEAD}' and state = 'created'`;
+const DEAD_OF = `${DEAD} and group_id = any($1)
+  and ($2::text is null or data->>'app' = $2) and ($3::text is null or data->>'type' = $3)`;
+const deadValues = ({ customerIds, app, type }: DeadFilter) => [customerIds, app ?? null, type ?? null];
+
+export interface DeadEvent extends Pick<FanOutJob, 'eventId' | 'app' | 'type' | 'channels'> {
+  id: string;
+  customerId: string;
+  people: number;
+  failedAt: Date;
+  // Its place in the list. The time is not exact enough for that in JavaScript.
+  place: string;
+}
+
+// The newest first. `before`: the place of the last one seen, which may be gone.
+export async function deadEvents(
+  sql: SqlExecutor,
+  filter: DeadFilter,
+  { before, limit }: { before: string | null; limit: number },
+): Promise<DeadEvent[]> {
+  const [micros, id] = before?.split('_') ?? [null, null];
+  const { rows } = await sql.executeSql(
+    `select id, group_id as "customerId", created_on as "failedAt", data->>'eventId' as "eventId",
+       data->>'app' as app, data->>'type' as type, data->'channels' as channels,
+       jsonb_array_length(data->'recipients') as people,
+       (extract(epoch from created_on) * 1000000)::bigint || '_' || id as place
+     from pgboss.job
+     where ${DEAD_OF}
+       and ($4::bigint is null
+         or (created_on, id) < (timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5::uuid))
+     order by created_on desc, id desc limit $6`,
+    [...deadValues(filter), micros, id, limit],
+  );
+  return rows as DeadEvent[];
+}
+
+// How many each customer has, and since when.
+export async function countDeadEvents(
+  sql: SqlExecutor,
+  filter: DeadFilter,
+): Promise<{ customerId: string; number: number; since: Date }[]> {
+  const { rows } = await sql.executeSql(
+    `select group_id as "customerId", count(*)::int as number, min(created_on) as since
+     from pgboss.job where ${DEAD_OF} group by group_id order by since, group_id`,
+    deadValues(filter),
+  );
+  return rows as { customerId: string; number: number; since: Date }[];
+}
+
+// Since when each of these apps has one. An app without any is missing.
+export async function oldestDeadEvents(sql: SqlExecutor, apps: string[]): Promise<Map<string, Date>> {
+  const { rows } = await sql.executeSql(
+    `select data->>'app' as app, min(created_on) as since
+     from pgboss.job where ${DEAD} and data->>'app' = any($1) group by 1`,
+    [apps],
+  );
+  return new Map((rows as { app: string; since: Date }[]).map(({ app, since }) => [app, since]));
+}
+
+// Those of this customer that are still there, held until the transaction
+// ends. `skip locked`: who comes second at the same moment finds nothing.
+export async function holdDeadEvents(
+  sql: SqlExecutor,
+  customerId: string,
+  ids: string[],
+): Promise<{ id: string; data: FanOutJob }[]> {
+  const { rows } = await sql.executeSql(
+    `select id, data from pgboss.job where ${DEAD} and group_id = $1 and id = any($2::uuid[])
+     order by created_on, id for update skip locked`,
+    [customerId, ids],
+  );
+  return rows as { id: string; data: FanOutJob }[];
+}
+
+// ---- What must not reach people any more ----
+
+// Who the event of this job is still for. Nobody once it was withdrawn, or
+// when the worker was silent for too long and the job was taken from it. Holds
+// the job until the transaction ends, so that whoever takes someone out of it
+// waits for what this transaction writes, and then deletes that too.
+export async function recipientsOf(sql: SqlExecutor, jobId: string): Promise<string[]> {
+  const { rows } = await sql.executeSql(
+    `select data->'recipients' as recipients from pgboss.job where name = $1 and id = $2 and state = 'active' for share`,
+    [FAN_OUT, jobId],
+  );
+  return (rows as { recipients: string[] }[])[0]?.recipients ?? [];
+}
+
+// Takes someone out of every event of the app that waits, runs or failed for
+// good. One that was for nobody else goes away.
+export async function forgetRecipient(boss: Boss, sql: SqlExecutor, app: string, recipient: string): Promise<void> {
+  await changeEvents(sql, app, `data->'recipients' ? $3`, [recipient], async (jobs) => {
+    const { rows } = await sql.executeSql(
+      `update pgboss.job set data = jsonb_set(data, '{recipients}', (data->'recipients') - $3::text)
+       where name = any($1) and id = any($2::uuid[])
+       returning name, id, jsonb_array_length(data->'recipients') as people`,
+      [EVENT_QUEUES, jobs.map(({ id }) => id), recipient],
+    );
+    const empty = (rows as (FoundJob & { people: number })[]).filter(({ people }) => people === 0);
+    await deleteJobs(boss, sql, empty);
+  });
+}
+
+// Which events are withdrawn, by the same rule as the lines in the bell
+// (InboxService.deleteMatching).
+export interface EventMatch {
+  hrefPrefix?: string;
+  collapseKey?: string;
+  params?: Record<string, unknown>;
+}
+
+// Withdraws every such event of the app that waits, runs or failed for good.
+export async function forgetEvents(
+  boss: Boss,
+  sql: SqlExecutor,
+  app: string,
+  { hrefPrefix, collapseKey, params }: EventMatch,
+): Promise<void> {
+  await changeEvents(
+    sql,
+    app,
+    `($3::text is null or starts_with(data->>'href', $3))
+     and ($4::text is null or data->>'collapseKey' = $4)
+     and ($5::jsonb is null or data->'params' @> $5)`,
+    [hrefPrefix ?? null, collapseKey ?? null, params ? JSON.stringify(params) : null],
+    (jobs) => deleteJobs(boss, sql, jobs),
+  );
+}
+
+const EVENT_QUEUES = [FAN_OUT, FAN_OUT_DEAD];
+
+// Calls `change` with the events of the app that fit, held in one order so that
+// two at once can't deadlock. After it they must no longer fit.
+//
+// pg-boss moves a job by deleting it and adding it again: when it fails, and
+// when it is sent again. Whoever waits for the old row then finds nothing. So
+// this looks again until none is left. Two at once can still deadlock when one
+// of them is in such a second round, since it holds jobs from the first. One of
+// them then fails with nothing changed, and the app can safely ask again.
+async function changeEvents(
+  sql: SqlExecutor,
+  app: string,
+  fits: string,
+  values: unknown[],
+  change: (jobs: FoundJob[]) => Promise<void>,
+): Promise<void> {
+  for (;;) {
+    const found = await sql.executeSql(
+      `select id from pgboss.job
+       where name = any($1) and data->>'app' = $2 and state in ('created', 'retry', 'active') and ${fits}`,
+      [EVENT_QUEUES, app, ...values],
+    );
+    if (!found.rows.length) return;
+    const held = await sql.executeSql(
+      `select name, id from pgboss.job where name = any($1) and id = any($2::uuid[]) order by id for update`,
+      [EVENT_QUEUES, (found.rows as FoundJob[]).map(({ id }) => id)],
+    );
+    const jobs = held.rows as FoundJob[];
+    if (jobs.length) await change(jobs);
+  }
 }
 
 // The jobs that remove the customer, also the one that runs: pg-boss doesn't
@@ -169,7 +373,12 @@ export class JobsModule {
             });
             boss.on('error', (error) => console.error('pg-boss', error));
             await boss.start();
-            await boss.createQueue(FAN_OUT_DEAD);
+            await boss.createQueue(FAN_OUT_DEAD, { retentionSeconds: DEAD_EVENT_SECONDS });
+            // The queue of before 0.8.0 kept them 14 days.
+            const dead = await boss.getQueue(FAN_OUT_DEAD);
+            if (dead?.retentionSeconds !== DEAD_EVENT_SECONDS) {
+              await boss.updateQueue(FAN_OUT_DEAD, { retentionSeconds: DEAD_EVENT_SECONDS });
+            }
             await boss.createQueue(FAN_OUT, {
               retryLimit: 8,
               retryDelay: 5,

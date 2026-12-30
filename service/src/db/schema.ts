@@ -193,12 +193,14 @@ export const bellStatus = pgTable('bell_status', {
   ...results,
 });
 
-// When a worker last said that it runs: one row.
+// When a worker last said that it runs, and last counted: one row.
 export const workerStatus = pgTable(
   'worker_status',
   {
     id: integer('id').primaryKey().default(1),
     seenAt: timestamp('seen_at', { withTimezone: true }).notNull(),
+    // When all apps were last counted for the statistics. Null: never yet.
+    countedAt: timestamp('counted_at', { withTimezone: true }),
   },
   (t) => [check('worker_status_one_row', sql`${t.id} = 1`)],
 );
@@ -453,10 +455,12 @@ export const adminLog = pgTable(
     // Null for what belongs to no customer.
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'restrict' }),
     // The name of the customer, app or account at that time; of a person, their
-    // address or id.
+    // address or id; of events, their app.
     subject: text('subject'),
     // Names of the changed fields, never their values.
     fields: text('fields').array().notNull().default([]),
+    // How many events were sent again or discarded. Null for everything else.
+    number: integer('number'),
     result: text('result', { enum: ['ok', 'refused'] }).notNull(),
     requestId: text('request_id').notNull(),
   },

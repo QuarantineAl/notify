@@ -112,6 +112,9 @@ export function failureOf(code: string): Failure {
   return (Object.hasOwn(FAILURES, known) && FAILURES[known]) || UNKNOWN;
 }
 
+// For an answer that may name only codes from here.
+export const knownCode = (code: string): string => (failureOf(code) === UNKNOWN ? 'unknown' : code);
+
 // What it means, and what this reader can do about it.
 export function failureMeaning(code: string, reader: Reader): string {
   const { meaning, forTeam, fix: anyFix, teamFix } = failureOf(code);

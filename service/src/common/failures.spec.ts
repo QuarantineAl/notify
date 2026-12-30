@@ -1,10 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAILURES, failureMeaning, failureOf, type Reader } from './failures.js';
+import { FAILURES, failureMeaning, failureOf, knownCode, type Reader } from './failures.js';
 
 const UNKNOWN = "notify does not know this code. Look it up in the worker's log.";
 
 describe('the failure codes', () => {
+  it.each([
+    ['mail-refused', 'mail-refused'],
+    ['http-503', 'http-503'],
+    ['constructor', 'unknown'],
+    ['', 'unknown'],
+  ])('%j is passed on as %s', (code, passed) => {
+    expect(knownCode(code)).toBe(passed);
+  });
+
   it('say what a code means and what to do', () => {
     expect(failureMeaning('AUTHENTICATION_ERROR', 'team')).toBe(failureMeaning('UNAUTHORIZED', 'team'));
     // Also for a test to the admin's own address, which notify doesn't forget.

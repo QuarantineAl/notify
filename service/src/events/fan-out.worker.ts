@@ -8,7 +8,7 @@ import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { notifications } from '../db/schema.js';
-import { BOSS, type Boss, FAN_OUT, ONE_PER_CUSTOMER } from '../jobs/jobs.module.js';
+import { BOSS, type Boss, FAN_OUT, ONE_PER_CUSTOMER, recipientsOf } from '../jobs/jobs.module.js';
 import { BATCH, type FanOutJob } from './fan-out.js';
 
 // Works fan-out jobs (ROLE worker or all).
@@ -30,9 +30,9 @@ export class FanOutWorker implements OnApplicationBootstrap {
     });
   }
 
-  private async work({ data, retryCount, retryLimit }: JobWithMetadata<FanOutJob>): Promise<void> {
+  private async work({ id, data, retryCount, retryLimit }: JobWithMetadata<FanOutJob>): Promise<void> {
     try {
-      await this.fanOut(data);
+      await this.fanOut(data, id);
     } catch (error) {
       // Before the last try, the next one may still work.
       if (retryCount >= retryLimit) {
@@ -47,14 +47,21 @@ export class FanOutWorker implements OnApplicationBootstrap {
   // Each batch writes its rows, their signal and their pushes in one
   // transaction, so nobody hears of rows that aren't there. Safe to run
   // again: a retried batch adds nothing (IDEM-05).
-  async fanOut(job: FanOutJob): Promise<void> {
+  //
+  // `jobId`: its job in the queue. Someone can delete their account, or the app
+  // withdraw the event, while this runs. That changes the job, so each batch
+  // asks it who is left. Without a job, nobody can have left.
+  async fanOut(job: FanOutJob, jobId?: string): Promise<void> {
     // Every transaction takes recipients' rows in the same order, so two
     // events on one collapse key can't deadlock.
     const recipients = [...job.recipients].sort();
     const { inApp, push } = job.channels;
     for (let start = 0; start < recipients.length; start += BATCH) {
-      const batch = recipients.slice(start, start + BATCH);
+      const planned = recipients.slice(start, start + BATCH);
       await this.database.transaction(async (tx) => {
+        const left = jobId === undefined ? null : new Set(await recipientsOf(tx.sql, jobId));
+        const batch = left ? planned.filter((recipient) => left.has(recipient)) : planned;
+        if (!batch.length) return;
         // A push goes only to people whose line changed, so a retry or an
         // older event pushes nothing.
         const changed = inApp ? await this.fillBell(tx.db, job, batch) : batch;

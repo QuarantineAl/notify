@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
+import type { PgBoss } from 'pg-boss';
 import type { Browser, Route } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberRole } from '../../src/admin/admin.contract.js';
@@ -22,8 +23,9 @@ import {
   retiredApps,
   workerStatus,
 } from '../../src/db/schema.js';
+import { BOSS, FAN_OUT_DEAD } from '../../src/jobs/jobs.module.js';
 import { DESKTOP, hasFocus, openBrowser, PHONE, startAdmin, TIME_ZONE, type Visit, visit } from '../support/browser.js';
-import { seedCustomer } from '../support/customers.js';
+import { breakBellOf, seedCustomer } from '../support/customers.js';
 import { call, FakeExpo, FakeSmtp, type Harness, MAIL_LOGIN, startService } from '../support/harness.js';
 
 const OWNER = { roles: ['notify:admin'], email: 'owner@example.test' };
@@ -60,6 +62,7 @@ beforeEach(async () => {
   for (const table of [adminLog, appAccounts, accounts, bellStatus, members, apps, retiredApps, customers]) {
     await database.db.delete(table);
   }
+  await admin.app.get<PgBoss>(BOSS).deleteAllJobs(FAN_OUT_DEAD);
   await admin.app.get(WorkerStatus).beat();
 });
 
@@ -159,7 +162,7 @@ const seedLongest = async () => {
   const expo = await addExpo(customer, undefined, `E${LONGEST.name}`);
   for (const app of ['b', 'c']) await use(customer, `${app}${LONGEST.app}`, { email: mail, push: expo });
   await report(mail, failing('mail-login-refused'));
-  await database.db.insert(bellStatus).values({ app: `b${LONGEST.app}`, ...failing('event-failed') });
+  await breakBellOf(admin, `b${LONGEST.app}`, minutesAgo(130));
   return { customer, mail };
 };
 
@@ -360,7 +363,7 @@ describe('Customers', () => {
     // Its settings can't be read, so there is nothing to fill the form with.
     await database.db.update(accounts).set({ settings: {} }).where(eq(accounts.id, mail));
     await report(unconfirmed, failing('mail-unconfirmed'));
-    await database.db.insert(bellStatus).values({ app: 'bookings', ...failing('event-failed') });
+    await breakBellOf(admin, 'bookings', minutesAgo(130));
     await send('PATCH', customer, { paused: true });
     const visited = await start('/');
     await section(visited, "Mail server can't send for Bistro Group").waitFor();
@@ -1189,7 +1192,7 @@ describe("a customer's people", () => {
     const account = await addMail(customer);
     const [{ changedAt }] = (await database.db.select().from(accounts)) as [typeof accounts.$inferSelect];
     await report(account, { unreadableOf: changedAt });
-    await database.db.insert(bellStatus).values({ app: 'menuqr', ...failing('event-failed') });
+    await breakBellOf(admin, 'menuqr', minutesAgo(130));
     const visited = await start('/', await loginOf(DRITA));
     await section(visited, 'Apps').getByText("An event could not be put in the bell. Tell notify's team.").waitFor();
     const unreadable = "The saved secret can't be opened. Enter it again. If that doesn't help, tell notify's team.";
