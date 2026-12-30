@@ -14,7 +14,7 @@ import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { DigestWorker } from '../src/email/digest.worker.js';
 import { FanOutWorker } from '../src/events/fan-out.worker.js';
-import { BOSS, DIGEST, DIGEST_DEAD, PUSH, PUSH_DEAD } from '../src/jobs/jobs.module.js';
+import { BOSS, DIGEST, DIGEST_DEAD, FAN_OUT, PUSH, PUSH_DEAD } from '../src/jobs/jobs.module.js';
 import { seedCustomer } from './support/customers.js';
 import {
   accountsOf,
@@ -450,8 +450,53 @@ describe('one customer’s trouble', () => {
     expect(took.seconds).toBeLessThan(2);
   });
 
-  // As in a deploy. A job left active would block its customer's queue until
-  // it expires, after 15 minutes.
+  // Killed: it says nothing more, and its job still looks as if it ran.
+  it.each([FAN_OUT, PUSH, DIGEST])(
+    'a dead worker’s job is taken from it, and its customer goes on: %s',
+    async (queue) => {
+      quiet();
+      const boss = service.app.get<PgBoss>(BOSS);
+      // Nothing to do for either.
+      const job = { app: 'two', recipients: [], deliveryIds: [], digestId: randomUUID() };
+      const options = { group: { id: 'customer' } };
+      const left = await boss.send(queue, job, { ...options, startAfter: 3_600 });
+      await rows(
+        `update pgboss.job set state = 'active', started_on = now() - interval '31 seconds',
+         heartbeat_on = now() - interval '31 seconds' where id = $1`,
+        [left],
+      );
+      const next = await boss.send(queue, job, options);
+
+      // As pg-boss does by itself once a minute.
+      await rows('update pgboss.queue set monitor_on = null, monitor_claim_on = null');
+      await boss.supervise(queue);
+      const stateOf = async (id: string | null) =>
+        (await rows('select state from pgboss.job where id = $1', [id]))[0].state;
+      await eventually(async () => (await stateOf(next)) === 'completed', 15_000);
+      // It is tried again, not lost.
+      expect(await stateOf(left)).not.toBe('failed');
+    },
+  );
+
+  // The other half: whoever only takes long keeps its job. It says so often
+  // enough that some of it may get lost.
+  it('a worker that is alive says so every few seconds', async () => {
+    const [sub] = people('two', 1) as [string];
+    await addPhones('two', [sub]);
+    expo.silentFor.add(pushToken('two'));
+    try {
+      await publish('two', sub);
+      await eventually(async () => expo.unanswered.length === 1);
+      const beats = `select 1 from pgboss.job where name = 'push' and state = 'active' and heartbeat_on > started_on`;
+      await eventually(async () => (await rows(beats)).length === 1, 8_000);
+    } finally {
+      expo.answerAll();
+    }
+    await noJobsLeft();
+  });
+
+  // As in a deploy. A job left active would hold up its customer until the
+  // worker counts as dead.
   it('a worker that is stopped finishes its job first', async () => {
     const stopping = await startService('worker', service.database, expo);
     // Only the stopping one works this queue.
