@@ -301,6 +301,9 @@ describe('removing a customer, without a worker', () => {
     expect(await to.listed(gone.id)).toMatchObject({ removing: true });
     expect(await to.listed(stays.id)).toMatchObject({ removing: false });
     expect(await to.removalJobs(gone)).toHaveLength(1);
+    // Once done, its job keeps the customer's id for an hour, not for days.
+    const kept = 'select deletion_seconds from pgboss.job where name = $1 and group_id = $2';
+    expect(await to.rows(kept, [REMOVE_CUSTOMER, gone.id])).toEqual([{ deletion_seconds: 3_600 }]);
   });
 
   it('a customer that does not exist can not be removed', async () => {
@@ -456,6 +459,40 @@ describe('removing a customer, without a worker', () => {
     ]);
   });
 
+  it('what was refused stays for someone who did something for another customer', async () => {
+    await to.fill(gone);
+    const left = String(Math.floor(Math.random() * 1e15));
+    await to.rows(
+      `insert into admin_log (admin_id, by_team, action, object, customer_id, result, request_id)
+       values ($1, false, 'changed', 'account', $2, 'ok', 'r'), ($1, false, 'changed', 'account', $3, 'ok', 'r'),
+              ($1, false, 'refused', 'request', null, 'refused', 'r')`,
+      [left, gone.id, stays.id],
+    );
+    await to.askRemoval(gone);
+    await removeAll(gone.id);
+    const kept = await to.rows('select action, customer_id from admin_log where admin_id = $1 order by 1', [left]);
+    expect(kept).toEqual([
+      { action: 'changed', customer_id: stays.id },
+      { action: 'refused', customer_id: null },
+    ]);
+  });
+
+  it('its people leave no address behind when they try something meanwhile or afterwards', async () => {
+    const people = 'select 1 from members where customer_id = $1';
+    const login = admin.zitadel.loginToken(gone.managerId, { roles: ['notify:member'], email: 'm@people.test' });
+    const change = () => to.send('PATCH', `/customers/${gone.id}`, { name: 'Other' }, login);
+    const byThem = () => to.rows('select action from admin_log where admin_id = $1', [gone.managerId]);
+    await to.fill(gone);
+    await to.askRemoval(gone);
+    while ((await to.rows(people, [gone.id])).length) expect(await removal.step(gone.id)).toBe(true);
+    // Only the last step is left, and nothing says any more whose this was.
+    expect(await change()).toMatchObject(NOT_FOUND);
+    expect(await byThem()).toEqual([]);
+    expect(await removeAll(gone.id)).toBe(1);
+    expect(await change()).toMatchObject(NOT_FOUND);
+    expect(await byThem()).toEqual([]);
+  });
+
   it('one line stays in the history, and only the owner sees it', async () => {
     await to.fill(gone);
     await to.askRemoval(gone);
@@ -607,15 +644,30 @@ describe('removing a customer, without a worker', () => {
     expect(await to.listed(gone.id)).toBeUndefined();
   });
 
+  it('the hourly look reports a removal that is not done after three hours', async () => {
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    for (const [{ id }, age] of [[gone, '181 minutes'] as const, [stays, '179 minutes'] as const]) {
+      await to.rows('update customers set removing_since = now() - $2::interval where id = $1', [id, age]);
+    }
+    const [{ since }] = await to.rows('select removing_since as since from customers where id = $1', [gone.id]);
+    await new RemovalWorker(removal, admin.app.get(CustomersService), admin.app.get(BOSS)).lookForUnfinished();
+    const lines = error.mock.calls.map(String);
+    expect(lines.filter((line) => line.includes(gone.id))).toEqual([expect.stringContaining(since.toISOString())]);
+    expect(lines.join()).not.toContain(stays.id);
+    expect(lines.join()).not.toContain(gone.word);
+    // Both are tried again all the same.
+    for (const filled of [gone, stays]) expect(await to.removalJobs(filled)).toHaveLength(1);
+  });
+
   it('the hourly look starts a removal that has no job any more, once', async () => {
     await to.askRemoval(gone);
     await to.rows(`update pgboss.job set state = 'failed' where name = $1 and group_id = $2`, [
       REMOVE_CUSTOMER,
       gone.id,
     ]);
-    const customers = admin.app.get(CustomersService);
-    await customers.resumeRemovals();
-    await customers.resumeRemovals();
+    const worker = new RemovalWorker(removal, admin.app.get(CustomersService), admin.app.get(BOSS));
+    await worker.lookForUnfinished();
+    await worker.lookForUnfinished();
     expect((await to.removalJobs(gone)).map(({ state }) => state as string).sort()).toEqual(['created', 'failed']);
     expect(await to.removalJobs(stays)).toEqual([]);
     await removeAll(gone.id);
@@ -822,11 +874,24 @@ describe('removing a customer, with a worker', () => {
     vi.spyOn(worker, 'step').mockImplementation(async (id) => {
       const more = await real(id);
       seen.push(await left());
-      if (seen.length === 5) await pushed;
+      return more;
+    });
+    // The fifth step stops after deleting, before its transaction ends.
+    const inside = worker as unknown as { deleteSome(...args: unknown[]): Promise<boolean> };
+    const deleteSome = inside.deleteSome.bind(inside);
+    let held = false;
+    vi.spyOn(inside, 'deleteSome').mockImplementation(async (...args) => {
+      const more = await deleteSome(...args);
+      if (seen.length === 4 && !held) {
+        held = true;
+        await pushed;
+      }
       return more;
     });
     await to.askRemoval(gone);
-    await eventually(async () => seen.length === 5);
+    await eventually(async () => held);
+    const itsRow = to.rows('select from customers where id = $1 for key share nowait', [gone.id]);
+    await expect(itsRow).rejects.toThrow('could not obtain lock');
     expect((await to.publish(stays, 'ana')).status).toBe(202);
     await eventually(async () => expo.sentTo(phone(stays)).length === 1);
     expect(await left()).toBeGreaterThan(0);

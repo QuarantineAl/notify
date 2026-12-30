@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, getTableName, inArray, isNull, type SQL, sql } from 'drizzle-orm';
+import { and, eq, getTableName, inArray, isNull, notInArray, type SQL, sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db, Tx } from '../db/database.js';
@@ -116,6 +116,9 @@ export class Removal {
       [adminLog, and(eq(adminLog.customerId, customerId), sql`not (${REQUEST})`)],
       [members, eq(members.customerId, customerId)],
     ];
+    // Removing an account also changes its deliveries. The nightly clean-up and
+    // the receipts lock those too, in another order. So a deadlock is possible,
+    // but rare: Postgres ends one of the two, and it is tried again.
     let left = ROWS;
     for (const [table, which] of parts) {
       left -= await deleteRows(db, table, which, left);
@@ -136,8 +139,8 @@ export class Removal {
 
 // A refused request is of no customer, but has the address of who asked. So
 // those of the customer's people go too, unless they are on another
-// customer's list. Its people: those on its list, and who else did something
-// for it.
+// customer's list or in its history. Its people: those on its list, and who
+// else did something for it.
 function refusedToItsPeople(db: Db, customerId: string): SQL | undefined {
   const onItsList = db.select({ id: members.userId }).from(members).where(eq(members.customerId, customerId));
   const inItsHistory = db
@@ -148,12 +151,16 @@ function refusedToItsPeople(db: Db, customerId: string): SQL | undefined {
     .select({ id: members.userId })
     .from(members)
     .where(sql`${members.customerId} <> ${customerId}`);
+  const inOtherHistory = db
+    .select({ id: sql<string>`log.admin_id` })
+    .from(sql`${adminLog} log`)
+    .where(sql`log.customer_id <> ${customerId} and not log.by_team`);
   return and(
     isNull(adminLog.customerId),
     eq(adminLog.action, 'refused'),
     eq(adminLog.byTeam, false),
     inArray(adminLog.adminId, onItsList.union(inItsHistory)),
-    sql`${adminLog.adminId} not in ${ofOthers}`,
+    notInArray(adminLog.adminId, ofOthers.union(inOtherHistory)),
   );
 }
 

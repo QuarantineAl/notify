@@ -9,6 +9,7 @@ import {
 import type { Job } from 'pg-boss';
 import { CustomersService, type RemovalJob } from '../customers/customers.service.js';
 import { BOSS, type Boss, ONE_PER_CUSTOMER, REMOVAL_SWEEP, REMOVE_CUSTOMER } from '../jobs/jobs.module.js';
+import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { Removal } from './removal.service.js';
 
@@ -16,6 +17,10 @@ import { Removal } from './removal.service.js';
 // seconds. For the others the job is tried again later, so that it doesn't
 // hold up the removal of someone else.
 const WAIT = { times: 20, everyMs: 1_000 };
+
+// Even with all its tries a removal is done long before. After this long
+// someone has to look: the owner was told that everything goes.
+const LATE_MS = 3 * 3_600_000;
 
 // Removes the customers that the owner asked to remove (ROLE worker or all).
 @Injectable()
@@ -39,7 +44,7 @@ export class RemovalWorker implements OnApplicationBootstrap, BeforeApplicationS
     });
     await this.boss.schedule(REMOVAL_SWEEP, '37 * * * *', null, { tz: 'UTC' });
     await this.boss.work(REMOVAL_SWEEP, () =>
-      orWarn(this.logger, 'Looking for removals that are not done', () => this.customers.resumeRemovals()),
+      orWarn(this.logger, 'Looking for removals that are not done', () => this.lookForUnfinished()),
     );
   }
 
@@ -53,6 +58,22 @@ export class RemovalWorker implements OnApplicationBootstrap, BeforeApplicationS
       if (++waited > wait.times) throw new Error('a job of this customer still runs; it goes on later');
       await sleep(wait.everyMs);
     }
+  }
+
+  // Sends the job again for each removal that isn't done, in case its tries ran
+  // out, and says which take too long.
+  async lookForUnfinished(): Promise<void> {
+    const unfinished = await this.customers.unfinishedRemovals();
+    for (const { id, since } of unfinished) {
+      if (since.getTime() > Date.now() - LATE_MS) continue;
+      this.logger.error(`Removing customer ${id} is not done since ${since.toISOString()}`);
+    }
+    await forEach(
+      this.logger,
+      unfinished,
+      ({ id }) => `Removing customer ${id} again`,
+      ({ id }) => this.customers.sendRemoval(id),
+    );
   }
 
   // The step at hand is finished, and the job goes back to its queue.

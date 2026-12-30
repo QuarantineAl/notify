@@ -75,12 +75,12 @@ export class AuthGuard implements CanActivate {
             message: `The role ${ADMIN_ROLE} or ${MEMBER_ROLE} is needed`,
           });
         }
+        request.scope = login.scope;
         if (!['GET', 'HEAD'].includes(request.method) && !this.isFromPage(request)) {
           // The expected one, so that a wrong NOTIFY_PUBLIC_URL is easy to spot.
           await this.refusals.record(request, `wrong-origin, expected JSON from ${this.pageOrigin}`);
           throw new ForbiddenException({ code: 'wrong-origin', message: 'Only the page itself may change something' });
         }
-        request.scope = login.scope;
         return this.mayUse(login.scope, request, this.reflector.get(NEEDS, context.getHandler()));
       }
       default:

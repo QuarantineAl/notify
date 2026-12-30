@@ -20,6 +20,10 @@ export const COUNT_DAYS = 'count-days';
 export const REMOVE_CUSTOMER = 'remove-customer';
 export const REMOVAL_SWEEP = 'removal-sweep';
 
+// The queues whose jobs are a customer's. Removing one looks in these, so a
+// new one belongs here too.
+const OF_A_CUSTOMER = [FAN_OUT, FAN_OUT_DEAD, PUSH, PUSH_DEAD, DIGEST, DIGEST_DEAD, CHANNEL_TEST];
+
 // A job holds names and texts, so once done it goes after an hour (pg-boss
 // would keep it for a week).
 export const DONE_JOB_SECONDS = 3_600;
@@ -48,7 +52,9 @@ export type Boss = Pick<PgBoss, 'work' | 'findJobs' | 'deleteJob'> & {
 //
 // pg-boss can't look for a group's jobs, so this reads its table. It keeps
 // the group when it moves a job to a dead-letter queue. `skip locked`: a job
-// that a worker takes at this moment runs, and is not deleted under it.
+// that a worker takes at this moment runs, and is not deleted under it. The
+// queues are named so that pg-boss's indexes can help. For done jobs none
+// does: with 300,000 jobs it read them all, in under 50 ms.
 export async function deleteJobsOf(
   boss: Boss,
   sql: SqlExecutor,
@@ -57,13 +63,13 @@ export async function deleteJobsOf(
 ): Promise<{ deleted: number; none: boolean }> {
   const { rows } = await sql.executeSql(
     `select name, id from pgboss.job
-     where group_id = $1 and name <> $2 and state <> 'active' limit $3 for update skip locked`,
-    [customerId, REMOVE_CUSTOMER, limit],
+     where name = any($2) and group_id = $1 and state <> 'active' limit $3 for update skip locked`,
+    [customerId, OF_A_CUSTOMER, limit],
   );
   await deleteJobs(boss, sql, rows as FoundJob[]);
-  const left = await sql.executeSql('select from pgboss.job where group_id = $1 and name <> $2 limit 1', [
+  const left = await sql.executeSql('select from pgboss.job where name = any($2) and group_id = $1 limit 1', [
     customerId,
-    REMOVE_CUSTOMER,
+    OF_A_CUSTOMER,
   ]);
   return { deleted: rows.length, none: left.rows.length === 0 };
 }
@@ -71,8 +77,8 @@ export async function deleteJobsOf(
 // Whether a job of the customer runs, other than the one that removes it.
 export async function jobRunsFor(sql: SqlExecutor, customerId: string): Promise<boolean> {
   const { rows } = await sql.executeSql(
-    `select from pgboss.job where group_id = $1 and name <> $2 and state = 'active' limit 1`,
-    [customerId, REMOVE_CUSTOMER],
+    `select from pgboss.job where name = any($2) and group_id = $1 and state = 'active' limit 1`,
+    [customerId, OF_A_CUSTOMER],
   );
   return rows.length > 0;
 }
@@ -220,8 +226,11 @@ export class JobsModule {
               retryDelay: 30,
               retryBackoff: true,
               retryDelayMax: 600,
-              // It stops by itself long before.
+              // Only its waiting for other jobs has an end, not its deleting.
+              // If that takes longer, a second try runs beside the first. That
+              // does no harm: each step holds the customer's row.
               expireInSeconds: 3_600,
+              deleteAfterSeconds: DONE_JOB_SECONDS,
               ...DEAD_AFTER,
               notify: true,
             });

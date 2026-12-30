@@ -161,18 +161,19 @@ export class CustomersService {
     });
   }
 
-  // For the worker: sends the job again for each removal that isn't done. One
-  // that still has its job gets no second.
-  async resumeRemovals(): Promise<void> {
-    const unfinished = await this.database.db
-      .select({ id: customers.id })
+  // For the worker: the removals that aren't done, the oldest first.
+  async unfinishedRemovals(): Promise<{ id: string; since: Date }[]> {
+    const rows = await this.database.db
+      .select(CUSTOMER)
       .from(customers)
-      .where(isNotNull(customers.removingSince));
-    for (const { id } of unfinished) await this.sendRemoval(id);
+      .where(isNotNull(customers.removingSince))
+      .orderBy(customers.removingSince);
+    return rows.map(({ id, removingSince }) => ({ id, since: removingSince! }));
   }
 
-  // `singletonKey`: pg-boss takes no second one while one waits or runs.
-  private async sendRemoval(id: string, db?: SqlExecutor): Promise<void> {
+  // `singletonKey`: pg-boss takes no second one while one waits or runs, so
+  // sending it again is harmless.
+  async sendRemoval(id: string, db?: SqlExecutor): Promise<void> {
     const job: RemovalJob = { customerId: id };
     await this.boss.send(REMOVE_CUSTOMER, job, { ...(db && { db }), group: { id }, singletonKey: id });
   }

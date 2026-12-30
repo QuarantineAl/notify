@@ -24,9 +24,12 @@ export class Refusals {
   }
 
   // In the log and the history. That one gets only the route: a customer's id
-  // in it would be of no use once that customer is gone.
+  // in it would be of no use once that customer is gone. Someone on no
+  // customer's list is only in the log, like a stranger. So the people of a
+  // customer that is being removed leave no address behind.
   async record(request: AuthedRequest, reason: string): Promise<void> {
     this.log(request, reason);
+    if (request.scope!.isEmpty) return;
     const { path } = request.route as { path: string };
     await this.history.addRefused(
       { admin: request.admin!, requestId: requestId(request) },
@@ -34,9 +37,9 @@ export class Refusals {
     );
   }
 
-  // In the log alone, for someone without a role here: the history would keep
-  // a stranger's address for a year. An id is no personal data, and the path
-  // is without the query, which could hold anything.
+  // In the log alone, for someone with nothing to do here: the history would
+  // keep a stranger's address for a year. An id is no personal data, and the
+  // path is without the query, which could hold anything.
   log(request: AuthedRequest, reason: string): void {
     const { method, path } = request;
     this.logger.warn(`Refused ${request.admin!.id}: ${method} ${path}: ${reason} (request ${requestId(request)})`);
