@@ -67,15 +67,17 @@ interface Around {
 
 function said(action: Action, outcome: Outcome, { stillThere, quietBefore, isHere }: Around): Said {
   const { done, quiet, gone, tooOld, unknown, untouched, problem, isLeft } = outcome;
-  const isOne = done + gone + tooOld + unknown + untouched === 1;
-  const isNew = quiet !== quietBefore;
+  const asked = done + gone + tooOld + unknown + untouched;
+  const isOne = asked === 1;
+  // Of an event that was not sent again nobody knows how it would have been.
+  const isNew = done + tooOld === asked && quiet !== quietBefore;
   const list = isHere ? 'the list' : 'the list in Activity';
   const why = isLeft ? ', because you left the list' : '';
   const parts = [
     problem,
     done > 0 && action === 'discard' && `${eventsOf(done, isOne)} ${done === 1 ? 'was' : 'were'} discarded.`,
     done > 0 && action === 'retry' && againText(eventsOf(done, isOne), done, isOne && isNew && quiet > 0, isHere),
-    done > 0 && action === 'retry' && isNew && quietText(quiet, isOne),
+    done > 0 && action === 'retry' && isNew && quietText(quiet, quietBefore, isOne),
     gone > 0 && (isOne ? goneText(stillThere) : severalGone(gone)),
     tooOld > 0 &&
       (isOne
@@ -101,11 +103,11 @@ function againText(events: string, done: number, isQuiet: boolean, isHere: boole
 }
 
 // Only when it isn't what the page said before the click.
-function quietText(quiet: number, isOne: boolean): string | null {
+function quietText(quiet: number, quietBefore: number, isOne: boolean): string | null {
   if (isOne) return quiet ? null : 'Phones get it too: it is not an hour old yet.';
   return quiet
     ? `Phones stay quiet for ${number(quiet)} of them, which ${quiet === 1 ? 'is' : 'are'} more than an hour old.`
-    : 'None of them is more than an hour old, so phones get them too.';
+    : `Phones get ${number(quietBefore)} of them after all, which ${quietBefore === 1 ? 'is' : 'are'} not an hour old yet.`;
 }
 
 // Not there any more, or held by something else at that moment: the service

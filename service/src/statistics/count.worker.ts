@@ -9,6 +9,8 @@ import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { countDays } from './count.js';
 
+const HOUR_MS = 3_600_000;
+
 // The hourly count for the statistics (ROLE worker or all). Pushes and
 // emails are deleted after 30 days, and can't be counted later.
 @Injectable()
@@ -25,6 +27,10 @@ export class CountWorker implements OnApplicationBootstrap {
   async onApplicationBootstrap(): Promise<void> {
     await this.boss.schedule(COUNT_DAYS, '7 * * * *', null, { tz: 'UTC' });
     await this.boss.work(COUNT_DAYS, () => orWarn(this.logger, 'Counting the days', () => this.count()));
+    // No worker was there for a while: the numbers are old, and the health
+    // check would say so until the next full hour.
+    const countedAt = await this.status.countedAt();
+    if (countedAt && Date.now() - countedAt.getTime() > HOUR_MS) await this.boss.send(COUNT_DAYS, null);
   }
 
   async count(today = new Date()): Promise<void> {

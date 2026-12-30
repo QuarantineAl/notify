@@ -669,6 +669,78 @@ describe('failed events, without a worker', () => {
     });
   });
 
+  // The service has 256 MB, and one request can be about 500 events for 10,000
+  // people each.
+  describe('many large events', () => {
+    const LARGE = 6;
+    const people = Array.from({ length: 10_000 }, (_, n) => String(n).padStart(120, 'x'));
+    let ids: string[];
+
+    beforeEach(async () => {
+      ids = [];
+      for (let n = 0; n < LARGE; n++) ids.push(await add({ recipients: people }));
+    });
+
+    // Sees every statement of a transaction, with how much text went each way.
+    const watch = (seen: (text: string, size: number) => void) => {
+      const tables = service.app.get<Database>(DATABASE);
+      const transaction = tables.transaction.bind(tables);
+      vi.spyOn(tables, 'transaction').mockImplementation((work) =>
+        transaction(({ db, sql }) => {
+          const executeSql: typeof sql.executeSql = async (text, values) => {
+            seen(text, JSON.stringify(values ?? []).length);
+            const found = await sql.executeSql(text, values);
+            seen(text, JSON.stringify(found.rows).length);
+            return found;
+          };
+          return work({ db, sql: { executeSql } });
+        }),
+      );
+    };
+    const isInsert = (text: string) => /insert into/i.test(text);
+
+    it('are sent again a few at a time, and whole', async () => {
+      const sizes: number[] = [];
+      watch((_text, size) => sizes.push(size));
+      expect((await act(first, 'retry', ids)).body).toEqual({ done: LARGE, quiet: 0, gone: 0, tooOld: 0 });
+      // Together they are over 7 MB. Quotes inside a value make it a bit longer.
+      expect(Math.max(...sizes)).toBeLessThan(5_000_000);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+      const sent = await jobs(FAN_OUT);
+      expect(sent).toHaveLength(LARGE);
+      for (const { data } of sent) expect(data.recipients).toEqual(people);
+    });
+
+    it('are discarded without reading who they were for', async () => {
+      const sizes: number[] = [];
+      watch((_text, size) => sizes.push(size));
+      expect((await act(first, 'discard', ids)).body).toEqual({ done: LARGE, quiet: 0, gone: 0, tooOld: 0 });
+      expect(Math.max(...sizes)).toBeLessThan(10_000);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+    });
+
+    it('all or none are sent again', async () => {
+      vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      let inserts = 0;
+      watch((text, size) => {
+        if (isInsert(text) && size > 1_000_000 && ++inserts === 2) throw new Error('The database is gone');
+      });
+      expect((await act(first, 'retry', ids)).status).toBe(500);
+      expect(await jobs(FAN_OUT)).toEqual([]);
+      expect(new Set((await jobs(FAN_OUT_DEAD)).map(({ id }) => id))).toEqual(new Set(ids));
+      expect(await rows('select 1 from admin_log')).toEqual([]);
+    });
+
+    it('two clicks at once: each event goes to one of them', async () => {
+      const [retried, discarded] = await Promise.all([act(first, 'retry', ids), act(first, 'discard', ids)]);
+      const { done, gone } = retried.body;
+      expect(done + gone).toBe(LARGE);
+      expect(discarded.body).toMatchObject({ done: gone, gone: done });
+      expect(await jobs(FAN_OUT)).toHaveLength(done);
+      expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+    });
+  });
+
   it('a customer that is being removed: nothing of it, and both queues get empty', async () => {
     const id = await add({ app: 'menuqr' });
     await add({ app: 'menuqr' }, FAN_OUT);
@@ -808,6 +880,32 @@ describe('failed events, without a worker', () => {
       expect((await gone).status).toBe(204);
       expect((await jobs(FAN_OUT)).map((job) => job.data.recipients)).toEqual([['ben']]);
       expect(await jobs(FAN_OUT_DEAD)).toEqual([]);
+    });
+
+    it('is taken out of many events a few at a time', async () => {
+      await rows(
+        `insert into pgboss.job (name, group_id, data)
+         select $1, $2, jsonb_build_object('app', 'wishora', 'recipients', jsonb_build_array('lea', 'ben'))
+         from generate_series(1, 120)`,
+        [FAN_OUT_DEAD, first],
+      );
+      const tables = api.app.get<Database>(DATABASE);
+      const transaction = tables.transaction.bind(tables);
+      const changed: number[] = [];
+      vi.spyOn(tables, 'transaction').mockImplementation((work) =>
+        transaction(({ db, sql }) => {
+          const executeSql: typeof sql.executeSql = async (text, values) => {
+            const found = await sql.executeSql(text, values);
+            if (text.startsWith('update')) changed.push(found.rows.length);
+            return found;
+          };
+          return work({ db, sql: { executeSql } });
+        }),
+      );
+      expect((await forget('lea')).status).toBe(204);
+      expect(changed.reduce((sum, number) => sum + number, 0)).toBe(120);
+      expect(Math.max(...changed)).toBeLessThanOrEqual(50);
+      for (const { data } of await jobs(FAN_OUT_DEAD)) expect(data.recipients).toEqual(['ben']);
     });
 
     it('several at once don’t get in each other’s way', async () => {

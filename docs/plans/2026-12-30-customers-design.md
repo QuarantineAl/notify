@@ -376,7 +376,7 @@ As built, `GET /health/channels` is red when:
 | Pushes or daily emails stand still | One is 30 minutes late and nothing was heard of the customer's account for 30 minutes |
 | notify gave up a push or daily email | For an hour, when no try failed because of the account |
 | The secret of an account that an app uses can't be opened | At once |
-| The dashboard's numbers are old | Not counted for 3 hours while a worker is there |
+| The dashboard's numbers are old | Not counted for 3 hours while a worker is there. One that starts after such a break counts at once |
 | The database doesn't answer | After 5 seconds |
 | The check itself fails | At once |
 

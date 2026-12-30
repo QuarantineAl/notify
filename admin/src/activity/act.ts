@@ -20,15 +20,18 @@ export interface Outcome extends FailedEventsDone {
 
 type Post = (customerId: string, body: PostFailedEvents) => Promise<FailedEventsDone>;
 
+// Why it is stopped, when that is because the reader left the list.
+export const LEFT = 'left';
+
 // Sends the events again or discards them, step by step, and stops at the first
-// step that fails, or once `left` says that the reader is gone. `onProgress`: how
+// step that fails, or once `stop` says so. `onProgress`: how
 // many were asked for and answered.
 export async function act(
   action: Action,
   events: FailedEvent[],
   post: Post,
   onProgress: (finished: number) => void = () => {},
-  left?: AbortSignal,
+  stop?: AbortSignal,
 ): Promise<Outcome> {
   const outcome: Outcome = {
     done: 0,
@@ -41,7 +44,7 @@ export async function act(
     isLeft: false,
   };
   for (const { customerId, ids } of stepsOf(events)) {
-    if (left?.aborted) return { ...outcome, isLeft: true };
+    if (stop?.aborted) return { ...outcome, isLeft: stop.reason === LEFT };
     try {
       const { done, quiet, gone, tooOld } = await post(customerId, { action, ids });
       outcome.done += done;

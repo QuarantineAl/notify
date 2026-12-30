@@ -19,6 +19,10 @@ import { keptText, outcomeText, retryNote, type Said, timesOf } from './event-wo
 import { useRetryNow } from './use-retry-now.js';
 import { kept, listOf, openList, stopWork, work } from './work.js';
 
+// After this long a reader knows what an action did. Losing a right during it
+// takes the list away sooner.
+const READ_MS = 10_000;
+
 interface FailedEventsProps {
   view: FailedView;
   // Of `view`.
@@ -56,7 +60,7 @@ export function FailedEvents({ view, filters, me, pageTitle, reload, onOlder }: 
   const [isLoading, setIsLoading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [told, setTold] = useState<Told | null>(null);
-  // `told` for another page.
+  // `told` for another page, until it was there long enough to be read.
   const elsewhere = useRef<Said>(null);
   const isOpen = useRef(false);
   const list = listOf(filters);
@@ -116,6 +120,11 @@ export function FailedEvents({ view, filters, me, pageTitle, reload, onOlder }: 
     const before = events.slice(0, place).findLast(isLeft);
     setTold({ ...said, beside: (after ?? before)?.id ?? null, isAfter: !after });
   };
+  useEffect(() => {
+    if (!told) return;
+    const timer = setTimeout(() => (elsewhere.current = null), READ_MS);
+    return () => clearTimeout(timer);
+  }, [told]);
   // Before each action: the same words again are read out only when new.
   const forget = () => {
     setTold(null);

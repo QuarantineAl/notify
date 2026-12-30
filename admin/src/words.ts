@@ -10,6 +10,7 @@ import type {
   Problem,
 } from '../../service/src/admin/admin.contract.js';
 import { failureMeaning, type Reader } from '../../service/src/common/failures.js';
+import { isGone } from '../../service/src/common/worker-gone.js';
 import type { Customers } from './api.js';
 import { rightsOf } from './rights.js';
 
@@ -20,14 +21,12 @@ export const number = (value: number): string => inFull.format(value);
 export const counted = (value: number, one: string, several: string): string =>
   `${number(value)} ${value === 1 ? one : several}`;
 
-const WORKER_GONE_MS = 5 * 60_000;
-
 // How much the accounts' states say: the worker writes them.
 export type Worker = 'never seen' | 'seen' | 'gone';
 
 export function workerOf({ workerSeenAt, answeredAt }: Customers): Worker {
   if (!workerSeenAt) return 'never seen';
-  return answeredAt.getTime() - new Date(workerSeenAt).getTime() > WORKER_GONE_MS ? 'gone' : 'seen';
+  return isGone(new Date(workerSeenAt), answeredAt) ? 'gone' : 'seen';
 }
 
 export const STATE_NAMES: Record<AccountState, string> = {

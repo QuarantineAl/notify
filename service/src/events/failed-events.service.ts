@@ -24,7 +24,9 @@ import {
   DONE_JOB_SECONDS,
   FAN_OUT,
   FAN_OUT_DEAD,
+  type HeldEvent,
   holdDeadEvents,
+  readHeldEvents,
 } from '../jobs/jobs.module.js';
 import type { FanOutJob } from './fan-out.js';
 
@@ -105,23 +107,21 @@ export class FailedEvents {
   private async sendAgain(
     { db, sql }: Tx,
     customerId: string,
-    held: DeadJob[],
-  ): Promise<{ again: DeadJob[]; quiet: number }> {
-    const published = await publishedAt(
-      db,
-      held.map(({ data }) => data),
-    );
-    let quiet = 0;
-    const again = held.flatMap(({ id, data }) => {
-      const retry = retryOf(data.channels, published.get(data.eventId));
-      if (retry === 'no') return [];
-      if (retry === 'no-push') quiet++;
-      return [{ id, data: retry === 'yes' ? data : { ...data, channels: { ...data.channels, push: false } } }];
-    });
+    held: HeldEvent[],
+  ): Promise<{ again: HeldEvent[]; quiet: number }> {
+    const published = await publishedAt(db, held);
+    const retries = new Map(held.map((event) => [event.id, retryOf(event.channels, published.get(event.eventId))]));
+    const again = held.filter(({ id }) => retries.get(id) !== 'no');
     const group = { id: customerId };
-    const jobs = again.map(({ data }) => ({ data, group, deleteAfterSeconds: DONE_JOB_SECONDS }));
-    if (jobs.length) await this.boss.insert(FAN_OUT, jobs, { db: sql });
-    return { again, quiet };
+    for await (const events of readHeldEvents(sql, again)) {
+      const jobs = events.map(({ id, data }) => ({
+        data: retries.get(id) === 'yes' ? data : { ...data, channels: { ...data.channels, push: false } },
+        group,
+        deleteAfterSeconds: DONE_JOB_SECONDS,
+      }));
+      await this.boss.insert(FAN_OUT, jobs, { db: sql });
+    }
+    return { again, quiet: again.filter(({ id }) => retries.get(id) === 'no-push').length };
   }
 
   // One line in the history for each app.
@@ -130,11 +130,11 @@ export class FailedEvents {
     customerId: CustomerId,
     by: By,
     action: PostFailedEvents['action'],
-    events: DeadJob[],
+    events: HeldEvent[],
   ): Promise<void> {
-    const apps = [...new Set(events.map(({ data }) => data.app))].sort();
+    const apps = [...new Set(events.map(({ app }) => app))].sort();
     for (const app of apps) {
-      const number = events.filter(({ data }) => data.app === app).length;
+      const number = events.filter((event) => event.app === app).length;
       const done = action === 'retry' ? 'retried' : 'discarded';
       await this.log.add(db, { ...by, customerId, subject: app, action: done, object: 'event', number });
     }
@@ -146,8 +146,6 @@ export class FailedEvents {
     return { customerIds, app, type };
   }
 }
-
-type DeadJob = Awaited<ReturnType<typeof holdDeadEvents>>[number];
 
 // When the apps sent these events. One that was cleaned up since is missing.
 async function publishedAt(db: Db, events: { eventId: string }[]): Promise<Map<string, Date>> {

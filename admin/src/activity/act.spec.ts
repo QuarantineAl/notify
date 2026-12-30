@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FailedEvent, FailedEventsDone, PostFailedEvents } from '../../../service/src/admin/admin.contract.js';
 import { ApiError } from '../api.js';
-import { act, STEP } from './act.js';
+import { act, LEFT, STEP } from './act.js';
 
 const events = (number: number, customerId = 'bistro'): FailedEvent[] =>
   Array.from({ length: number }, (_, index) => ({
@@ -83,15 +83,18 @@ describe('acting on failed events', () => {
     });
   });
 
-  it('starts no other step once the list is left, and counts the one under way', async () => {
-    const left = new AbortController();
+  it.each([
+    ['the list is left', LEFT, true],
+    ['the reader may do something else from now on', undefined, false],
+  ])('starts no other step once %s, and counts the one under way', async (_why, reason, isLeft) => {
+    const stop = new AbortController();
     const post = vi.fn((customer: string, body: PostFailedEvents) => {
-      left.abort();
+      stop.abort(reason);
       return allDone(customer, body);
     });
-    const outcome = await act('discard', events(STEP + 7), post, undefined, left.signal);
+    const outcome = await act('discard', events(STEP + 7), post, undefined, stop.signal);
     expect(post).toHaveBeenCalledTimes(1);
-    expect(outcome).toMatchObject({ done: STEP, untouched: 7, problem: null, isLeft: true });
+    expect(outcome).toMatchObject({ done: STEP, untouched: 7, problem: null, isLeft });
   });
 
   it('a login that ended half way does not say that nothing was changed', async () => {

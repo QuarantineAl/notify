@@ -8,6 +8,7 @@ describe('what the page shares with the service', () => {
     ['./admin.contract.ts', ['zod']],
     ['../common/failures.ts', []],
     ['../common/retry.ts', []],
+    ['../common/worker-gone.ts', []],
   ])('%s imports only %j', (file, allowed) => {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     const imported = [...source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1]);

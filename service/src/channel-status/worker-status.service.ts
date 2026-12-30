@@ -5,12 +5,6 @@ import type { Database, Db } from '../db/database.js';
 import { workerStatus } from '../db/schema.js';
 import { orLog } from './results.js';
 
-const GONE_MS = 5 * 60_000;
-
-// Whether no worker runs any more. It says every minute that it is there.
-export const isGone = (seenAt: Date | null, now: Date): boolean =>
-  !seenAt || now.getTime() - seenAt.getTime() > GONE_MS;
-
 // Whether a worker runs: without one nothing is sent.
 @Injectable()
 export class WorkerStatus {

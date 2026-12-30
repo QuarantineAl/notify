@@ -104,10 +104,21 @@ describe('after it', () => {
     expect(text({ done: 9, quiet: 5 }, 4)).toContain(
       'Phones stay quiet for 5 of them, which are more than an hour old.',
     );
-    expect(text({ done: 9 }, 4)).toContain('None of them is more than an hour old, so phones get them too.');
+    // Not of all nine: some can be meant only for the bell.
+    expect(text({ done: 9 }, 4)).toContain('Phones get 4 of them after all, which are not an hour old yet.');
+    expect(text({ done: 9 }, 1)).toContain('Phones get 1 of them after all, which is not an hour old yet.');
     // The bell and the daily email get it as always.
     expect(text({ done: 9, quiet: 5 }, 4)).not.toContain('only');
     expect(text({ gone: 1 }, 1)).not.toContain('hones');
+  });
+
+  it('does not compare the phones when some events were not sent again', () => {
+    const text = (changes: Partial<Outcome>) => outcomeText('retry', outcome(changes), 0, 4).text;
+    expect(text({ done: 5, gone: 4 })).not.toContain('hones');
+    expect(text({ done: 5, quiet: 1, untouched: 4 })).not.toContain('hones');
+    expect(text({ done: 5, quiet: 1, unknown: 4 })).not.toContain('hones');
+    // One that was too old was never one of the quiet ones.
+    expect(text({ done: 5, quiet: 5, tooOld: 4 })).toContain('Phones stay quiet for 5 of them');
   });
 
   it('is said on another page with what it was about', () => {

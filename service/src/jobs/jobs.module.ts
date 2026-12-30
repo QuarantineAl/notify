@@ -45,6 +45,8 @@ export type Boss = Pick<PgBoss, 'work' | 'findJobs' | 'deleteJob'> & {
     job: object,
     options: SendOptions & { group: { id: string } },
   ): Promise<string | null>;
+  // Now, and not only when its schedule says so.
+  send(queue: typeof COUNT_DAYS, job: null): Promise<string | null>;
   // Many at once.
   insert(
     queue: typeof FAN_OUT,
@@ -100,18 +102,17 @@ export async function jobRunsFor(sql: SqlExecutor, customerId: string): Promise<
 // tried again. Not those that failed for good. A big one that runs has written
 // some of its pushes already, so whoever adds those counts it twice for a
 // moment. `dueSince`: when the one that is due first was or will be tried next.
-// `customerIds`: null for all. Like deleteJobsOf: pg-boss can't count by
-// customer, app or type.
+// Like deleteJobsOf: pg-boss can't count by customer, app or type.
 export async function waitingEvents(
   sql: SqlExecutor,
-  customerIds: readonly string[] | null,
+  customerIds: readonly string[],
   { app, type }: { app?: string; type?: string },
 ): Promise<{ number: number; oldestSince: Date | null; dueSince: Date | null }> {
   const { rows } = await sql.executeSql(
     `select count(*)::int as number, min(created_on) as "oldestSince", min(start_after) as "dueSince"
      from pgboss.job
      where name = $1 and state in ('created', 'retry', 'active')
-       and ($2::text[] is null or group_id = any($2))
+       and group_id = any($2)
        and ($3::text is null or data->>'app' = $3)
        and ($4::text is null or data->>'type' = $4)`,
     [FAN_OUT, customerIds, app ?? null, type ?? null],
@@ -205,19 +206,51 @@ export async function oldestDeadEvents(sql: SqlExecutor, apps: string[]): Promis
   return new Map((rows as { app: string; since: Date }[]).map(({ app, since }) => [app, since]));
 }
 
+export interface HeldEvent extends Pick<FanOutJob, 'eventId' | 'app' | 'channels'> {
+  id: string;
+  // How long its job is as text.
+  size: number;
+}
+
 // Those of this customer that are still there, held until the transaction
 // ends. `skip locked`: who comes second at the same moment finds nothing.
-export async function holdDeadEvents(
-  sql: SqlExecutor,
-  customerId: string,
-  ids: string[],
-): Promise<{ id: string; data: FanOutJob }[]> {
+// Without the recipients, which can be thousands for each.
+export async function holdDeadEvents(sql: SqlExecutor, customerId: string, ids: string[]): Promise<HeldEvent[]> {
   const { rows } = await sql.executeSql(
-    `select id, data from pgboss.job where ${DEAD} and group_id = $1 and id = any($2::uuid[])
+    `select id, data->>'eventId' as "eventId", data->>'app' as app, data->'channels' as channels,
+       length(data::text) as size
+     from pgboss.job where ${DEAD} and group_id = $1 and id = any($2::uuid[])
      order by created_on, id for update skip locked`,
     [customerId, ids],
   );
-  return rows as { id: string; data: FanOutJob }[];
+  return rows as HeldEvent[];
+}
+
+// About how much text of jobs is read at once. One event for 10,000 people is
+// 0.2 to 2 MB, and the page's container has 256 MB for everything.
+const READ_AT_ONCE = 4_000_000;
+
+// The whole jobs of events that this transaction holds, a few at a time: who
+// asks for the next ones must be done with those before.
+export async function* readHeldEvents(
+  sql: SqlExecutor,
+  held: HeldEvent[],
+): AsyncGenerator<{ id: string; data: FanOutJob }[]> {
+  let ids: string[] = [];
+  let size = 0;
+  for (const [index, event] of held.entries()) {
+    ids.push(event.id);
+    size += event.size;
+    const next = held[index + 1];
+    if (next && size + next.size <= READ_AT_ONCE) continue;
+    const { rows } = await sql.executeSql(`select id, data from pgboss.job where name = $1 and id = any($2::uuid[])`, [
+      FAN_OUT_DEAD,
+      ids,
+    ]);
+    yield rows as { id: string; data: FanOutJob }[];
+    ids = [];
+    size = 0;
+  }
 }
 
 // ---- What must not reach people any more ----
@@ -234,18 +267,23 @@ export async function recipientsOf(sql: SqlExecutor, jobId: string): Promise<str
   return (rows as { recipients: string[] }[])[0]?.recipients ?? [];
 }
 
+// Each is written as a whole, and one statement may take 10 seconds.
+const CHANGED_AT_ONCE = 50;
+
 // Takes someone out of every event of the app that waits, runs or failed for
 // good. One that was for nobody else goes away.
 export async function forgetRecipient(boss: Boss, sql: SqlExecutor, app: string, recipient: string): Promise<void> {
   await changeEvents(sql, app, `data->'recipients' ? $3`, [recipient], async (jobs) => {
-    const { rows } = await sql.executeSql(
-      `update pgboss.job set data = jsonb_set(data, '{recipients}', (data->'recipients') - $3::text)
-       where name = any($1) and id = any($2::uuid[])
-       returning name, id, jsonb_array_length(data->'recipients') as people`,
-      [EVENT_QUEUES, jobs.map(({ id }) => id), recipient],
-    );
-    const empty = (rows as (FoundJob & { people: number })[]).filter(({ people }) => people === 0);
-    await deleteJobs(boss, sql, empty);
+    for (let start = 0; start < jobs.length; start += CHANGED_AT_ONCE) {
+      const { rows } = await sql.executeSql(
+        `update pgboss.job set data = jsonb_set(data, '{recipients}', (data->'recipients') - $3::text)
+         where name = any($1) and id = any($2::uuid[])
+         returning name, id, jsonb_array_length(data->'recipients') as people`,
+        [EVENT_QUEUES, jobs.slice(start, start + CHANGED_AT_ONCE).map(({ id }) => id), recipient],
+      );
+      const empty = (rows as (FoundJob & { people: number })[]).filter(({ people }) => people === 0);
+      await deleteJobs(boss, sql, empty);
+    }
   });
 }
 

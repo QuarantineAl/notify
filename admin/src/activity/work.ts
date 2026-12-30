@@ -3,7 +3,7 @@ import { address } from '../address.js';
 import { api } from '../api.js';
 import { type EventFilters, inEvents, readFilters } from '../filters.js';
 import { createValue } from '../value.js';
-import { act, type Action, type Outcome } from './act.js';
+import { act, type Action, LEFT, type Outcome } from './act.js';
 import type { Said } from './event-words.js';
 
 // Sending events again or discarding them can take several steps, and the
@@ -24,7 +24,8 @@ export function openList(): string | null {
 
 let current: AbortController | null = null;
 
-// The step under way ends, and no other one starts.
+// The step under way ends, and no other one starts. Not because the reader left:
+// the address says that first.
 export const stopWork = (): void => current?.abort();
 
 export async function work(
@@ -33,17 +34,17 @@ export async function work(
   onProgress?: (finished: number) => void,
 ): Promise<Outcome> {
   kept.set(null);
-  const left = new AbortController();
-  current = left;
+  const stop = new AbortController();
+  current = stop;
   const list = openList();
   const stopListening = address.subscribe(() => {
-    if (openList() !== list) left.abort();
+    if (openList() !== list) stop.abort(LEFT);
   });
   // The browser asks before the tab is closed or loaded again.
   const ask = (event: Event) => event.preventDefault();
   window.addEventListener('beforeunload', ask);
   try {
-    return await act(action, events, api.actOnFailedEvents, onProgress, left.signal);
+    return await act(action, events, api.actOnFailedEvents, onProgress, stop.signal);
   } finally {
     stopListening();
     window.removeEventListener('beforeunload', ask);

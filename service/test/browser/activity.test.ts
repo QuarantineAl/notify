@@ -593,6 +593,53 @@ describe('leaving while it works', () => {
   });
 });
 
+describe('the reader may do less from now on, and the list stays open', () => {
+  // The page asks who is signed in, as it does on every other page.
+  const askAgain = ({ page }: Visit) => page.evaluate(`dispatchEvent(new PopStateEvent('popstate'))`);
+  const loseRight = async (visited: Visit) => {
+    await database.db.update(members).set({ role: 'viewer' });
+    await askAgain(visited);
+    await failedEvents(visited).getByText('Someone who can change settings').waitFor();
+  };
+  const startAsManager = async () => {
+    await putOnList(await seedBistro(), DRITA, 'manager');
+    const visited = await prepare({ token: await loginOf(DRITA) });
+    await visited.page.clock.install();
+    return visited;
+  };
+
+  it('no other step starts, and nobody is told that they left', async () => {
+    const visited = await startAsManager();
+    await seedMany();
+    await visited.page.goto('/activity');
+    const { arrived, answer, steps } = await holdStep(visited);
+    await button(visited, 'Discard all 510').click();
+    await inDialog(visited, 'Discard 510 events').click();
+    await arrived.opened;
+    await loseRight(visited);
+    answer.release();
+    await kept(visited)
+      .getByText(/500 events were discarded\. 10 were not touched\./)
+      .waitFor();
+    expect(steps).toEqual([500]);
+  });
+
+  it.each([
+    ['what was only just said is said once more', 0, /^Discard, order\.new of menuqr: The event was discarded\./],
+    ['what was read already does not come back', 15_000, /^$/],
+  ])('%s', async (_what, readMs, said) => {
+    const visited = await startAsManager();
+    await seedFailed(admin, 'menuqr', [{ type: 'order.new' }, { type: 'order.ready' }]);
+    await visited.page.goto('/activity');
+    await inRow(rowOf(visited, 'order.new'), 'Discard').click();
+    await inDialog(visited, 'Discard').click();
+    await saysAfterwards(visited, 'The event was discarded.');
+    if (readMs) await visited.page.clock.runFor(readMs);
+    await loseRight(visited);
+    expect(await kept(visited).innerText()).toMatch(said);
+  });
+});
+
 describe('discard', () => {
   it('asks first and says what it means, and can be left', async () => {
     await seedBistro();

@@ -307,8 +307,9 @@ They are in the address, so a view can be bookmarked. Then come the numbers
 email, and a table that goes from customers to apps to types. Click a row to
 narrow down.
 
-- The numbers are counted every hour, and days are days in UTC. *Waiting now*
-  is as of this moment. The comparison with the days before leaves today out.
+- The numbers are counted every hour, and when the worker starts after more than
+  an hour without a count. Days are days in UTC. *Waiting now* is as of this
+  moment. The comparison with the days before leaves today out.
 - *Accepted* means that Google or Apple took a push, *sent* that the mail server
   took an email. Neither proves that it arrived.
 - A daily email holds several types, so with a type chosen emails aren't
