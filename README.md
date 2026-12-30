@@ -104,8 +104,10 @@ Everything here is done on the owner's page, by someone with the role
 6. **Edit** the app and choose the account under *Push* and *Email*. *Off*
    means that nothing is sent there.
 
-The accounts come last for a reason: events that have waited are then only put
-in the bell, and don't make phones ring for old news. Any other order works too.
+Any order works. But events that have waited go out as soon as an account is
+chosen. If phones shouldn't ring for old news, choose the push account about ten
+minutes after the app's start. News nobody has read can still be in the daily
+email.
 
 Without accounts an app still has its bell. notify never sends with another
 customer's account instead.
@@ -124,7 +126,7 @@ doesn't get them. So the database has to be emptied:
 
    ```sql
    drop schema if exists public, pgboss, drizzle cascade;
-   create schema public authorization <notify's user>;
+   create schema public authorization "<notify's user>";
    ```
 
 3. Start 0.6.0, with [the variables](#running-it) the worker needs now. Remove

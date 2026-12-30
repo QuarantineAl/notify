@@ -113,7 +113,8 @@ What the relay does with an event, or what your own code should do without it:
 | No answer, 408, 425, 429, other 5xx | notify is away or busy | waits |
 | Other 4xx, such as 422 `unknown-type` or `invalid-params` | It would be refused each time | is given up |
 
-One that waits is tried again after a second, then less and less often, at least every ten minutes.
+One that waits is tried again at the relay's next run, then less and less often, at least every ten
+minutes.
 
 One that is given up gets `failed_at` and `last_error` and is not sent again. Watch for those rows, and
 for the oldest unsent one. `unknown-type` means that the app has sent types, but not this one: when a
