@@ -11,10 +11,11 @@ export type AdminAction = 'removed' | 'tested' | 'added' | 'changed' | 'paused' 
 export interface AdminLogEntry {
   admin: Admin;
   action: AdminAction;
-  object: 'customer' | 'app' | 'account';
+  object: 'customer' | 'app' | 'account' | 'person';
   // Null for what belongs to no customer.
   customerId: string | null;
-  // The name of the customer, app or account it was done to.
+  // The name of the customer, app or account it was done to. Of a person:
+  // their address, or their id when that isn't known.
   subject: string | null;
   // Names of the changed fields, never their values.
   fields?: string[];

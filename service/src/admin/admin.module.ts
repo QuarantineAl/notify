@@ -8,11 +8,12 @@ import { CustomersController } from './customers.controller.js';
 import { HistoryController } from './history.controller.js';
 import { HistoryService } from './history.service.js';
 import { MeController } from './me.controller.js';
+import { PeopleController } from './people.controller.js';
 
 // What the page asks for (ROLE=admin).
 @Module({
   imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule, MembersModule],
-  controllers: [MeController, HistoryController, CustomersController],
+  controllers: [MeController, HistoryController, CustomersController, PeopleController],
   providers: [HistoryService],
 })
 export class AdminModule {}

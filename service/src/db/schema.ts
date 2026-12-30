@@ -439,7 +439,8 @@ export const adminLog = pgTable(
     object: text('object').notNull(),
     // Null for what belongs to no customer.
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'restrict' }),
-    // The name of the customer, app or account at that time.
+    // The name of the customer, app or account at that time; of a person, their
+    // address or id.
     subject: text('subject'),
     // Names of the changed fields, never their values.
     fields: text('fields').array().notNull().default([]),

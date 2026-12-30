@@ -8,6 +8,7 @@ import { z } from 'zod';
 export const idSchema = z.uuid().toLowerCase();
 
 export type MemberRole = 'manager' | 'viewer';
+const memberRoleSchema = z.enum(['manager', 'viewer']);
 
 // GET /admin/api/me: who is signed in, and what they may use.
 export interface MeView {
@@ -48,8 +49,9 @@ export interface HistoryEntry {
   object: string;
   // Null for what belongs to no customer. By its name today.
   customer: { id: string; name: string } | null;
-  // The name of the customer, app or account at that time. Of a refused
-  // request: its method and route.
+  // The name of the customer, app or account at that time. Of a person: their
+  // address, or their id when it wasn't known. Of a refused request: its
+  // method and route.
   subject: string | null;
   // Names of the changed fields.
   fields: string[];
@@ -107,6 +109,19 @@ export interface CustomerView {
   pausedAt: string | null;
   apps: AppView[];
   accounts: AccountView[];
+  // By address, those without one last.
+  people: PersonView[];
+}
+
+// Someone who may open the page for this customer.
+export interface PersonView {
+  // Zitadel's user id.
+  id: string;
+  // From their last visit. Null: never here yet, or not confirmed.
+  email: string | null;
+  role: MemberRole;
+  // To the hour.
+  seenAt: string | null;
 }
 
 export interface AppView {
@@ -206,6 +221,19 @@ export const putAccountSchema = z.discriminatedUnion('provider', [
 ]);
 
 export type PutAccount = z.infer<typeof putAccountSchema>;
+
+// A person's id at Zitadel.
+export const userIdSchema = z.string().regex(/^[0-9]{1,30}$/, 'The id of a person (digits)');
+
+// POST /admin/api/customers/<id>/people.
+export const postPersonSchema = z.object({ id: userIdSchema, role: memberRoleSchema }).strict();
+
+export type PostPerson = z.infer<typeof postPersonSchema>;
+
+// PATCH /admin/api/customers/<id>/people/<person>.
+export const patchPersonSchema = z.object({ role: memberRoleSchema }).strict();
+
+export type PatchPerson = z.infer<typeof patchPersonSchema>;
 
 export interface Added {
   id: string;

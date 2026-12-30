@@ -48,6 +48,17 @@ export class CustomersService {
     return found(customer);
   }
 
+  // Runs `work` in a transaction that holds the customer's row, so that
+  // changes to what belongs to it come one after the other. For modules that
+  // may not read the table themselves.
+  async holding<T>(id: CustomerId, work: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.database.transaction(async (tx) => {
+      const [row] = await tx.db.select(CUSTOMER).from(customers).where(eq(customers.id, id)).for('update');
+      found(row);
+      return work(tx);
+    });
+  }
+
   async create(by: By, { name }: { name: string }): Promise<{ id: string }> {
     return this.save(async ({ db }) => {
       const [row] = await db.insert(customers).values({ name }).returning({ id: customers.id });

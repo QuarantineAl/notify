@@ -11,6 +11,7 @@ import { CustomersService } from '../src/customers/customers.service.js';
 import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { adminLog, members } from '../src/db/schema.js';
+import { MembersService } from '../src/members/members.service.js';
 import { seedCustomer } from './support/customers.js';
 import { adminRoutes, call, type Harness, PUBLIC_URL, routesAllowing, startService } from './support/harness.js';
 
@@ -70,6 +71,9 @@ const ROUTES: Route[] = [
   { method: 'DELETE', path: '/customers/:id/accounts/:accountId', needs: 'manage' },
   { method: 'POST', path: '/customers/:id/accounts/:accountId/tests', needs: 'manage' },
   { method: 'GET', path: '/customers/:id/tests/:testId', needs: 'manage' },
+  { method: 'POST', path: '/customers/:id/people', needs: 'own', body: () => ({ id: '999', role: 'viewer' }) },
+  { method: 'PATCH', path: '/customers/:id/people/:personId', needs: 'manage', body: () => ({ role: 'manager' }) },
+  { method: 'DELETE', path: '/customers/:id/people/:personId', needs: 'manage' },
 ];
 const nameOf = ({ method, path }: Route) => `${method} ${API}${path}`;
 const OF_ONE_CUSTOMER = ROUTES.filter(({ path }) => path.includes(':id'));
@@ -148,7 +152,12 @@ describe('who may see what on the page', () => {
     // No worker runs here, so its job stays.
     const asked = await send('POST', `/customers/${id}/accounts/${accountId}/tests`, bearer);
     expect(asked.status).toBe(202);
-    return { id, app, accountId, personId: `${word}-viewer`, testId: asked.body.id };
+    // Zitadel's ids are numbers.
+    const personId = `${publisherId}1`;
+    await database.db
+      .insert(members)
+      .values({ customerId: id, userId: personId, role: 'viewer', email: `p@${word}.test` });
+    return { id, app, accountId, personId, testId: asked.body.id };
   }
 
   beforeAll(async () => {
@@ -245,7 +254,8 @@ describe('who may see what on the page', () => {
       // Or else there would be nothing to find.
       for (const theirs of ['alpha company', 'app-alpha', 'alpha mail', 'manager@alpha.test'])
         expect(all).toContain(theirs);
-      for (const theirs of ['beta', beta.id, beta.accountId, beta.testId, '200"']) expect(all).not.toContain(theirs);
+      for (const theirs of ['beta', beta.id, beta.accountId, beta.testId, '200"', beta.personId])
+        expect(all).not.toContain(theirs);
     });
 
     it('the history of Beta is as unknown as that of a customer that does not exist', async () => {
@@ -263,7 +273,9 @@ describe('who may see what on the page', () => {
       // One of its own for each, since some change or remove it.
       const spare = { ...mail('alpha'), name: `alpha ${nameOf(route)}` };
       const { id: accountId } = await service.app.get(AccountsService).add(by, alpha.id as CustomerId, spare);
-      const answer = await ask(route, { ...alpha, accountId }, bearer);
+      const personId = `7${ROUTES.indexOf(route)}`;
+      await addMember(alpha.id, personId, 'viewer');
+      const answer = await ask(route, { ...alpha, accountId, personId }, bearer);
       expect(answer.status, nameOf(route)).toBeLessThan(300);
     }
     const back = { accounts: { email: alpha.accountId } };
@@ -333,6 +345,10 @@ describe('who may see what on the page', () => {
       expect(await list.list(Scope.of([]))).toEqual([]);
       expect(JSON.stringify(await list.list(Scope.everything))).toContain('beta');
     }
+    const people = service.app.get(MembersService);
+    expect(new Set((await people.listFor(scope)).map(({ customerId }) => customerId))).toEqual(new Set([alpha.id]));
+    expect(await people.listFor(Scope.of([]))).toEqual([]);
+    expect(JSON.stringify(await people.listFor(Scope.everything))).toContain(beta.id);
   });
 
   describe('GET me', () => {

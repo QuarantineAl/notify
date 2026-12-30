@@ -43,6 +43,7 @@ const bistro = (accounts: AccountView[]): CustomerView => ({
   pausedAt: null,
   apps: [],
   accounts,
+  people: [],
 });
 const expo = { provider: 'expo', channel: 'push', name: 'Expo', smtp: null } as const;
 

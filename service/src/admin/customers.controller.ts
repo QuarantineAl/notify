@@ -36,8 +36,9 @@ import { BellStatus } from '../channel-status/bell-status.service.js';
 import { WorkerStatus } from '../channel-status/worker-status.service.js';
 import { RequestId } from '../common/request-id.js';
 import { CustomersService } from '../customers/customers.service.js';
+import { MembersService } from '../members/members.service.js';
 
-// The customers with their apps and accounts: all for the owner, and for a
+// The customers with their apps, accounts and people: all for the owner, and for a
 // customer's people their own.
 @Controller('admin/api/customers')
 @Allow('admin')
@@ -48,6 +49,7 @@ export class CustomersController {
     private readonly accounts: AccountsService,
     private readonly bell: BellStatus,
     private readonly worker: WorkerStatus,
+    private readonly members: MembersService,
     private readonly refusals: Refusals,
   ) {}
 
@@ -57,6 +59,7 @@ export class CustomersController {
     const customers = await this.customers.list(scope);
     const apps = await this.apps.list(scope);
     const accounts = await this.accounts.list(scope);
+    const people = await this.members.listFor(scope);
     const bellFailures = await this.bell.failuresOf(apps.map(({ app }) => app));
     return {
       workerSeenAt: (await this.worker.seenAt())?.toISOString() ?? null,
@@ -81,6 +84,9 @@ export class CustomersController {
               };
             }),
           accounts: own,
+          people: people
+            .filter((person) => person.customerId === id)
+            .map(({ customerId: _customerId, ...person }) => person),
         };
       }),
     };
