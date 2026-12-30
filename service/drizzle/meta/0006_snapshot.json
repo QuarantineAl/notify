@@ -1,5 +1,5 @@
 {
-  "id": "d2ee28aa-3bdd-436f-89a1-70c110ebcc01",
+  "id": "e7261ade-0f10-4d19-b234-f093ca237180",
   "prevId": "3b423cee-7c4c-4456-858c-60ecd627227e",
   "version": "7",
   "dialect": "postgresql",
@@ -920,6 +920,22 @@
           ],
           "isUnique": false,
           "where": "\"deliveries\".\"status\" = 'sent'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "deliveries_account": {
+          "name": "deliveries_account",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"deliveries\".\"account_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

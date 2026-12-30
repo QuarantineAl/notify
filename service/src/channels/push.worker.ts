@@ -267,27 +267,30 @@ export class PushWorker implements OnApplicationBootstrap {
     }
   }
 
-  // `sender`: what was sent or asked with. Its account may be gone by now, and
-  // a push that went out must never look unsent for that.
+  // `sender`: what was sent or asked with. Its account may be gone by now, or
+  // just being removed. A push that went out must never look unsent for that:
+  // it would be sent again.
   private async save({ accountId }: Sender, outcomes: Outcome[]): Promise<void> {
     if (!outcomes.length) return;
     const column = (pick: (outcome: Outcome) => string | null) => sql.param(outcomes.map(pick));
-    const { db } = this.database;
-    await db.execute(sql`
-      update deliveries d
-      set status = o.status, error = o.error, provider_id = coalesce(o.ticket, d.provider_id),
-        account_id = (select id from accounts where id = ${accountId}::uuid), updated_at = now()
-      from unnest(
-        ${column((o) => o.id)}::uuid[], ${column((o) => o.status)}::text[],
-        ${column((o) => o.error ?? null)}::text[], ${column((o) => o.ticket ?? null)}::text[]
-      ) as o (id, status, error, ticket)
-      where d.id = o.id`);
+    await this.database.transaction(async ({ db }) => {
+      const account = (await this.accounts.keep(db, accountId)) ? accountId : null;
+      await db.execute(sql`
+        update deliveries d
+        set status = o.status, error = o.error, provider_id = coalesce(o.ticket, d.provider_id),
+          account_id = ${account}::uuid, updated_at = now()
+        from unnest(
+          ${column((o) => o.id)}::uuid[], ${column((o) => o.status)}::text[],
+          ${column((o) => o.error ?? null)}::text[], ${column((o) => o.ticket ?? null)}::text[]
+        ) as o (id, status, error, ticket)
+        where d.id = o.id`);
+    });
     // On its own: if it fails, what was sent stays saved and isn't sent
     // again, and Expo reports the same phones the next time.
     const gone = outcomes.filter((outcome) => outcome.error === NOT_REGISTERED).map((outcome) => outcome.id);
     if (gone.length) {
       // Not a phone that has a new token, or came back, since the push.
-      await db.execute(sql`
+      await this.database.db.execute(sql`
         delete from devices using deliveries d
         where d.id = any(${sql.param(gone)}::uuid[])
           and devices.app = d.app and devices.token = d.token and devices.last_seen_at <= d.created_at`);

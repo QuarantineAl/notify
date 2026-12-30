@@ -604,6 +604,15 @@ describe('AccountsService', () => {
       ]);
     });
 
+    it('finds one account, but not for another customer', async () => {
+      const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
+      await service.use(by, one, 'wishora', 'push', push);
+      expect(await service.find(one, mail)).toEqual(await view(mail));
+      expect(await service.find(one, push)).toMatchObject({ id: push, usedBy: ['wishora'] });
+      expect(await service.find(two, mail)).toBeUndefined();
+      expect(await service.find(one, NOBODY)).toBeUndefined();
+    });
+
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 29, 12, minute));
     const CHANGED = at(10);
     const worked = { lastSuccessAt: at(20) };

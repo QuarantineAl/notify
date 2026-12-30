@@ -22,4 +22,5 @@ DROP INDEX "deliveries_sent";--> statement-breakpoint
 ALTER TABLE "deliveries" ADD COLUMN "account_id" uuid;--> statement-breakpoint
 ALTER TABLE "bell_status" ADD CONSTRAINT "bell_status_app_apps_app_fk" FOREIGN KEY ("app") REFERENCES "public"."apps"("app") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "deliveries" ADD CONSTRAINT "deliveries_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "deliveries_account" ON "deliveries" USING btree ("account_id") WHERE "deliveries"."account_id" is not null;--> statement-breakpoint
 CREATE INDEX "deliveries_sent" ON "deliveries" USING btree ("account_id","id") WHERE "deliveries"."status" = 'sent';

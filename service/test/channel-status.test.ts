@@ -52,6 +52,8 @@ const TYPES = {
   },
 };
 
+// Someone waits for a lock in this database.
+const WAITING = `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
 describe('how the accounts, the bells and the worker are doing', () => {
   let service: Harness;
   let expo: FakeExpo;
@@ -508,6 +510,52 @@ describe('how the accounts, the bells and the worker are doing', () => {
     const others = [app.get(CustomersService), app.get(AppsService), app.get(AdminLog)] as const;
     return new AccountStatus(db, new AccountsService(config, db, ...others));
   };
+
+  // Its settings were read before that, by a job or by the check itself.
+  describe('an account that was removed meanwhile', () => {
+    it('has no status, and that is no error', async () => {
+      const [logged] = quiet('error');
+      const gone = randomUUID();
+      await status.worked(gone, new Date());
+      await status.failed(gone, new Date(), 'mail-login-refused');
+      expect(await rows('select * from account_status')).toEqual([]);
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    it('is no error either while the removal is not done yet', async () => {
+      const [logged] = quiet('error');
+      const { id } = await account('email');
+      await accounts.switchOff('email');
+      const removal = await database.connect();
+      try {
+        await removal.query('begin');
+        await removal.query('delete from accounts where id = $1', [id]);
+        const written = status.worked(id, new Date());
+        await eventually(async () => (await rows(WAITING)).length);
+        await removal.query('commit');
+        await written;
+      } finally {
+        removal.release();
+      }
+      expect(await rows('select * from account_status')).toEqual([]);
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    it('does not keep the others from being checked', async () => {
+      const [logged] = quiet('error');
+      const accountsService = service.app.get(AccountsService);
+      const settingsAt = new Date();
+      const others = (await accountsService.checkSecrets()).map((one) => ({ ...one, readable: false }));
+      vi.spyOn(accountsService, 'checkSecrets').mockResolvedValue([
+        { accountId: randomUUID(), settingsAt, readable: false },
+        ...others,
+      ]);
+      await status.checkSecrets();
+      expect(await account('email')).toMatchObject({ state: 'unreadable' });
+      expect(await account('push')).toMatchObject({ state: 'unreadable' });
+      expect(logged).not.toHaveBeenCalled();
+    });
+  });
 
   describe('secrets that cannot be opened', () => {
     it('are said, until they are entered again', async () => {

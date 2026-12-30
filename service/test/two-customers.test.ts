@@ -38,6 +38,8 @@ const TYPES = {
     .map((type) => ({ ...type, channels: { inApp: true, email: 'digest', push: true } })),
 };
 const OWNER = { admin: { id: 'owner', email: null }, requestId: 'r' };
+// Someone waits for a lock in this database.
+const WAITING = `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
 const token = (name: string) => `ExponentPushToken[${name}]`;
 
 // Test has the app wishora, Second has menuqr. Each has a person with a phone
@@ -259,6 +261,43 @@ describe('two customers', () => {
       await checkReceipts();
       expect(expo.asked).toHaveLength(1);
     });
+  });
+
+  // The app has another account by then, so a second try would really send.
+  it('a push goes out once also when its account is just being removed', async () => {
+    const accounts = service.app.get(AccountsService);
+    const old = (await first.find('push'))!.id;
+    const { id } = await accounts.add(OWNER, first.customerId, {
+      provider: 'expo',
+      name: 'New',
+      accessToken: SECOND_TOKEN,
+    });
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const removal = await database.connect();
+    let removed: Promise<unknown> | undefined;
+    try {
+      vi.spyOn(ExpoPush.prototype, 'send').mockImplementationOnce(async function (this: ExpoPush, messages) {
+        // Once, so this is the real one.
+        const tickets = await this.send(messages);
+        await first.switchOff('push');
+        await accounts.use(OWNER, first.customerId, 'wishora', 'push', id);
+        await removal.query('begin');
+        await removal.query('delete from accounts where id = $1', [old]);
+        // Not done before the worker waits for it.
+        removed = eventually(async () => (await rows(WAITING)).length).finally(() => removal.query('commit'));
+        return tickets;
+      });
+      await publish('wishora');
+      await settled('deliveries', 1);
+      await removed;
+      expect(expo.asked).toEqual([{ accessToken: expo.accessToken, about: [token('wishora')] }]);
+      expect(await rows('select status, account_id from deliveries')).toEqual([{ status: 'sent', account_id: null }]);
+    } finally {
+      await removed?.catch(() => {});
+      removal.release();
+      await first.switchOff('push');
+      await accounts.remove(OWNER, first.customerId, id);
+    }
   });
 
   it.each([DIGEST_SWEEP, PUSH_RECEIPTS])('the job %s fails when a part of it did', async (queue) => {

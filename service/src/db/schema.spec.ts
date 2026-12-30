@@ -34,6 +34,25 @@ describe('tables that name an app', () => {
   });
 });
 
+// What Postgres itself runs when an account is removed. Pushes are kept for
+// 30 days, so without an index it would read all of them, with rows locked.
+it('removing an account finds its pushes by an index', async () => {
+  const database = await pgliteDatabase();
+  try {
+    await database.db.execute(sql`set plan_cache_mode = force_generic_plan`);
+    await database.db.execute(sql`set enable_seqscan = off`);
+    await database.db.execute(
+      sql`prepare forget (uuid) as update deliveries set account_id = null where $1 = account_id`,
+    );
+    const { rows } = (await database.db.execute(
+      sql`explain execute forget ('00000000-0000-4000-8000-000000000000')`,
+    )) as { rows: unknown[] };
+    expect(JSON.stringify(rows)).toContain('deliveries_account');
+  } finally {
+    await database.close();
+  }
+});
+
 // Two workers write the same row.
 it('there is one row about the worker', async () => {
   const database = await pgliteDatabase();

@@ -333,6 +333,10 @@ export const deliveries = pgTable(
     index('deliveries_sent')
       .on(t.accountId, t.id)
       .where(sql`${t.status} = 'sent'`),
+    // All of an account, for when it is removed.
+    index('deliveries_account')
+      .on(t.accountId)
+      .where(sql`${t.accountId} is not null`),
     index('deliveries_created_at').on(t.createdAt),
     // Account deletion.
     index('deliveries_recipient').on(t.app, t.recipient),

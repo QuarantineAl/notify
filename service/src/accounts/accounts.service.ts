@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { and, eq, getTableColumns, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
 import type { AccountChannel, AccountView, PatchApp, PostAccount, PutAccount } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
@@ -120,6 +120,13 @@ export class AccountsService implements OnModuleInit {
     return account;
   }
 
+  // For writing something about an account that may be removed at any moment:
+  // it stays until this transaction ends, or it is gone already (false).
+  async keep(db: Db, id: string): Promise<boolean> {
+    const kept = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, id)).for('key share');
+    return kept.length > 0;
+  }
+
   // Whether each account's secret opens here. `settingsAt`: of which settings
   // that is said.
   async checkSecrets(): Promise<{ accountId: string; settingsAt: Date; readable: boolean }[]> {
@@ -135,22 +142,33 @@ export class AccountsService implements OnModuleInit {
 
   // Every customer's accounts, by name.
   async list(): Promise<(AccountView & { customerId: string })[]> {
+    return this.views();
+  }
+
+  // Undefined also for another customer's.
+  async find(customerId: string, id: string): Promise<AccountView | undefined> {
+    const [account] = await this.views(and(eq(accounts.id, id), eq(accounts.customerId, customerId)));
+    return account;
+  }
+
+  private async views(which?: SQL): Promise<(AccountView & { customerId: string })[]> {
     const { db } = this.database;
     const rows = await db
       .select({ account: accounts, status: accountStatus })
       .from(accounts)
       .leftJoin(accountStatus, eq(accountStatus.accountId, accounts.id))
+      .where(which)
       .orderBy(sql`lower(${accounts.name})`);
-    const uses = await db.select().from(appAccounts).orderBy(appAccounts.app);
+    const ids = rows.map(({ account }) => account.id);
+    const uses = await db
+      .select()
+      .from(appAccounts)
+      .where(inArray(appAccounts.accountId, ids))
+      .orderBy(appAccounts.app);
     return rows.map(({ account, status }) => {
       const usedBy = uses.filter(({ accountId }) => accountId === account.id).map(({ app }) => app);
       return { customerId: account.customerId, ...toView(account, status, usedBy) };
     });
-  }
-
-  // Undefined also for another customer's.
-  async find(customerId: string, id: string): Promise<AccountView | undefined> {
-    return (await this.list()).find((account) => account.id === id && account.customerId === customerId);
   }
 
   async add(by: By, customerId: string, body: PostAccount): Promise<{ id: string }> {
