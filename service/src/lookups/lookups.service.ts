@@ -6,15 +6,18 @@ import { AppsService } from '../apps/apps.service.js';
 import type { CustomerId } from '../auth/scope.js';
 import { pushesOf, pushesOutsideBell } from '../channels/person-pushes.js';
 import { knownCode } from '../common/failures.js';
+import type { PersonPage } from '../common/person-page.js';
 import { byPlace } from '../common/place.js';
+import type { Config } from '../config.js';
 import { CustomersService } from '../customers/customers.service.js';
-import { DATABASE } from '../db/db.module.js';
+import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { phonesOf } from '../devices/person-phones.js';
 import { dailyEmails, hasAddress, peopleWithAddress } from '../email/person-emails.js';
-import { bellLines, isKnown, type PersonPage } from '../inbox/person.js';
+import { bellLines, isKnown } from '../inbox/person.js';
 import { turnedOffBy } from '../preferences/turned-off.js';
 import { outcomeOf } from '../statistics/outcomes.js';
+import { type Search, SignedPlaces } from './signed-place.js';
 
 const PAGE = 50;
 const DAYS = 30;
@@ -27,49 +30,46 @@ type Line = { place: string } & (
 // What someone was sent in an app, for whoever they ask why nothing came.
 @Injectable()
 export class Lookups {
+  private readonly places: SignedPlaces;
+
   constructor(
+    @Inject(CONFIG) config: Config,
     @Inject(DATABASE) private readonly database: Database,
     private readonly customers: CustomersService,
     private readonly apps: AppsService,
     private readonly log: AdminLog,
-  ) {}
+  ) {
+    // The page doesn't start without it.
+    this.places = new SignedPlaces(config.settingsKeys!.current);
+  }
 
   async find(by: By, id: CustomerId, app: string, asked: PostLookup): Promise<LookupView> {
-    const { person, tenant, before = null } = asked;
-    await this.database.transaction(async ({ db }) => {
+    const { person, tenant } = asked;
+    const searchFor = (sub: string): Search => ({ adminId: by.admin.id, app, sub, tenant });
+    const { people, before } = await this.database.transaction(async ({ db }) => {
       await this.customers.requireUnremoved(id, db);
       await this.apps.requireOf(id, app, db);
-      // That someone was looked up, and never whom. Once for all pages.
-      if (before === null) {
+      const people = await peopleFor(db, app, person, tenant);
+      const position = asked.before === undefined ? null : this.places.read(asked.before, searchFor(people.sub ?? ''));
+      // That someone was looked up, and never whom. Once for all pages: only
+      // the next page of the same search leaves no line.
+      if (people.sub === null || !position?.fits) {
         await this.log.add(db, { ...by, customerId: id, subject: app, action: 'looked-up', object: 'person' });
       }
+      return { people, before: position?.place ?? null };
     });
+    if (people.sub === null) return people.view;
+    const { sub } = people;
     return this.database.transaction(async ({ db }) => {
       // All queries see the same moment, so that no line is there twice or
       // missing because it changed in between.
       await db.execute(sql`set transaction isolation level repeatable read, read only`);
-      // An id comes first: whoever chose one of several people sends theirs.
-      if (await isKnown(db, app, person)) return this.view(db, app, person, tenant, before);
-      const people = await peopleWithAddress(db, app, person, tenant);
-      const [first] = people;
-      if (!first) return { found: 'none' };
-      if (people.some((other) => other.id !== first.id)) {
-        return {
-          found: 'several',
-          people: people.map((one) => ({ id: one.id, tenant: one.tenant, seenAt: one.seenAt.toISOString() })),
-        };
-      }
-      return this.view(db, app, first.id, tenant, before);
+      return this.view(db, searchFor(sub), before);
     });
   }
 
-  private async view(
-    db: Db,
-    app: string,
-    sub: string,
-    tenant: string | undefined,
-    before: string | null,
-  ): Promise<LookupView> {
+  private async view(db: Db, search: Search, before: string | null): Promise<LookupView> {
+    const { app, sub, tenant } = search;
     const phones = await phonesOf(db, app, sub);
     // One more than a page, to know whether older ones are left.
     const found = await newestLines(db, { app, sub, tenant, days: DAYS, before, limit: PAGE + 1 });
@@ -81,9 +81,31 @@ export class Lookups {
       phones: phones.map(({ platform, seenAt }) => ({ platform, seenAt: seenAt.toISOString() })),
       turnedOff: await turnedOffBy(db, app, sub, tenant),
       lines: await withPushes(db, app, sub, page),
-      next: found.length > PAGE ? page.at(-1)!.place : null,
+      next: found.length > PAGE ? this.places.sign(page.at(-1)!.place, search) : null,
     };
   }
+}
+
+// The one person who is meant, or the answer when it is not one.
+async function peopleFor(
+  db: Db,
+  app: string,
+  person: string,
+  tenant: string | undefined,
+): Promise<{ sub: string } | { sub: null; view: LookupView }> {
+  // An id comes first: whoever chose one of several people sends theirs.
+  if (await isKnown(db, app, person)) return { sub: person };
+  const people = await peopleWithAddress(db, app, person, tenant);
+  const [first] = people;
+  if (!first) return { sub: null, view: { found: 'none' } };
+  if (people.every(({ id }) => id === first.id)) return { sub: first.id };
+  return {
+    sub: null,
+    view: {
+      found: 'several',
+      people: people.map((one) => ({ id: one.id, tenant: one.tenant, seenAt: one.seenAt.toISOString() })),
+    },
+  };
 }
 
 // From three tables. Each gives its own newest ones, as many as are needed at

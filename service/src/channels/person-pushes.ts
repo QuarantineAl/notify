@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, inArray, notExists, sql } from 'drizzle-orm';
+import type { PersonPage } from '../common/person-page.js';
 import { isAfterPlace, placeOf } from '../common/place.js';
 import type { Db } from '../db/database.js';
 import { deliveries, idempotencyKeys, notifications } from '../db/schema.js';
-import type { PersonPage } from '../inbox/person.js';
 
 // The events that reached a person's phones and are not in their bell: never
 // were, or were withdrawn. Not those whose line shows newer news by now. One

@@ -1,6 +1,7 @@
 import { and, desc, eq, exists, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/database.js';
 import { deliveries, devices, digests, emailAddresses, notifications, preferences } from '../db/schema.js';
+import type { PersonPage } from '../common/person-page.js';
 import { isAfterPlace, placeOf } from '../common/place.js';
 
 // Everything notify holds about a person.
@@ -18,17 +19,6 @@ export async function isKnown(db: Db, app: string, sub: string): Promise<boolean
   );
   const { rows } = (await db.execute(sql`select ${or(...held)} as known`)) as unknown as { rows: { known: boolean }[] };
   return rows[0]!.known;
-}
-
-// Whose lines, in all tenants or in one, and which part of the list.
-export interface PersonPage {
-  app: string;
-  sub: string;
-  // Undefined: all. '': what has none.
-  tenant: string | undefined;
-  days: number;
-  before: string | null;
-  limit: number;
 }
 
 // A person's lines in the bell, the newest first. Newer news on a line gives it

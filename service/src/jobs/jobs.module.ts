@@ -1,5 +1,8 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
+import { and, type SQL, sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { type JobInsert, PgBoss, type ScheduleOptions, type SendOptions } from 'pg-boss';
+import { isAfterPlace, placeOf } from '../common/place.js';
 import { type Config, works } from '../config.js';
 import { connectionOptions, type SqlExecutor } from '../db/database.js';
 import type { FanOutJob } from '../events/fan-out.js';
@@ -126,9 +129,16 @@ export interface DeadFilter {
 }
 
 const DEAD = `name = '${FAN_OUT_DEAD}' and state = 'created'`;
-const DEAD_OF = `${DEAD} and group_id = any($1)
-  and ($2::text is null or data->>'app' = $2) and ($3::text is null or data->>'type' = $3)`;
-const deadValues = ({ customerIds, app, type }: DeadFilter) => [customerIds, app ?? null, type ?? null];
+const deadOf = ({ customerIds, app, type }: DeadFilter): SQL =>
+  sql`${sql.raw(DEAD)} and group_id = any(${sql.param(customerIds)})
+    and (${app ?? null}::text is null or data->>'app' = ${app ?? null})
+    and (${type ?? null}::text is null or data->>'type' = ${type ?? null})`;
+
+// Runs a query of Drizzle's on the executor.
+async function rowsOf<T>(executor: SqlExecutor, query: SQL): Promise<T[]> {
+  const { sql: text, params } = new PgDialect().sqlToQuery(query);
+  return (await executor.executeSql(text, params)).rows as T[];
+}
 
 export interface DeadEvent extends Pick<FanOutJob, 'eventId' | 'app' | 'type' | 'channels'> {
   id: string;
@@ -141,37 +151,31 @@ export interface DeadEvent extends Pick<FanOutJob, 'eventId' | 'app' | 'type' | 
 
 // The newest first. `before`: the place of the last one seen, which may be gone.
 export async function deadEvents(
-  sql: SqlExecutor,
+  executor: SqlExecutor,
   filter: DeadFilter,
   { before, limit }: { before: string | null; limit: number },
 ): Promise<DeadEvent[]> {
-  const [micros, id] = before?.split('_') ?? [null, null];
-  const { rows } = await sql.executeSql(
-    `select id, group_id as "customerId", created_on as "failedAt", data->>'eventId' as "eventId",
-       data->>'app' as app, data->>'type' as type, data->'channels' as channels,
-       jsonb_array_length(data->'recipients') as people,
-       (extract(epoch from created_on) * 1000000)::bigint || '_' || id as place
-     from pgboss.job
-     where ${DEAD_OF}
-       and ($4::bigint is null
-         or (created_on, id) < (timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5::uuid))
-     order by created_on desc, id desc limit $6`,
-    [...deadValues(filter), micros, id, limit],
+  const [at, id] = [sql.raw('created_on'), sql.raw('id')];
+  return rowsOf(
+    executor,
+    sql`select id, group_id as "customerId", created_on as "failedAt", data->>'eventId' as "eventId",
+          data->>'app' as app, data->>'type' as type, data->'channels' as channels,
+          jsonb_array_length(data->'recipients') as people, ${placeOf(at, id)} as place
+        from pgboss.job where ${and(deadOf(filter), isAfterPlace(at, id, before))}
+        order by created_on desc, id desc limit ${limit}`,
   );
-  return rows as DeadEvent[];
 }
 
 // How many each customer has, and since when.
 export async function countDeadEvents(
-  sql: SqlExecutor,
+  executor: SqlExecutor,
   filter: DeadFilter,
 ): Promise<{ customerId: string; number: number; since: Date }[]> {
-  const { rows } = await sql.executeSql(
-    `select group_id as "customerId", count(*)::int as number, min(created_on) as since
-     from pgboss.job where ${DEAD_OF} group by group_id order by since, group_id`,
-    deadValues(filter),
+  return rowsOf(
+    executor,
+    sql`select group_id as "customerId", count(*)::int as number, min(created_on) as since
+        from pgboss.job where ${deadOf(filter)} group by group_id order by since, group_id`,
   );
-  return rows as { customerId: string; number: number; since: Date }[];
 }
 
 // Since when each of these apps has one. An app without any is missing.

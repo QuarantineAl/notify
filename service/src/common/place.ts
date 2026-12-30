@@ -1,15 +1,14 @@
-import { type SQL, sql } from 'drizzle-orm';
-import type { PgColumn } from 'drizzle-orm/pg-core';
+import { type SQL, sql, type SQLWrapper } from 'drizzle-orm';
 
 // A row's place in a list, the newest first: its time in microseconds and its
 // id. JavaScript's dates have only milliseconds, so two rows could seem to be
 // at the same moment. The page sends the last one back to get what is older
 // (`placeSchema` in admin.contract.ts).
-export const placeOf = (at: PgColumn, id: PgColumn): SQL<string> =>
+export const placeOf = (at: SQLWrapper, id: SQLWrapper): SQL<string> =>
   sql<string>`(extract(epoch from ${at}) * 1000000)::bigint || '_' || ${id}`;
 
 // For a query's where: what comes after `place` in the list. Null: everything.
-export function isAfterPlace(at: PgColumn, id: PgColumn, place: string | null): SQL | undefined {
+export function isAfterPlace(at: SQLWrapper, id: SQLWrapper, place: string | null): SQL | undefined {
   if (place === null) return undefined;
   const [micros, last] = place.split('_');
   return sql`(${at}, ${id}) < (timestamptz 'epoch' + ${micros}::bigint * interval '1 microsecond', ${last}::uuid)`;

@@ -3,9 +3,14 @@ import { Logger } from '@nestjs/common';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LookupView, PersonLine } from '../src/admin/admin.contract.js';
+import { AdminLog } from '../src/admin-log/admin-log.service.js';
+import { AppsService } from '../src/apps/apps.service.js';
 import type { CustomerId } from '../src/auth/scope.js';
+import type { Config } from '../src/config.js';
+import { CustomersService } from '../src/customers/customers.service.js';
 import type { Database } from '../src/db/database.js';
-import { DATABASE } from '../src/db/db.module.js';
+import { CONFIG, DATABASE } from '../src/db/db.module.js';
+import { Lookups } from '../src/lookups/lookups.service.js';
 import { seedCustomer } from './support/customers.js';
 import { accountsOf, call, eventually, FakeExpo, type Harness, PUBLIC_URL, startService } from './support/harness.js';
 import { captureLogs } from './support/logs.js';
@@ -250,6 +255,16 @@ describe('finding a person', () => {
     });
     expect((await one({ person: 'ana-1' })).lines).toHaveLength(1);
     expect(await one({ person: 'family@example.test', tenant: 'salon' })).toMatchObject({ id: 'ben' });
+  });
+
+  it('someone is not hidden behind another person with very many tenants', async () => {
+    await addAddress('ben', 'family@example.test', { at: `'2026-12-01T10:00Z'` });
+    for (let n = 0; n < 120; n++) await addAddress('ana-1', 'family@example.test', { tenant: `t-${n}` });
+    const view = await look({ person: 'family@example.test' });
+    expect(view.found).toBe('several');
+    const { people } = view as Extract<LookupView, { found: 'several' }>;
+    expect(people).toHaveLength(100);
+    expect(people.at(-1)).toEqual({ id: 'ben', tenant: '', seenAt: '2026-12-01T10:00:00.000Z' });
   });
 
   it('one person with the same address in two tenants is one person', async () => {
@@ -530,12 +545,12 @@ describe('finding a person', () => {
 
   it('no text, param, link, token, address, or id of an event or of somebody else', async () => {
     await fillAna();
-    await addAddress('ben', 'ben@example.test');
+    await addAddress('somebody', 'somebody@example.test');
     const { event } = await addLine('ana-1');
-    await addLine('ben', { event });
+    await addLine('somebody', { event });
     for (let n = 0; n < 60; n++) {
       const pushed = await addPush('ana-1', { at: `now() - interval '1 hour'` });
-      await addPush('ben', { event: pushed });
+      await addPush('somebody', { event: pushed });
     }
     const events = (await rows('select id from idempotency_keys')).map(({ id }) => id as string);
     expect(events.length).toBeGreaterThan(60);
@@ -543,7 +558,7 @@ describe('finding a person', () => {
     // The position too. It is of a push that isn't in the bell.
     expect(page).toMatchObject({ next: expect.any(String), lines: { 49: { bell: null } } });
     const text = JSON.stringify([page, await one({ person: 'ana@example.test', before: page.next })]);
-    for (const secret of ['SECRET', '@', 'ben', ...events]) expect(text).not.toContain(secret);
+    for (const secret of ['SECRET', '@', 'somebody', ...events]) expect(text).not.toContain(secret);
   });
 
   it('the history says once per search that someone was looked up in this app, and not whom', async () => {
@@ -565,6 +580,97 @@ describe('finding a person', () => {
       },
     ]);
     expect(JSON.stringify(entries)).not.toContain('ana');
+  });
+
+  // The position of one search would otherwise open every other one unseen.
+  describe('a position is only good for its own search', () => {
+    const count = async () => (await rows('select count(*)::int as lines from admin_log'))[0].lines as number;
+    // Asks with the position, and says how many lines the history got.
+    const linesFor = async (asking: Promise<{ status: number }>) => {
+      const before = await count();
+      expect((await asking).status).toBe(200);
+      return (await count()) - before;
+    };
+
+    beforeEach(async () => {
+      for (const app of ['wishora', 'termini'])
+        for (const tenant of ['', 'salon'])
+          await rows(
+            `insert into notifications (event_id, event_seq, app, tenant, recipient, type, href, params, updated_at)
+             select gen_random_uuid(), 1, $1, $2, sub, 'news', '/', '{}', now() - n * interval '1 minute'
+             from generate_series(1, 120) n, unnest(array['ana-1', 'ben']) sub`,
+            [app, tenant],
+          );
+      await addAddress('ana-1', 'ana@example.test');
+      await addAddress('ben', 'ben@example.test');
+    });
+
+    it('its next pages leave no line, by id or by address', async () => {
+      const page = await one({ person: 'ana@example.test' });
+      expect(await linesFor(ask({ person: 'ana@example.test', before: page.next }))).toBe(0);
+      const second = await one({ person: 'ana-1', before: page.next });
+      expect(await linesFor(ask({ person: 'ana-1', before: second.next }))).toBe(0);
+      const ofTenant = await one({ person: 'ana-1', tenant: '' });
+      expect(await linesFor(ask({ person: 'ana-1', tenant: '', before: ofTenant.next }))).toBe(0);
+    });
+
+    it.each<[string, Record<string, unknown>, string?]>([
+      ['another person', { person: 'ben' }],
+      ['another person’s address', { person: 'ben@example.test' }],
+      ['nobody', { person: 'nobody' }],
+      ['another app', { person: 'ana-1' }, 'termini'],
+      ['one tenant', { person: 'ana-1', tenant: 'salon' }],
+      ['no tenant', { person: 'ana-1', tenant: '' }],
+    ])('used for %s it leaves one', async (_what, body, app) => {
+      const { next } = await one({ person: 'ana-1' });
+      expect(await linesFor(ask({ ...body, before: next }, { app }))).toBe(1);
+    });
+
+    it('used by someone else it leaves one', async () => {
+      const { next } = await one({ person: 'ana-1' });
+      const bearer = await login('mia', first, 'manager');
+      expect(await linesFor(ask({ person: 'ana-1', before: next }, { bearer }))).toBe(1);
+    });
+
+    it('a made-up one leaves one, and is answered like any other', async () => {
+      const { next } = await one({ person: 'ana-1' });
+      const [place, signature] = next!.split('.') as [string, string];
+      const real = await one({ person: 'ana-1', before: next });
+      const madeUp = `${place}.${'A'.repeat(signature.length)}`;
+      expect(await linesFor(ask({ person: 'ana-1', before: madeUp }))).toBe(1);
+      expect(await one({ person: 'ana-1', before: madeUp })).toStrictEqual(real);
+      // The signature of another place.
+      const moved = `${place.replace(/^\d/, '9')}.${signature}`;
+      expect(await linesFor(ask({ person: 'ana-1', before: moved }))).toBe(1);
+    });
+
+    it('after the key was changed an old one only leaves a line', async () => {
+      const { next } = await one({ person: 'ana-1' });
+      const real = await one({ person: 'ana-1', before: next });
+      const config = service.app.get<Config>(CONFIG);
+      const lookups = new Lookups(
+        { ...config, settingsKeys: { current: 'o'.repeat(32), previous: config.settingsKeys!.current } },
+        service.app.get<Database>(DATABASE),
+        service.app.get(CustomersService),
+        service.app.get(AppsService),
+        service.app.get(AdminLog),
+      );
+      const by = { admin: { id: '1', email: null, isOwner: true }, requestId: 'r' };
+      const before = await count();
+      const view = await lookups.find(by, first, 'wishora', { person: 'ana-1', before: next! });
+      expect(await count()).toBe(before + 1);
+      expect(view).toMatchObject({ found: 'one', lines: real.lines });
+      await lookups.find(by, first, 'wishora', { person: 'ana-1', before: (view as Found).next! });
+      expect(await count()).toBe(before + 1);
+    });
+  });
+
+  it('whoever deleted their account is found no more', async () => {
+    await fillAna();
+    await one({ person: 'ana@example.test' });
+    const gone = await call(service.url, 'DELETE', '/v1/recipients/ana-1', { bearer: service.publisher('wishora') });
+    expect(gone.status).toBe(204);
+    for (const person of ['ana-1', 'ana@example.test']) expect(await look({ person })).toStrictEqual({ found: 'none' });
   });
 
   it('neither the log nor the history has the id or the address, also when it is refused or fails', async () => {

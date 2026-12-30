@@ -1,8 +1,8 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
+import type { PersonPage } from '../common/person-page.js';
 import { isAfterPlace, placeOf } from '../common/place.js';
 import type { Db } from '../db/database.js';
 import { digests, emailAddresses } from '../db/schema.js';
-import type { PersonPage } from '../inbox/person.js';
 
 const MAX_PEOPLE = 100;
 
@@ -10,10 +10,11 @@ const inTenant = (table: typeof digests | typeof emailAddresses, tenant: string 
   tenant === undefined ? undefined : eq(table.tenant, tenant);
 
 // Whose address this is in the app, in any case, the last seen first. One
-// person can be there once for each tenant.
+// person can be there once for each tenant, but never in place of another one.
 export async function peopleWithAddress(db: Db, app: string, address: string, tenant: string | undefined) {
-  return db
-    .select({ id: emailAddresses.recipient, tenant: emailAddresses.tenant, seenAt: emailAddresses.lastSeenAt })
+  const { recipient, lastSeenAt } = emailAddresses;
+  const people = db
+    .select({ id: recipient, tenant: emailAddresses.tenant, seenAt: lastSeenAt })
     .from(emailAddresses)
     .where(
       and(
@@ -22,8 +23,16 @@ export async function peopleWithAddress(db: Db, app: string, address: string, te
         inTenant(emailAddresses, tenant),
       ),
     )
-    .orderBy(desc(emailAddresses.lastSeenAt), emailAddresses.recipient, emailAddresses.tenant)
-    .limit(MAX_PEOPLE);
+    // Everybody's newest first, then everybody's second, so that the limit
+    // cuts tenants before people.
+    .orderBy(
+      sql`row_number() over (partition by ${recipient} order by ${lastSeenAt} desc, ${emailAddresses.tenant})`,
+      desc(lastSeenAt),
+      recipient,
+    )
+    .limit(MAX_PEOPLE)
+    .as('people');
+  return db.select().from(people).orderBy(desc(people.seenAt), people.id, people.tenant);
 }
 
 export async function hasAddress(db: Db, app: string, sub: string, tenant: string | undefined): Promise<boolean> {

@@ -298,7 +298,10 @@ export type Problem =
   | { kind: 'events'; customerId: string; customerName: string; number: number; since: string };
 
 // Where a page of a list ended: a time and an id (common/place.ts).
-const placeSchema = z.string().regex(/^[0-9]{1,18}_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+const PLACE = '[0-9]{1,18}_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const placeSchema = z.string().regex(new RegExp(`^${PLACE}$`));
+// Signed for the search it came from (lookups/signed-place.ts).
+const signedPlaceSchema = z.string().regex(new RegExp(`^${PLACE}\\.[\\w-]{43}$`));
 
 // GET /admin/api/failed-events: events that could not be put in the bell,
 // although it was tried for a while. The newest first, 50 at a time. They are
@@ -371,11 +374,13 @@ export const postLookupSchema = z
   .object({
     // Their id, or their email address in any case.
     person: storedText(320).min(1),
-    // Only what is of this tenant, and '' what is of none. Phones have no tenant.
+    // Only what is of this tenant, and '' what is of none. Phones have no
+    // tenant. A push outside the bell from before 0.8.0 is then missing, since
+    // its tenant was not kept.
     tenant: storedText(200).optional(),
-    // The `next` of the page before. Without it, it is a new search, which the
-    // history keeps, but not for whom.
-    before: placeSchema.optional(),
+    // The `next` of the page before. Without it, or with one of another search,
+    // it is a new search, which the history keeps, but not for whom.
+    before: signedPlaceSchema.optional(),
   })
   .strict();
 
@@ -388,8 +393,8 @@ export type Outcome = keyof Counts | 'waiting';
 export type LookupView =
   // notify holds nothing about them in this app.
   | { found: 'none' }
-  // The address belongs to more than one. The 100 last seen, the newest first,
-  // and each once for each tenant.
+  // The address belongs to more than one. The last seen first, each once for
+  // each tenant. At most 100, and then tenants are left out before people.
   | { found: 'several'; people: { id: string; tenant: string; seenAt: string }[] }
   | {
       found: 'one';
