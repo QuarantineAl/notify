@@ -4,12 +4,14 @@ import { and, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
 import { pickLocale, render } from '../apps/templates.js';
+import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import type { Config } from '../config.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { digests, emailAddresses, notifications } from '../db/schema.js';
 import { BOSS, DIGEST, DIGEST_DEAD, DIGEST_SWEEP, DONE_JOB_SECONDS, ONE_BY_ONE } from '../jobs/jobs.module.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { type DigestLine, digestTexts, writeDigest } from './digest.js';
 import { Smtp, SmtpError } from './smtp.js';
 import { unsubscribeToken } from './unsubscribe-token.js';
@@ -27,30 +29,24 @@ interface DigestJob {
 }
 
 // Once a day at most, emails a person what they have not read (ROLE worker
-// or all, and only with a mail server).
+// or all). The mail account can change at any time, so each job asks for it.
 @Injectable()
 export class DigestWorker implements OnApplicationBootstrap {
   private readonly logger = new Logger('Digest');
-  private readonly smtp: Smtp | null;
 
   constructor(
     @Inject(CONFIG) private readonly config: Config,
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly apps: AppsService,
-  ) {
-    this.smtp = config.email && config.mailLinks && new Smtp(config.email, config.mailLinks.publicUrl);
-  }
+    private readonly settings: SettingsService,
+    private readonly status: ChannelStatus,
+  ) {}
 
   async onApplicationBootstrap(): Promise<void> {
     await this.boss.work<DigestJob>(DIGEST_DEAD, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await this.giveUp(data.digestId);
     });
-    if (!this.smtp) {
-      this.logger.log('No NOTIFY_SMTP_HOST: emails are off');
-      await this.boss.unschedule(DIGEST_SWEEP);
-      return;
-    }
     await this.boss.work<DigestJob>(DIGEST, ONE_BY_ONE, async (jobs: Job<DigestJob>[]) => {
       for (const { data } of jobs) await this.orWarn(`Digest ${data.digestId}`, () => this.send(data.digestId));
     });
@@ -68,10 +64,25 @@ export class DigestWorker implements OnApplicationBootstrap {
     }
   }
 
+  // What to send with now, or null while emails are off. A saved account that
+  // can't be read counts as off.
+  private async sender(): Promise<{
+    smtp: Smtp;
+    links: NonNullable<Config['mailLinks']>;
+    settingsAt: Date;
+  } | null> {
+    const mail = await this.settings.mail();
+    const links = this.config.mailLinks;
+    if (mail.state !== 'on' || !links) return null;
+    return { smtp: new Smtp(mail.value, links.publicUrl), links, settingsAt: mail.settingsAt };
+  }
+
   // Finds everyone with something unread long enough, and queues one email
   // each. Marking the person and queueing are one transaction, and the mark
-  // is checked again under the row's lock: two sweeps make one digest.
+  // is checked again under the row's lock: two sweeps make one digest. While
+  // emails are off nobody is marked, so nothing is missed.
   async sweep(): Promise<void> {
+    if (!(await this.sender())) return;
     for (;;) {
       const made = await this.database.transaction(async ({ db, sql: executor }) => {
         const { rows } = (await db.execute(sql`
@@ -119,8 +130,10 @@ export class DigestWorker implements OnApplicationBootstrap {
       .select()
       .from(digests)
       .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
-    const { mailLinks } = this.config;
-    if (!digest || !this.smtp || !mailLinks) return;
+    if (!digest) return;
+    const sender = await this.sender();
+    // Switched off since the sweep.
+    if (!sender) return this.endUnsaid(digestId, 'skipped');
     const { app, tenant, recipient } = digest;
     const [address] = await db
       .select({ email: emailAddresses.email, locale: emailAddresses.locale })
@@ -133,10 +146,10 @@ export class DigestWorker implements OnApplicationBootstrap {
     if (!address || !email || !lines.length) return this.save(digestId, 'skipped');
 
     const { defaultLocale } = await this.apps.textsFor(app, []);
-    const token = unsubscribeToken({ app, tenant, sub: recipient }, mailLinks.unsubscribeSecret);
-    const unsubscribeUrl = `${mailLinks.publicUrl}/v1/unsubscribe?t=${token}`;
+    const token = unsubscribeToken({ app, tenant, sub: recipient }, sender.links.unsubscribeSecret);
+    const unsubscribeUrl = `${sender.links.publicUrl}/v1/unsubscribe?t=${token}`;
     try {
-      await this.smtp.send({
+      await sender.smtp.send({
         id: digestId,
         fromName: email.name,
         to: address.email,
@@ -144,7 +157,17 @@ export class DigestWorker implements OnApplicationBootstrap {
         unsubscribeUrl,
       });
     } catch (error) {
-      if (!(error instanceof SmtpError) || !error.noSuchAddress) throw error;
+      if (!(error instanceof SmtpError)) throw error;
+      if (error.channelDown) {
+        // It is tried again. Until then, and if it never works, the first
+        // reason is why.
+        await db
+          .update(digests)
+          .set({ error: sql`coalesce(${digests.error}, ${error.code})`, updatedAt: sql`now()` })
+          .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
+        await this.status.failed('email', sender.settingsAt, error.code);
+        throw error;
+      }
       // Writing to it every day would make us look like spam. It is learned
       // again at the person's next visit.
       await db
@@ -158,9 +181,10 @@ export class DigestWorker implements OnApplicationBootstrap {
           ),
         );
       this.logger.warn(`Digest ${digestId}: no such address`);
-      return this.save(digestId, 'failed', 'no-such-address');
+      return this.save(digestId, 'failed', error.code);
     }
     await this.save(digestId, 'sent');
+    await this.status.worked('email', sender.settingsAt);
   }
 
   // The newest unread ones of this digest, as the bell shows them.
@@ -206,19 +230,32 @@ export class DigestWorker implements OnApplicationBootstrap {
       .where(and(eq(digests.id, id), eq(digests.status, 'pending')));
   }
 
-  // The retries ran out: the mail server was down for hours. The person's
-  // mark goes back, so tomorrow's digest says it.
+  // The retries ran out: the mail server was down for hours.
   async giveUp(digestId: string): Promise<void> {
+    await this.endUnsaid(digestId, 'failed');
+    this.logger.error(`Gave up on digest ${digestId}`);
+  }
+
+  // Ends a digest that was never sent, and gives the person's mark back, so
+  // that a later one says it: tomorrow's after a failure, which keeps its
+  // code. When emails were off (skipped), the 24 hours are given back too.
+  // If the mail server took the mail but its answer was lost, the news can be
+  // sent twice; losing it would be worse.
+  private async endUnsaid(digestId: string, status: 'failed' | 'skipped'): Promise<void> {
     await this.database.transaction(async ({ db }) => {
       const [digest] = await db
         .update(digests)
-        .set({ status: 'failed', error: 'gave-up', updatedAt: sql`now()` })
+        .set({
+          status,
+          error: status === 'failed' ? sql`coalesce(${digests.error}, 'gave-up')` : null,
+          updatedAt: sql`now()`,
+        })
         .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')))
         .returning();
       if (!digest) return;
       await db
         .update(emailAddresses)
-        .set({ digestSeq: digest.afterSeq })
+        .set({ digestSeq: digest.afterSeq, ...(status === 'skipped' && { digestAt: null }) })
         .where(
           and(
             eq(emailAddresses.app, digest.app),
@@ -228,6 +265,5 @@ export class DigestWorker implements OnApplicationBootstrap {
           ),
         );
     });
-    this.logger.error(`Gave up on digest ${digestId}`);
   }
 }

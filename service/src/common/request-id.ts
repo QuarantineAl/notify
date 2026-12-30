@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 
 const ID = /^[\w-]{1,64}$/;
@@ -13,3 +14,8 @@ export function requestId(request: Request): string {
   made.set(request, id);
   return id;
 }
+
+// The same id, as a controller's parameter.
+export const RequestId = createParamDecorator((_data: unknown, context: ExecutionContext): string =>
+  requestId(context.switchToHttp().getRequest<Request>()),
+);

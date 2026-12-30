@@ -29,19 +29,25 @@ export interface OidcConfig {
   projectId: string;
 }
 
-export interface PushConfig {
-  accessToken: string;
+export interface ExpoConfig {
   url: string;
   // Expo's limit is 600 a second for one Expo project.
   perSecond: number;
 }
 
+// All that sending a push needs.
+export interface PushConfig extends ExpoConfig {
+  accessToken: string;
+}
+
+// tls: encrypted from the start (port 465). starttls: must switch to it (port
+// 587). none: only for a server on this machine, in tests.
+export type MailSecurity = 'tls' | 'starttls' | 'none';
+
 export interface EmailConfig {
   host: string;
   port: number;
-  // tls: encrypted from the start (port 465). starttls: must switch to it
-  // (port 587). none: only for a server on this machine, in tests.
-  security: 'tls' | 'starttls' | 'none';
+  security: MailSecurity;
   login: { user: string; password: string } | null;
   // The address emails come from; each app adds its own name.
   from: string;
@@ -56,10 +62,15 @@ export interface Config {
   oidc: OidcConfig | null;
   // Zitadel machine user id → the one app it may publish as.
   publishers: ReadonlyMap<string, string>;
-  // Null without an access token: the worker then sends no pushes.
-  push: PushConfig | null;
-  // Null without a mail server: the worker then sends no emails.
+  // The access token in the variables, or null. One saved on the page wins.
+  push: { accessToken: string } | null;
+  // Always there: the token may also be saved on the page.
+  expo: ExpoConfig;
+  // The mail account in the variables, or null. One saved on the page wins.
   email: EmailConfig | null;
+  // What NOTIFY_SMTP_SECURITY says. For an account saved on the page only
+  // `none` matters (savedMailSecurity).
+  smtpSecurity: MailSecurity | null;
   // Signs the unsubscribe links (worker) and checks them (api).
   unsubscribeSecret: string | null;
   // notify's own public address, without a trailing slash.
@@ -144,10 +155,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET, e.OIDC_PROJECT_ID)
         : null,
     publishers: servesApi(e.ROLE) ? readPublishers(e.NOTIFY_PUBLISHERS) : new Map(),
-    push: e.NOTIFY_EXPO_ACCESS_TOKEN
-      ? { accessToken: e.NOTIFY_EXPO_ACCESS_TOKEN, url: e.NOTIFY_EXPO_URL, perSecond: e.NOTIFY_EXPO_PER_SECOND }
-      : null,
+    push: e.NOTIFY_EXPO_ACCESS_TOKEN ? { accessToken: e.NOTIFY_EXPO_ACCESS_TOKEN } : null,
+    expo: { url: e.NOTIFY_EXPO_URL, perSecond: e.NOTIFY_EXPO_PER_SECOND },
     email: works(e.ROLE) ? readEmail(e) : null,
+    smtpSecurity: e.NOTIFY_SMTP_SECURITY ?? null,
     unsubscribeSecret,
     publicUrl,
     mailLinks: publicUrl && unsubscribeSecret ? { publicUrl, unsubscribeSecret } : null,
@@ -155,6 +166,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ? { current: e.NOTIFY_SETTINGS_KEY, previous: e.NOTIFY_SETTINGS_KEY_PREVIOUS ?? null }
       : null,
   };
+}
+
+// A password never crosses a network unencrypted, so `none` is only for these.
+const isThisMachine = (host: string): boolean => ['127.0.0.1', '::1', 'localhost'].includes(host);
+const securityOfPort = (smtpPort: number): MailSecurity => (smtpPort === 465 ? 'tls' : 'starttls');
+
+// How to reach the mail server of an account saved on the page: encrypted,
+// except for one on this machine when the variable says `none` (development
+// and tests).
+export function savedMailSecurity(host: string, smtpPort: number, variable: MailSecurity | null): MailSecurity {
+  return variable === 'none' && isThisMachine(host) ? 'none' : securityOfPort(smtpPort);
 }
 
 function readEmail(e: Env): EmailConfig | null {
@@ -168,8 +190,8 @@ function readEmail(e: Env): EmailConfig | null {
   if (!e.NOTIFY_SMTP_USER !== !e.NOTIFY_SMTP_PASSWORD) {
     throw new Error('Invalid settings: NOTIFY_SMTP_USER and NOTIFY_SMTP_PASSWORD go together');
   }
-  const security = e.NOTIFY_SMTP_SECURITY ?? (e.NOTIFY_SMTP_PORT === 465 ? 'tls' : 'starttls');
-  if (security === 'none' && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+  const security = e.NOTIFY_SMTP_SECURITY ?? securityOfPort(e.NOTIFY_SMTP_PORT);
+  if (security === 'none' && !isThisMachine(host)) {
     throw new Error('Invalid settings: NOTIFY_SMTP_SECURITY=none is only for a mail server on this machine');
   }
   return {

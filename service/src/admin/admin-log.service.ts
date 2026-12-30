@@ -80,6 +80,12 @@ export class AdminLog {
     return row!.tests;
   }
 
+  // Whether it was this admin who made the entry `id`.
+  async isBy(id: string, adminId: string): Promise<boolean> {
+    const own = and(eq(adminLog.id, id), eq(adminLog.adminId, adminId));
+    return (await this.database.db.$count(adminLog, own)) > 0;
+  }
+
   // The address of who made the entry `id`: where a test mail goes.
   async adminEmail(id: string): Promise<string | null> {
     const [row] = await this.database.db

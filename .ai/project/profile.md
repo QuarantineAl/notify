@@ -112,7 +112,9 @@ None.
 
 ## 8. Differences not adopted
 
-None.
+| Rule ID | Where | What is wrong | Risk |
+| --- | --- | --- | --- |
+| `INSEC-06` | `service/src/settings/`, the mail server entered on the admin page | It may be a private address: an own mail server is often internal. Only the owner sets it, and only ports 465, 587 and 2525 are possible. Proposed 2026-12-29 with the admin page; the owner has not confirmed it yet. | Someone with the owner's login could make the worker connect to those ports inside the network. |
 
 ## 9. Rule files loaded for this stack
 

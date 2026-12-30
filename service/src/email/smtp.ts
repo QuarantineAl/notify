@@ -1,4 +1,5 @@
 import { createTransport, type Transporter } from 'nodemailer';
+import { failureOf } from '../common/failures.js';
 import type { EmailConfig } from '../config.js';
 
 export interface Email {
@@ -8,21 +9,31 @@ export interface Email {
   to: string;
   subject: string;
   text: string;
-  html: string;
-  unsubscribeUrl: string;
+  // A test email has neither of these two.
+  html?: string;
+  unsubscribeUrl?: string;
 }
 
-// The message holds codes only: a mail server's own words can quote the
-// address.
+// `code` is one of FAILURES. The message is for the log, and holds codes
+// only: a mail server's own words can quote the address.
 export class SmtpError extends Error {
   constructor(
-    readonly noSuchAddress: boolean,
-    code: string,
+    readonly code: string,
+    detail: string,
   ) {
-    super(`The mail server did not take it (${code})`);
+    super(`The mail server did not take it (${detail})`);
     this.name = 'SmtpError';
   }
+
+  // Whether the account doesn't work, and not only this one address.
+  get channelDown(): boolean {
+    return failureOf(this.code).channelDown;
+  }
 }
+
+// nodemailer's codes for a server that isn't there, breaks off, can't encrypt
+// or doesn't greet like a mail server.
+const UNREACHABLE = ['EPROTOCOL', 'ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EDNS', 'ETLS'];
 
 // The only file that knows how emails are sent. Another provider is a change
 // of settings (design, Email in detail).
@@ -33,6 +44,9 @@ export class Smtp {
     private readonly config: EmailConfig,
     // notify's own address; its host name ends each Message-ID.
     private readonly publicUrl: string,
+    // A server may take minutes to answer once it has the mail (RFC 5321);
+    // giving up sooner sends it again. Less than a job may take (15 min).
+    answerTimeoutMs = 600_000,
   ) {
     this.transport = createTransport({
       host: config.host,
@@ -44,9 +58,7 @@ export class Smtp {
       auth: config.login ? { user: config.login.user, pass: config.login.password } : undefined,
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
-      // A server may take minutes to answer once it has the mail (RFC 5321);
-      // giving up sooner sends it again. Less than a job may take (15 min).
-      socketTimeout: 600_000,
+      socketTimeout: answerTimeoutMs,
     });
   }
 
@@ -61,23 +73,33 @@ export class Smtp {
         text: email.text,
         html: email.html,
         headers: {
-          'List-Unsubscribe': { prepared: true, value: `<${email.unsubscribeUrl}>` },
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          ...(email.unsubscribeUrl && {
+            'List-Unsubscribe': { prepared: true, value: `<${email.unsubscribeUrl}>` },
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          }),
           // So that nobody's holiday answer comes back.
           'Auto-Submitted': 'auto-generated',
         },
       });
     } catch (error) {
-      const { code, command, responseCode, response } = error as {
-        code?: string;
-        command?: string;
-        responseCode?: number;
-        response?: string;
-      };
-      // Only the codes about the recipient's address. 5.1.7 and 5.1.8 are
-      // about ours, and others (5.4.5, a day's limit) about the account.
-      const noSuchAddress = command === 'RCPT TO' && /^5\d\d[ -]5\.1\.(1|2|3|6|10)\b/.test(response ?? '');
-      throw new SmtpError(noSuchAddress, `${code ?? 'unknown'}, ${responseCode ?? '-'}`);
+      const refusal = error as Refusal;
+      throw new SmtpError(codeOf(refusal), `${refusal.code ?? 'unknown'}, ${refusal.responseCode ?? '-'}`);
     }
   }
+}
+
+// What nodemailer says about a mail that didn't go.
+interface Refusal {
+  code?: string;
+  command?: string;
+  responseCode?: number;
+  response?: string;
+}
+
+function codeOf({ code = '', command, response = '' }: Refusal): string {
+  // Only the codes about the recipient's address. 5.1.7 and 5.1.8 are
+  // about ours, and others (5.4.5, a day's limit) about the account.
+  if (command === 'RCPT TO' && /^5\d\d[ -]5\.1\.(1|2|3|6|10)\b/.test(response)) return 'no-such-address';
+  if (code === 'EAUTH') return 'mail-login-refused';
+  return UNREACHABLE.includes(code) ? 'mail-unreachable' : 'mail-refused';
 }

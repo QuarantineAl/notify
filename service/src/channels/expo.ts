@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { PushConfig } from '../config.js';
 
@@ -43,6 +44,11 @@ export class ExpoError extends Error {
   get retry(): boolean {
     return this.status === null || this.status === 429 || this.status >= 500;
   }
+
+  // A 400 is about what is in the request, any other about the channel.
+  get channelDown(): boolean {
+    return this.status !== 400;
+  }
 }
 
 const failure = z.object({ status: z.literal('error'), details: z.object({ error: z.string() }).partial().optional() });
@@ -70,6 +76,12 @@ export class ExpoPush {
     return new Map(
       Object.entries(data).map(([id, receipt]) => [id, { error: receipt.status === 'ok' ? null : codeOf(receipt) }]),
     );
+  }
+
+  // Whether Expo takes the access token. Sends nothing: it asks what became of
+  // a push that never was.
+  async check(): Promise<void> {
+    await this.receipts([randomUUID()]);
   }
 
   private async post<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T> {

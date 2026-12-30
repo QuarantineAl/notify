@@ -6,6 +6,9 @@ import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
 import { createApp } from '../../src/app.setup.js';
 import type { Config, Role } from '../../src/config.js';
+import type { Database } from '../../src/db/database.js';
+import { DATABASE } from '../../src/db/db.module.js';
+import { mailSettings } from '../../src/db/schema.js';
 
 // Tests that start the whole service need a real Postgres (pg-boss, LISTEN):
 // TEST_DATABASE_URL points at a server where the user may create databases.
@@ -210,7 +213,7 @@ export class FakeExpo {
       status,
       { errors: [{ code, message: code }] },
     ];
-    if (authorization !== `Bearer ${this.accessToken}`) return refused(401, 'UNAUTHORIZED');
+    if (authorization !== `Bearer ${this.accessToken}`) return refused(401, 'AUTHENTICATION_ERROR');
     if (path === '/--/api/v2/push/getReceipts') {
       const known = (body.ids as string[]).filter((id) => this.receipts.has(id));
       return [200, { data: Object.fromEntries(known.map((id) => [id, this.receipts.get(id)])) }];
@@ -241,6 +244,10 @@ export class FakeSmtp {
   readonly mails: { from: string; to: string; source: string }[] = [];
   // Answers to the next mails' recipient instead of taking them, oldest first.
   readonly refusals: string[] = [];
+  // The only login it takes. Without one it asks for none.
+  login: { user: string; password: string } | null = null;
+  // How long it takes for each answer.
+  slowMs = 0;
   port = 0;
   private server: TcpServer | null = null;
   private readonly sockets = new Set<Socket>();
@@ -264,7 +271,8 @@ export class FakeSmtp {
   private talk(socket: Socket): void {
     this.sockets.add(socket);
     socket.on('close', () => this.sockets.delete(socket)).on('error', () => {});
-    const say = (line: string) => socket.write(`${line}\r\n`);
+    const write = (line: string) => socket.write(`${line}\r\n`);
+    const say = (line: string) => (this.slowMs ? setTimeout(write, this.slowMs, line) : write(line));
     let from = '';
     let to = '';
     let source: string[] | null = null;
@@ -282,6 +290,16 @@ export class FakeSmtp {
       }
       const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
       const command = line.slice(0, 4).toUpperCase();
+      if (command === 'STAR') return void say('502 no encryption here');
+      if (command === 'EHLO' && this.login) {
+        say('250-fake');
+        return void say('250 AUTH PLAIN');
+      }
+      if (command === 'AUTH' && this.login) {
+        const { user, password } = this.login;
+        const right = `AUTH PLAIN ${Buffer.from(`\0${user}\0${password}`).toString('base64')}`;
+        return void say(line === right ? '235 welcome' : '535 5.7.8 wrong user or password');
+      }
       if (command === 'MAIL') from = address;
       if (command === 'RCPT') {
         to = address;
@@ -332,7 +350,7 @@ const UNSUBSCRIBE_SECRET = randomBytes(32).toString('hex');
 // One for all roles of a run, as they share it in a real installation.
 const SETTINGS_KEY = randomBytes(32).toString('hex');
 // Only goes into links: the service's real port is not known yet here.
-const PUBLIC_URL = 'https://notify.example.test';
+export const PUBLIC_URL = 'https://notify.example.test';
 
 export interface Harness {
   app: INestApplication;
@@ -349,6 +367,8 @@ export async function startService(
   // Without them, pushes and emails are off.
   expo?: FakeExpo,
   smtp?: FakeSmtp,
+  // Settings that differ from the usual ones.
+  overrides: Partial<Config> = {},
 ): Promise<Harness> {
   const database = shared ?? (await createDatabase());
   const zitadel = new FakeZitadel();
@@ -359,7 +379,9 @@ export async function startService(
     database: database.config,
     oidc: { issuer, clientId: zitadel.clientId, clientSecret: zitadel.clientSecret, projectId: zitadel.projectId },
     publishers: new Map(Object.entries(PUBLISHERS).map(([app, user]) => [user, app])),
-    push: expo ? { url: expo.url, accessToken: expo.accessToken, perSecond: 600 } : null,
+    push: expo ? { accessToken: expo.accessToken } : null,
+    // Never the real Expo: without a fake one, nobody listens there.
+    expo: { url: expo?.url ?? 'http://127.0.0.1:1', perSecond: 600 },
     email: smtp
       ? {
           host: '127.0.0.1',
@@ -369,10 +391,13 @@ export async function startService(
           from: 'mail@example.test',
         }
       : null,
+    // FakeSmtp has no encryption, also for an account saved on the page.
+    smtpSecurity: 'none',
     unsubscribeSecret: UNSUBSCRIBE_SECRET,
     publicUrl: PUBLIC_URL,
     mailLinks: { publicUrl: PUBLIC_URL, unsubscribeSecret: UNSUBSCRIBE_SECRET },
     settingsKeys: { current: SETTINGS_KEY, previous: null },
+    ...overrides,
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, ['warn', 'error']);
@@ -396,16 +421,43 @@ export async function startService(
   };
 }
 
+// The login of the mail account that settingsPage() saves.
+export const PAGE_LOGIN = { user: 'mailer', password: 'fake-mail-password' };
+
+// What the owner does on the admin page, of a service with ROLE all.
+export async function settingsPage(service: Harness) {
+  const bearer = await service.zitadel.loginToken('owner', { roles: ['notify:admin'], email: 'owner@example.test' });
+  const send = async (method: string, path: string, body: unknown = {}) => {
+    const { status } = await call(service.url, method, `/admin/api/settings/${path}`, {
+      bearer,
+      origin: PUBLIC_URL,
+      body,
+    });
+    if (status !== 204) throw new Error(`${method} ${path}: ${status}`);
+  };
+  return {
+    saveMail: async (smtp: FakeSmtp, from: string) => {
+      await send('PUT', 'email', { host: '127.0.0.1', port: 587, from, ...PAGE_LOGIN });
+      // The page allows only real mail ports; the fake one has any.
+      await service.app.get<Database>(DATABASE).db.update(mailSettings).set({ port: smtp.port });
+    },
+    removeMail: () => send('DELETE', 'email'),
+    savePush: (accessToken: string) => send('PUT', 'push', { accessToken }),
+    removePush: () => send('DELETE', 'push'),
+  };
+}
+
 // JSON over HTTP, with the machine user or the person's token.
 export async function call(
   url: string,
   method: string,
   path: string,
-  options: { bearer?: string; notifyToken?: string; body?: unknown } = {},
+  options: { bearer?: string; notifyToken?: string; origin?: string; body?: unknown } = {},
 ): Promise<{ status: number; body: any }> {
   const headers: Record<string, string> = {};
   if (options.bearer) headers.authorization = `Bearer ${options.bearer}`;
   if (options.notifyToken) headers['x-notify-token'] = options.notifyToken;
+  if (options.origin) headers.origin = options.origin;
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${url}${path}`, {
     method,

@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import { errorText } from '../common/error-text.js';
-import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { failureOf } from '../common/failures.js';
+import { and, eq, gt, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { Job, PgBoss } from 'pg-boss';
 import { AppsService } from '../apps/apps.service.js';
 import { pickLocale, render, type TemplatesByLocale } from '../apps/templates.js';
@@ -9,9 +11,24 @@ import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
 import { deliveries, devices, notifications } from '../db/schema.js';
 import { BOSS, ONE_BY_ONE, PUSH, PUSH_DEAD, PUSH_RECEIPTS } from '../jobs/jobs.module.js';
-import { ExpoError, ExpoPush, MAX_RECEIPTS, NOT_REGISTERED, type PushMessage, type Ticket } from './expo.js';
+import { SettingsService } from '../settings/settings.service.js';
+import {
+  ExpoError,
+  ExpoPush,
+  MAX_RECEIPTS,
+  NOT_REGISTERED,
+  type PushMessage,
+  type Receipt,
+  type Ticket,
+} from './expo.js';
 import { Pace } from './pace.js';
 import type { PushJob } from './push-queue.js';
+
+// What a job sends with, and since when that is so.
+interface Sender {
+  expo: ExpoPush;
+  settingsAt: Date;
+}
 
 type Outgoing = PushMessage & { deliveryId: string };
 
@@ -22,12 +39,12 @@ interface Outcome {
   ticket?: string;
 }
 
-// Sends pushes and later asks Expo what became of them (ROLE worker or all,
-// and only with an Expo access token).
+// Sends pushes and later asks Expo what became of them (ROLE worker or all).
+// The access token can change at any time, so each job asks for it.
 @Injectable()
 export class PushWorker implements OnApplicationBootstrap {
   private readonly logger = new Logger('Push');
-  private readonly expo: ExpoPush | null;
+  // One for all jobs: Expo's limit is for them together.
   private readonly pace: Pace;
 
   constructor(
@@ -35,20 +52,16 @@ export class PushWorker implements OnApplicationBootstrap {
     @Inject(DATABASE) private readonly database: Database,
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly apps: AppsService,
+    private readonly settings: SettingsService,
+    private readonly status: ChannelStatus,
   ) {
-    this.expo = config.push && new ExpoPush(config.push);
-    this.pace = new Pace(config.push?.perSecond ?? 1);
+    this.pace = new Pace(config.expo.perSecond);
   }
 
   async onApplicationBootstrap(): Promise<void> {
     await this.boss.work<PushJob>(PUSH_DEAD, async (jobs: Job<PushJob>[]) => {
       for (const job of jobs) await this.giveUp(job.data);
     });
-    if (!this.expo) {
-      this.logger.log('No NOTIFY_EXPO_ACCESS_TOKEN: pushes are off');
-      await this.boss.unschedule(PUSH_RECEIPTS);
-      return;
-    }
     await this.boss.work<PushJob>(PUSH, ONE_BY_ONE, async (jobs: Job<PushJob>[]) => {
       for (const job of jobs) await this.orWarn(`Push job ${job.id}`, () => this.send(job.data));
     });
@@ -66,11 +79,26 @@ export class PushWorker implements OnApplicationBootstrap {
     }
   }
 
-  // The retries ran out.
+  // What to send with now, or null while pushes are off. A saved token that
+  // can't be read counts as off.
+  private async sender(): Promise<Sender | null> {
+    const push = await this.settings.push();
+    return push.state === 'on' ? { expo: new ExpoPush(push.value), settingsAt: push.settingsAt } : null;
+  }
+
+  // What Expo said of each message (null: accepted) says how the channel
+  // does. One dead phone alone says nothing about it.
+  private async report(settingsAt: Date, errors: (string | null)[]): Promise<void> {
+    const down = errors.find((code) => code !== null && failureOf(code).channelDown);
+    if (down) await this.status.failed('push', settingsAt, down);
+    else if (errors.includes(null)) await this.status.worked('push', settingsAt);
+  }
+
+  // The retries ran out. The code of a failed try stays: it says why.
   private async giveUp({ app, type, deliveryIds }: PushJob): Promise<void> {
     const given = await this.database.db
       .update(deliveries)
-      .set({ status: 'failed', error: 'gave-up', updatedAt: sql`now()` })
+      .set({ status: 'failed', error: sql`coalesce(${deliveries.error}, 'gave-up')`, updatedAt: sql`now()` })
       .where(and(inArray(deliveries.id, deliveryIds), eq(deliveries.status, 'pending')))
       .returning({ id: deliveries.id });
     if (given.length) this.logger.error(`Gave up on ${given.length} push(es) of ${type} for ${app}`);
@@ -78,6 +106,18 @@ export class PushWorker implements OnApplicationBootstrap {
 
   // Safe to run again: only deliveries that still wait are sent (IDEM-05).
   async send(job: PushJob): Promise<void> {
+    const waiting = and(inArray(deliveries.id, job.deliveryIds), eq(deliveries.status, 'pending'));
+    const sender = await this.sender();
+    if (sender) await this.sendWaiting(sender, job, waiting);
+    // Whatever still waits is not to be sent: all of it when pushes were
+    // switched off since.
+    await this.database.db
+      .update(deliveries)
+      .set({ status: 'skipped', error: null, updatedAt: sql`now()` })
+      .where(waiting);
+  }
+
+  private async sendWaiting(sender: Sender, job: PushJob, waiting: SQL | undefined): Promise<void> {
     const { defaultLocale, types } = await this.apps.textsFor(job.app, [job.type]);
     const templates = types.get(job.type)?.templates ?? {};
     if (!Object.values(templates).some((texts) => texts.push)) {
@@ -85,8 +125,7 @@ export class PushWorker implements OnApplicationBootstrap {
     }
     // Asked now, not when it was queued: since then the phone may have a new
     // owner, the notification may be gone or show a newer event (which has
-    // its own push), or pushes were off for a while and this one is old.
-    const waiting = and(inArray(deliveries.id, job.deliveryIds), eq(deliveries.status, 'pending'));
+    // its own push), or this one waited so long that it is old.
     const phones = await this.database.db
       .select({
         deliveryId: deliveries.id,
@@ -120,29 +159,39 @@ export class PushWorker implements OnApplicationBootstrap {
       const text = pushText(templates, job.params, locale ?? undefined, defaultLocale);
       return text ? [{ ...phone, ...text, href: job.href, replaces: phone.notificationId ?? eventId }] : [];
     });
-    if (messages.length) await this.deliver(job.app, messages);
-    // Whatever still waits is not to be sent.
-    await this.database.db
-      .update(deliveries)
-      .set({ status: 'skipped', updatedAt: sql`now()` })
-      .where(waiting);
+    if (!messages.length) return;
+    try {
+      await this.deliver(sender, job.app, messages);
+    } catch (error) {
+      // What still waits is tried again. Until then, and if it never works,
+      // the first reason is why.
+      if (error instanceof ExpoError) {
+        await this.database.db
+          .update(deliveries)
+          .set({ error: sql`coalesce(${deliveries.error}, ${error.code})`, updatedAt: sql`now()` })
+          .where(waiting);
+      }
+      throw error;
+    }
   }
 
   // Each answer is saved before the next request, so a retry sends only what
   // is left.
-  private async deliver(app: string, messages: Outgoing[]): Promise<void> {
+  private async deliver(sender: Sender, app: string, messages: Outgoing[]): Promise<void> {
     let tickets: Ticket[];
     await this.pace.take(app, messages.length);
     try {
-      tickets = await this.expo!.send(messages);
+      tickets = await sender.expo.send(messages);
     } catch (error) {
-      if (!(error instanceof ExpoError) || error.retry) throw error;
+      if (!(error instanceof ExpoError)) throw error;
+      if (error.channelDown) await this.status.failed('push', sender.settingsAt, error.code);
+      if (error.retry) throw error;
       // One bad token (of another Expo project, say) makes Expo refuse
       // everybody's message. Halving finds it, and the others go out.
       if (error.status === 400 && messages.length > 1) {
         const half = Math.ceil(messages.length / 2);
-        await this.deliver(app, messages.slice(0, half));
-        await this.deliver(app, messages.slice(half));
+        await this.deliver(sender, app, messages.slice(0, half));
+        await this.deliver(sender, app, messages.slice(half));
         return;
       }
       tickets = messages.map(() => ({ error: error.code }));
@@ -155,15 +204,21 @@ export class PushWorker implements OnApplicationBootstrap {
           : { id, status: 'failed', error: ticket.error };
       }),
     );
+    await this.report(
+      sender.settingsAt,
+      tickets.map((ticket) => ('id' in ticket ? null : ticket.error)),
+    );
   }
 
   // Expo knows after about 15 minutes what Google and Apple said, and forgets
   // it after a day. One without a receipt is asked about again next time.
   async checkReceipts(): Promise<void> {
+    const sender = await this.sender();
+    if (!sender) return;
     let last: string | undefined;
     for (;;) {
       const sent = await this.database.db
-        .select({ id: deliveries.id, ticket: deliveries.providerId })
+        .select({ id: deliveries.id, ticket: deliveries.providerId, sentAt: deliveries.updatedAt })
         .from(deliveries)
         .where(
           and(
@@ -176,7 +231,10 @@ export class PushWorker implements OnApplicationBootstrap {
         .orderBy(deliveries.id)
         .limit(MAX_RECEIPTS);
       if (!sent.length) return;
-      const receipts = await this.expo!.receipts(sent.map((row) => row.ticket as string));
+      const receipts = await this.receipts(
+        sender,
+        sent.map((row) => row.ticket as string),
+      );
       await this.save(
         sent.flatMap(({ id, ticket }): Outcome[] => {
           const receipt = receipts.get(ticket as string);
@@ -184,8 +242,27 @@ export class PushWorker implements OnApplicationBootstrap {
           return [receipt.error ? { id, status: 'failed', error: receipt.error } : { id, status: 'delivered' }];
         }),
       );
+      // A push from before the last change went out with another token. One
+      // whose job started before the change and ended after it still counts.
+      const ofThisToken = sent.filter(({ sentAt }) => sentAt >= sender.settingsAt);
+      await this.report(
+        sender.settingsAt,
+        ofThisToken.flatMap(({ ticket }) => {
+          const receipt = receipts.get(ticket as string);
+          return receipt ? [receipt.error] : [];
+        }),
+      );
       if (sent.length < MAX_RECEIPTS) return;
       last = sent.at(-1)?.id;
+    }
+  }
+
+  private async receipts({ expo, settingsAt }: Sender, tickets: string[]): Promise<Map<string, Receipt>> {
+    try {
+      return await expo.receipts(tickets);
+    } catch (error) {
+      if (error instanceof ExpoError && error.channelDown) await this.status.failed('push', settingsAt, error.code);
+      throw error;
     }
   }
 

@@ -1,4 +1,4 @@
-import type { LogLevel } from '@nestjs/common';
+import { BadRequestException, type LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
@@ -22,6 +22,10 @@ export async function createApp(config: Config, logLevels?: LogLevel[]): Promise
   });
   // An event for 10,000 people is about half a megabyte.
   app.useBodyParser('json', { limit: '2mb' });
+  // The parser's message quotes the body, and here that can be a password.
+  app.use('/admin/api', (error: unknown, _request: Request, _response: Response, next: NextFunction) => {
+    next(error instanceof SyntaxError ? new BadRequestException('The body is not valid JSON') : error);
+  });
   app.set('trust proxy', false);
   app.disable('x-powered-by');
   // Closes connections cleanly when the platform stops the container (NEST-08).
