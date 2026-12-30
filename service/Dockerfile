@@ -11,11 +11,14 @@ FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY service/package.json service/
+COPY admin/package.json admin/
 # The cache mount keeps npm's downloads between builds.
-RUN --mount=type=cache,target=/root/.npm npm ci --workspace notify-service --include-workspace-root=false
+RUN --mount=type=cache,target=/root/.npm npm ci --workspace notify-service --workspace notify-admin --include-workspace-root=false
 COPY tsconfig.base.json ./
 COPY service service
-RUN npm run build --workspace notify-service
+# The page shares a few files with service/src, so it is built beside it.
+COPY admin admin
+RUN npm run build --workspace notify-service --workspace notify-admin
 
 # Only what runs: a fresh install without dev dependencies (npm prune leaves
 # some behind in a workspace).
@@ -38,6 +41,9 @@ COPY --from=build /app/service/package.json ./service/
 COPY --from=build /app/service/dist ./service/dist
 # Migrations, applied on start (src/db/database.ts).
 COPY --from=build /app/service/drizzle ./service/drizzle
+# The owner's page, for ROLE=admin (src/admin/page.ts): plain files, with the
+# licenses of what is in them. What built them stays behind.
+COPY --from=build /app/admin/dist ./admin/dist
 WORKDIR /app/service
 USER node
 EXPOSE 3000

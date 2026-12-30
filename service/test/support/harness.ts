@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import type { INestApplication } from '@nestjs/common';
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
@@ -352,6 +353,9 @@ const SETTINGS_KEY = randomBytes(32).toString('hex');
 // Only goes into links: the service's real port is not known yet here.
 export const PUBLIC_URL = 'https://notify.example.test';
 
+// A page of two files: most tests don't need the built one.
+const TEST_PAGE = fileURLToPath(new URL('./page', import.meta.url));
+
 export interface Harness {
   app: INestApplication;
   url: string;
@@ -369,6 +373,8 @@ export async function startService(
   smtp?: FakeSmtp,
   // Settings that differ from the usual ones.
   overrides: Partial<Config> = {},
+  // What it serves as the owner's page.
+  pageFolder = TEST_PAGE,
 ): Promise<Harness> {
   const database = shared ?? (await createDatabase());
   const zitadel = new FakeZitadel();
@@ -400,8 +406,8 @@ export async function startService(
     ...overrides,
   };
   // Warnings and errors only, so a failing test's output is readable.
-  const app = await createApp(config, ['warn', 'error']);
-  await app.listen(0, '127.0.0.1');
+  const app = await createApp(config, { logLevels: ['warn', 'error'], pageFolder });
+  await app.listen(config.port, '127.0.0.1');
   const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
   const tokens = new Map<string, string>();
   return {

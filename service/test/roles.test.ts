@@ -31,6 +31,11 @@ describe('ROLE=api and ROLE=worker', () => {
     expect((await call(worker.url, 'POST', '/admin/api/tests', { body: { channel: 'push' } })).status).toBe(404);
   });
 
+  it.each(['/', '/settings', '/assets/app-1234.js'])('neither serves the owner’s page: %s', async (path) => {
+    expect((await call(api.url, 'GET', path)).status).toBe(404);
+    expect((await call(worker.url, 'GET', path)).status).toBe(404);
+  });
+
   it('the api takes the event and the worker fans it out', async () => {
     const response = await call(api.url, 'POST', '/v1/events', {
       bearer: api.publisher('wishora'),

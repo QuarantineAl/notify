@@ -56,6 +56,34 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       - run: npm run build
 
+  # The owner's page in a real browser, with the whole service behind it.
+  browser:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build -w notify-admin
+      - run: npm run test:browser
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
   image:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
@@ -83,16 +111,41 @@ jobs:
           tags: notify:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # The image starts as the worker (no Zitadel needed), migrates the
-      # database and answers its health check.
+      # The image starts as the worker and as the admin page, at the same
+      # time: one of them migrates the database while the other waits. The
+      # page's settings are made up, since Zitadel is only asked at a login.
       - name: Start the image
         run: |
-          docker run -d --name notify --network host \
-            -e ROLE=worker -e PORT=3000 -e DATABASE_HOST=127.0.0.1 -e DATABASE_NAME=postgres \
-            -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres notify:ci
+          start() {
+            role=$1 port=$2
+            shift 2
+            docker run -d --name "notify-$role" --network host \
+              -e ROLE="$role" -e PORT="$port" -e DATABASE_HOST=127.0.0.1 -e DATABASE_NAME=postgres \
+              -e DATABASE_USER=postgres -e DATABASE_PASSWORD=postgres "$@" notify:ci
+          }
+          start worker 3000
+          start admin 3001 \
+            -e OIDC_ISSUER=https://auth.example.test -e OIDC_CLIENT_ID=made-up -e OIDC_CLIENT_SECRET=made-up \
+            -e OIDC_PROJECT_ID=000000000000000000 -e NOTIFY_PUBLIC_URL=https://notify.example.test \
+            -e NOTIFY_SETTINGS_KEY=made-up-made-up-made-up-made-up-made-up
           for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:3000/v1/health; then exit 0; fi
+            if curl -fsS http://127.0.0.1:3000/v1/health &&
+              curl -fsS http://127.0.0.1:3001/v1/health &&
+              curl -fsS -o /dev/null http://127.0.0.1:3001/; then exit 0; fi
             sleep 1
           done
-          docker logs notify
+          docker logs notify-worker
+          docker logs notify-admin
           exit 1
+      # The page is only its built files, with their licenses. What builds and
+      # tests it would be megabytes that never run.
+      - name: Look inside the image
+        run: |
+          docker run --rm notify:ci ls /app/admin/dist/license.md /app/admin/dist/tabler-license.txt
+          found=$(docker run --rm notify:ci find /app \
+            -path '*/node_modules/vite' -o -path '*/node_modules/react' \
+            -o -path '*/node_modules/playwright' -o -path '*/node_modules/axe-core')
+          if [ -n "$found" ]; then
+            echo "::error::Not needed to run: $found"
+            exit 1
+          fi

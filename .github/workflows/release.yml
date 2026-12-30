@@ -30,13 +30,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      # The tag, the service and both packages carry one version.
+      # The tag, the service, its page and both packages carry one version.
       - id: version
         env:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          for file in service/package.json packages/client/package.json packages/react/package.json; do
+          for file in service/package.json admin/package.json packages/client/package.json packages/react/package.json; do
             found=$(jq -r .version "$file")
             if [ "$found" != "$version" ]; then
               echo "::error file=$file::version $found, tag $version"

@@ -1,0 +1,576 @@
+/* Colors, sizes and corners of docs/plans/admin-page/mockup.html, which has
+   them from QuarantineAl/vpn-ui. Each color once, for light and dark. */
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#fbfbfa, #171614);
+  --surface: light-dark(#ffffff, #201f1c);
+  --soft: light-dark(#f2f1ef, #2b2a27);
+  --hairline: light-dark(#e5e3df, #333230);
+  --field: light-dark(#8f8c86, #77746e);
+  --ink: light-dark(#141312, #f2f1ef);
+  --mute: light-dark(#6b6a67, #a5a39d);
+  --on-ink: light-dark(#fbfbfa, #141312);
+  --accent: light-dark(#2f5a86, #6fa0d4);
+  --good: light-dark(#346538, #7cc47f);
+  --bad: light-dark(#9f2f2d, #ec8580);
+  --bad-soft: light-dark(#faeceb, #3a211f);
+  --radius: 12px;
+  --radius-small: 8px;
+  --gutter: 1.25rem;
+  /* The menu at the bottom of a phone. */
+  --menu: calc(60px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (width >= 720px) {
+  :root {
+    --gutter: 2rem;
+    --menu: 0px;
+  }
+}
+
+/* What gets the focus must not end up under the bar or the menu. */
+html {
+  scroll-padding: 72px 0 calc(1rem + var(--menu));
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font:
+    0.9375rem/1.5 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  overflow-wrap: break-word;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* They get the focus from the page, not from the Tab key. */
+h1:focus,
+h2:focus {
+  outline: none;
+}
+
+p {
+  max-width: 42rem;
+}
+
+code {
+  font-family: ui-monospace, 'SF Mono', monospace;
+  font-size: 0.8125rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.small {
+  font-size: 0.8125rem;
+  color: var(--mute);
+}
+
+.mute {
+  color: var(--mute);
+}
+
+.good {
+  color: var(--good);
+}
+
+.bad {
+  color: var(--bad);
+}
+
+/* Only for a screen reader. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- The frame ---- */
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bar > div {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  height: 56px;
+  max-width: 64rem;
+  margin: auto;
+  padding: 0 var(--gutter);
+}
+
+.bar a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.brand svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+
+.brand .dot {
+  fill: var(--accent);
+  stroke: none;
+}
+
+.me {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.me .address {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.me a {
+  flex: none;
+}
+
+.bar nav {
+  display: flex;
+}
+
+.bar nav a:not([aria-current]) {
+  color: var(--mute);
+}
+
+@media (width >= 720px) {
+  .bar nav {
+    align-self: stretch;
+    gap: 1.25rem;
+  }
+
+  .bar nav a {
+    border-block: 2px solid transparent;
+  }
+
+  .bar nav a[aria-current] {
+    border-bottom-color: var(--ink);
+  }
+
+  .bar nav .icon {
+    display: none;
+  }
+}
+
+/* On a phone the menu is where the thumb is. */
+@media (width < 720px) {
+  .bar nav {
+    position: fixed;
+    inset: auto 0 0;
+    height: var(--menu);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--surface);
+    border-top: 1px solid var(--hairline);
+  }
+
+  .bar nav a {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    font-size: 0.75rem;
+  }
+
+  .me .address {
+    display: none;
+  }
+}
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2rem;
+  max-width: 64rem;
+  margin: auto;
+  padding: 1.75rem var(--gutter) calc(3rem + var(--menu));
+}
+
+section,
+.stack,
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2rem;
+}
+
+section {
+  gap: 0.75rem;
+}
+
+section > .button {
+  justify-self: start;
+}
+
+@media (width >= 860px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+  }
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.panel {
+  max-width: none;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+}
+
+.pad {
+  padding: 1.25rem;
+}
+
+/* ---- What is going on ---- */
+
+.headline,
+.cause {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+}
+
+.headline h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.cause + .cause {
+  margin-top: 0.5rem;
+}
+
+.alert {
+  padding: 1.25rem;
+  border-radius: var(--radius);
+  background: var(--bad-soft);
+}
+
+.alert .icon {
+  width: 26px;
+  height: 26px;
+  color: var(--bad);
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 500;
+}
+
+.notice {
+  display: flex;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-small);
+  background: var(--soft);
+}
+
+.problem {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+}
+
+.problem .notice {
+  justify-self: stretch;
+}
+
+/* ---- Rows ---- */
+
+.list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 0.875rem 1.25rem;
+}
+
+.list > li + li {
+  border-top: 1px solid var(--hairline);
+}
+
+.list .name {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-weight: 500;
+}
+
+.list .name .icon {
+  color: var(--mute);
+}
+
+.list .detail {
+  grid-column: 1 / -1;
+}
+
+.list.columns .detail,
+.list.columns .action {
+  /* Under the name, not under its icon. */
+  margin-left: calc(20px + 0.625rem);
+}
+
+.list .action {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
+@media (width >= 720px) {
+  /* The rows share the columns, so a long state makes room in all of them. */
+  .list.columns {
+    display: grid;
+    grid-template-columns: auto minmax(8rem, auto) minmax(0, 1fr) auto;
+  }
+
+  .list.columns > li {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .list.columns .name {
+    width: 11rem;
+  }
+
+  .list.columns .detail,
+  .list.columns .action {
+    grid-column: auto;
+    margin: 0;
+  }
+}
+
+/* ---- Forms and buttons ---- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button.main {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.button.quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--mute);
+}
+
+.button:disabled,
+.button[aria-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .button:not(:disabled, [aria-disabled], .main):hover {
+    background: var(--soft);
+  }
+
+  .button.main:not(:disabled, [aria-disabled]):hover {
+    opacity: 0.88;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.form {
+  display: grid;
+  gap: 1.25rem;
+}
+
+/* Three of them don't fit beside each other on a phone. */
+@media (width < 480px) {
+  .form .actions {
+    display: grid;
+  }
+}
+
+/* The status line, as long as it has nothing to say. */
+.form > :empty {
+  display: contents;
+}
+
+.pair {
+  display: grid;
+  gap: 1.25rem 1rem;
+}
+
+@media (width >= 560px) {
+  .pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.field label {
+  font-weight: 500;
+}
+
+.field .bad {
+  color: var(--bad);
+}
+
+input,
+select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--field);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  /* Any smaller, and an iPhone zooms in. */
+  font-size: 1rem;
+}
+
+input::placeholder {
+  color: var(--mute);
+  opacity: 1;
+}
+
+[aria-invalid] {
+  border-color: var(--bad);
+}
+
+dialog {
+  width: min(26rem, calc(100% - 2 * var(--gutter)));
+  padding: 1.25rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+dialog[open] {
+  display: grid;
+  gap: 0.75rem;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+dialog .actions {
+  margin-top: 0.5rem;
+}
+
+@media (width < 640px) {
+  .pad {
+    padding: 1rem;
+  }
+
+  .list > li {
+    padding-inline: 1rem;
+  }
+}
