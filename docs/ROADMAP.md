@@ -98,14 +98,14 @@ points there. All were taken by the owner on 2026-12-26.
 
 The [design](plans/2026-12-29-admin-page-design.md) was approved on
 2026-12-29. A-1 to A-3 are planned in
-[part 1](plans/2026-12-29-admin-page-part-1.md). A-1 is built, as version
-0.5.0. It isn't released and doesn't run anywhere yet.
+[part 1](plans/2026-12-29-admin-page-part-1.md). They are done: the page
+is in version 0.5.0 and runs on dev. Still to be seen there: a real daily email.
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
 | [x] A-1 | notify | Roles, login, Overview with the channel states, Settings with tests and history, hourly counting. QuarantineAl/notify#25, #26, #27 and #28, for 0.5.0, 2026-12-30. To run, it needs the login proxy and `NOTIFY_SETTINGS_KEY` from A-2 | N-5 |
-| [ ] A-2 | platform | The page's container and login proxy, the role `notify:admin`, the settings key; release | A-1 |
-| [ ] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there | A-2 |
+| [x] A-2 | platform | The page's container and login proxy, the role `notify:admin`, the settings key; release. QuarantineAl/platform#110, core 1.25.0, 2026-12-30 | A-1 |
+| [x] A-3 | platform-quarantine | The page on dev; **Owner** enters the mail account there. QuarantineAl/platform-quarantine#261 and #262; test email arrived 2026-12-30 | A-2 |
 | [ ] A-4 | notify | Failed events with retry, failures by code, what waits per channel and how old the oldest is (A-6 needs it), Find a person | A-1 |
 | [ ] A-5 | notify | Statistics | A-1 |
 | [ ] A-6 | notify, platform | `/health/channels` and the Uptime Kuma check | A-1 |
