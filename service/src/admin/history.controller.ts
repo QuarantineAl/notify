@@ -10,6 +10,6 @@ export class HistoryController {
 
   @Get()
   list(@Query({ schema: historyQuerySchema }) query: HistoryQuery): Promise<HistoryPage> {
-    return this.log.list(query.before ?? null);
+    return this.log.list({ before: query.before ?? null, customer: null });
   }
 }

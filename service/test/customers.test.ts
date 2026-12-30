@@ -1,0 +1,97 @@
+import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { CustomersService } from '../src/customers/customers.service.js';
+import type { Database } from '../src/db/database.js';
+import { DATABASE } from '../src/db/db.module.js';
+import { apps, eventTypes, notifications } from '../src/db/schema.js';
+import { seedCustomer } from './support/customers.js';
+import { AppKey, call, type Harness, PUBLISHERS, startService, WISHORA_TYPES } from './support/harness.js';
+
+const by = { admin: { id: 'admin-1', email: 'owner@example.test' }, requestId: 'request-1' };
+
+describe('customers and their apps', () => {
+  let service: Harness;
+  let database: Database;
+
+  beforeAll(async () => {
+    service = await startService();
+    database = service.app.get<Database>(DATABASE);
+  });
+
+  afterAll(async () => {
+    await service?.close();
+  });
+
+  const putTypes = (bearer: string, body: unknown = WISHORA_TYPES) =>
+    call(service.url, 'PUT', '/v1/types', { bearer, body });
+  const oneType = (type: string) => ({
+    defaultLocale: 'en',
+    types: [{ type, params: { type: 'object', properties: {} }, templates: { en: { inApp: { title: 'News' } } } }],
+  });
+
+  it('an app nobody added is refused, and works soon after it is added', async () => {
+    const customers = service.app.get(CustomersService);
+    const { id } = await customers.create(by, { name: 'Late' });
+    const bearer = service.zitadel.machineToken('314159');
+    const warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const refused = await putTypes(bearer);
+    const warnings = warned.mock.calls.map(([message]) => message);
+    warned.mockRestore();
+    expect(refused).toMatchObject({ status: 401, body: { code: 'unauthorized' } });
+    expect(warnings).toContain(
+      'Machine user 314159 has notify:publish, but no app here is its. Add the app on the admin page',
+    );
+
+    await customers.addApp(by, id, { app: 'late', publisherId: '314159' });
+    expect((await putTypes(bearer)).status).toBe(200);
+  });
+
+  it('a machine user publishes only as its own app', async () => {
+    expect((await putTypes(service.publisher('wishora'), oneType('only.wishora'))).status).toBe(200);
+    expect((await putTypes(service.publisher('termini'), oneType('only.termini'))).status).toBe(200);
+    const registered = await database.db
+      .select({ app: eventTypes.app, type: eventTypes.type })
+      .from(eventTypes)
+      .where(eq(eventTypes.type, 'only.termini'));
+    expect(registered).toEqual([{ app: 'termini', type: 'only.termini' }]);
+
+    const publish = (publisher: keyof typeof PUBLISHERS) =>
+      call(service.url, 'POST', '/v1/events', {
+        bearer: service.publisher(publisher),
+        body: {
+          app: 'termini',
+          type: 'only.termini',
+          recipients: [{ sub: 'ana' }],
+          idempotencyKey: 'own-app',
+          href: '/',
+        },
+      });
+    expect((await publish('wishora')).status).toBe(403);
+    expect((await publish('termini')).status).toBe(202);
+  });
+
+  it('an app that is registered again keeps its customer', async () => {
+    const customerId = await seedCustomer(database, {
+      name: 'Second',
+      apps: [{ app: 'menuqr', publisherId: '271828' }],
+    });
+    const bearer = service.zitadel.machineToken('271828');
+    const key = await AppKey.create();
+    for (let deploy = 0; deploy < 2; deploy++) {
+      expect((await putTypes(bearer)).status).toBe(200);
+      const keys = { bearer, body: { keys: [key.publicJwk] } };
+      expect((await call(service.url, 'PUT', '/v1/keys', keys)).status).toBe(200);
+    }
+    const [row] = await database.db.select().from(apps).where(eq(apps.app, 'menuqr'));
+    expect(row).toMatchObject({ customerId, publisherId: '271828', publicKeys: [{ kid: key.kid }] });
+  });
+
+  it('the database refuses a notification for an app that does not exist', async () => {
+    const line = { eventId: randomUUID(), eventSeq: 1, recipient: 'ana', type: 't', href: '/', params: {} };
+    await expect(database.db.insert(notifications).values({ ...line, app: 'nobody' })).rejects.toMatchObject({
+      cause: { constraint: 'notifications_app_apps_app_fk' },
+    });
+  });
+});

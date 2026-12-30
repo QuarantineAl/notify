@@ -265,7 +265,7 @@ describe('ROLE=all: each login opens only its own routes', () => {
   });
 
   it("an admin's login opens no publisher or person route", async () => {
-    // Zitadel knows the token and its user is in NOTIFY_PUBLISHERS: only the publish role is missing.
+    // Zitadel knows the token and its user is an app's machine user: only the publish role is missing.
     service.zitadel.tokens.set(login, { active: true, ...decodeJwt(login) });
     const types = { bearer: login, body: WISHORA_TYPES };
     expect((await call(service.url, 'PUT', '/v1/types', types)).status).toBe(401);

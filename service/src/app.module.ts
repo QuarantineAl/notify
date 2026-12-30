@@ -9,6 +9,7 @@ import { ChannelTestsModule } from './channel-tests/channel-tests.module.js';
 import { ErrorFilter } from './common/error.filter.js';
 import { validationPipe } from './common/validation.js';
 import { type Config, servesAdmin, servesApi, works } from './config.js';
+import { CustomersModule } from './customers/customers.module.js';
 import { DbModule } from './db/db.module.js';
 import { DevicesModule } from './devices/devices.module.js';
 import { DigestWorker } from './email/digest.worker.js';
@@ -36,7 +37,7 @@ export class AppModule {
         EventsModule.forRole(config.role),
         AuthModule.forRole(config.role),
         ...(servesApi(config.role) ? [AppsModule, DevicesModule, InboxModule, PreferencesModule, StreamModule] : []),
-        ...(servesAdmin(config.role) ? [AdminModule] : []),
+        ...(servesAdmin(config.role) ? [AdminModule, CustomersModule] : []),
         ...(servesAdmin(config.role) || works(config.role)
           ? [
               SettingsModule.forRole(config.role),

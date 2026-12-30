@@ -3,6 +3,7 @@ import { AppsService } from '../apps/apps.service.js';
 import type { Person } from '../auth/access.js';
 import type { Database } from '../db/database.js';
 import { notifications } from '../db/schema.js';
+import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { InboxService } from './inbox.service.js';
 
@@ -15,6 +16,13 @@ describe('InboxService', () => {
 
   beforeAll(async () => {
     database = await pgliteDatabase();
+    await seedCustomer(database, {
+      name: 'Test',
+      apps: [
+        { app: 'wishora', publisherId: '1' },
+        { app: 'termini', publisherId: '2' },
+      ],
+    });
     const apps = new AppsService(database);
     inbox = new InboxService(database, apps);
     await apps.putTypes('wishora', {

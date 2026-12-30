@@ -18,7 +18,15 @@ describe('GET /admin/api/history', () => {
     const { db } = service.app.get<Database>(DATABASE);
     const admin = { id: 'admin-1', email: 'owner@example.test' };
     for (let i = 0; i < 21; i++) {
-      await log.add(db, { admin, action: 'saved', object: 'email', fields: ['host'], requestId: 'r' });
+      await log.add(db, {
+        customerId: null,
+        subject: null,
+        admin,
+        action: 'saved',
+        object: 'email',
+        fields: ['host'],
+        requestId: 'r',
+      });
     }
   });
 

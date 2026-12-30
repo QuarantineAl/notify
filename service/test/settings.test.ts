@@ -680,6 +680,8 @@ describe('the tests an admin can start', () => {
 
   it('stops waiting for a mail server that is slow at every step, whatever it says later', async () => {
     const { id: logId } = await new AdminLog(database).add(database.db, {
+      customerId: null,
+      subject: null,
       admin: { id: 'admin-1', email: OWNER },
       action: 'tested',
       object: 'email',
@@ -906,8 +908,7 @@ describe('all answers of /admin/api', () => {
       unsubscribe: 'SECRET-unsubscribe',
       unsubscribed: 'SECRET-unsubscribed',
     };
-    await db.insert(schema.apps).values({
-      app,
+    await db.update(schema.apps).set({
       email: {
         name: 'SECRET-name',
         url: 'https://SECRET-app.test',

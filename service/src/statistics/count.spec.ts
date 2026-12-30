@@ -4,6 +4,7 @@ import { AppsService } from '../apps/apps.service.js';
 import type { Database } from '../db/database.js';
 import { dailyCounts, deliveries, digests, idempotencyKeys, notifications } from '../db/schema.js';
 import { InboxService } from '../inbox/inbox.service.js';
+import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { countDays } from './count.js';
 
@@ -15,6 +16,13 @@ describe('countDays', () => {
 
   beforeAll(async () => {
     database = await pgliteDatabase();
+    await seedCustomer(database, {
+      name: 'Test',
+      apps: [
+        { app: 'wishora', publisherId: '1' },
+        { app: 'termini', publisherId: '2' },
+      ],
+    });
   });
 
   afterAll(async () => {

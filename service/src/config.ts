@@ -60,8 +60,6 @@ export interface Config {
   // The api checks machine users and the page checks logins; the worker never
   // needs these.
   oidc: OidcConfig | null;
-  // Zitadel machine user id → the one app it may publish as.
-  publishers: ReadonlyMap<string, string>;
   // The access token in the variables, or null. One saved on the page wins.
   push: { accessToken: string } | null;
   // Always there: the token may also be saved on the page.
@@ -101,7 +99,6 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9]{1,30}$/, 'Zitadel project id (digits)')
     .optional(),
-  NOTIFY_PUBLISHERS: z.string().default(''),
   NOTIFY_EXPO_ACCESS_TOKEN: text.optional(),
   NOTIFY_EXPO_URL: z.url().default('https://exp.host'),
   NOTIFY_EXPO_PER_SECOND: z.coerce.number().int().min(1).max(10_000).default(600),
@@ -154,7 +151,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       servesApi(e.ROLE) || servesAdmin(e.ROLE)
         ? readOidc(e.OIDC_ISSUER, e.OIDC_CLIENT_ID, e.OIDC_CLIENT_SECRET, e.OIDC_PROJECT_ID)
         : null,
-    publishers: servesApi(e.ROLE) ? readPublishers(e.NOTIFY_PUBLISHERS) : new Map(),
     push: e.NOTIFY_EXPO_ACCESS_TOKEN ? { accessToken: e.NOTIFY_EXPO_ACCESS_TOKEN } : null,
     expo: { url: e.NOTIFY_EXPO_URL, perSecond: e.NOTIFY_EXPO_PER_SECOND },
     email: works(e.ROLE) ? readEmail(e) : null,
@@ -213,24 +209,4 @@ function readOidc(issuer?: string, clientId?: string, clientSecret?: string, pro
     );
   }
   return { issuer: issuer.replace(/\/+$/, ''), clientId, clientSecret, projectId };
-}
-
-// "wishora=123456789,termini=987654321": each machine user publishes as one
-// app, so app A can never publish as app B (design, Security and data).
-function readPublishers(value: string): Map<string, string> {
-  const publishers = new Map<string, string>();
-  for (const entry of value
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)) {
-    const [app, userId, extra] = entry.split('=').map((part) => part.trim());
-    if (!app || !userId || extra !== undefined || !APP_NAME.test(app)) {
-      throw new Error(`Invalid settings: NOTIFY_PUBLISHERS entry "${entry}" must be <app>=<machine user id>`);
-    }
-    if (publishers.has(userId)) {
-      throw new Error(`Invalid settings: NOTIFY_PUBLISHERS lists machine user ${userId} twice`);
-    }
-    publishers.set(userId, app);
-  }
-  return publishers;
 }

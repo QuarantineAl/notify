@@ -3,18 +3,59 @@ import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { importJWK, type JWK } from 'jose';
 import { NotifyError, type ErrorDetail } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
-import type { Database } from '../db/database.js';
-import { apps, eventTypes, type TypeChannels } from '../db/schema.js';
+import type { Database, Db } from '../db/database.js';
+import { apps, customers, eventTypes, type TypeChannels } from '../db/schema.js';
 import type { AppEmail, PutKeys, PutTypes } from './apps.contract.js';
 import { paramNames, sampleParams } from './params-schema.js';
 import { checkTemplates } from './templates.js';
 
 export type EventType = typeof eventTypes.$inferSelect;
 
-// What an app registers: its types and texts, and its public keys.
+// The apps: whose they are and who publishes for them, and what each registers
+// itself: its types and texts, and its public keys.
 @Injectable()
 export class AppsService {
   constructor(@Inject(DATABASE) private readonly database: Database) {}
+
+  // Takes the caller's `db`, so that the history is written with it. A taken
+  // name or machine user is the database's unique violation.
+  async add(db: Db, customerId: string, { app, publisherId }: { app: string; publisherId: string }): Promise<void> {
+    await db.insert(apps).values({ app, customerId, publisherId });
+  }
+
+  // False when it was this machine user already.
+  async changePublisher(db: Db, customerId: string, app: string, publisherId: string): Promise<boolean> {
+    const [row] = await db
+      .select({ publisherId: apps.publisherId })
+      .from(apps)
+      .where(and(eq(apps.app, app), eq(apps.customerId, customerId)))
+      .for('update');
+    if (!row) throw noSuchApp();
+    if (row.publisherId === publisherId) return false;
+    await db
+      .update(apps)
+      .set({ publisherId, updatedAt: sql`now()` })
+      .where(eq(apps.app, app));
+    return true;
+  }
+
+  // The app this machine user publishes for, or null when there is none.
+  async appOfPublisher(publisherId: string): Promise<string | null> {
+    const [row] = await this.database.db.select({ app: apps.app }).from(apps).where(eq(apps.publisherId, publisherId));
+    return row?.app ?? null;
+  }
+
+  // Whose app it is. Reads `customers` itself: CustomersService uses this
+  // service, so asking it would go round in a circle.
+  async customerOf(app: string, db: Db = this.database.db): Promise<{ id: string; pausedAt: Date | null }> {
+    const [row] = await db
+      .select({ id: customers.id, pausedAt: customers.pausedAt })
+      .from(apps)
+      .innerJoin(customers, eq(customers.id, apps.customerId))
+      .where(eq(apps.app, app));
+    if (!row) throw noSuchApp();
+    return row;
+  }
 
   // Replaces the app's types with the list it sent. A type left out is
   // removed; its old notifications show their type name instead of a text.
@@ -53,12 +94,9 @@ export class AppsService {
 
     await this.database.transaction(async ({ db }) => {
       await db
-        .insert(apps)
-        .values({ app, defaultLocale: body.defaultLocale, email: body.email ?? null })
-        .onConflictDoUpdate({
-          target: apps.app,
-          set: { defaultLocale: body.defaultLocale, email: body.email ?? null, updatedAt: sql`now()` },
-        });
+        .update(apps)
+        .set({ defaultLocale: body.defaultLocale, email: body.email ?? null, updatedAt: sql`now()` })
+        .where(eq(apps.app, app));
       const names = body.types.map((type) => type.type);
       await db
         .delete(eventTypes)
@@ -105,9 +143,9 @@ export class AppsService {
     }
     if (problems.length) throw new NotifyError('invalid', 'invalid-keys', 'Some keys are not valid', problems);
     await this.database.db
-      .insert(apps)
-      .values({ app, publicKeys: body.keys as JWK[] })
-      .onConflictDoUpdate({ target: apps.app, set: { publicKeys: body.keys as JWK[], updatedAt: sql`now()` } });
+      .update(apps)
+      .set({ publicKeys: body.keys as JWK[], updatedAt: sql`now()` })
+      .where(eq(apps.app, app));
     return { keys: body.keys.length };
   }
 
@@ -155,6 +193,10 @@ export class AppsService {
       : [];
     return { defaultLocale: appRow?.defaultLocale ?? 'en', types: new Map(rows.map((row) => [row.type, row])) };
   }
+}
+
+function noSuchApp(): NotifyError {
+  return new NotifyError('not-found', 'not-found', 'There is no such app');
 }
 
 function defaultAlg(key: JWK): string {

@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { PutEmail, PutPush, SettingsView } from '../admin/admin.contract.js';
-import { AdminLog, type AdminLogEntry } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin/admin-log.service.js';
 import { errorText } from '../common/error-text.js';
 import { NotifyError } from '../common/notify-error.js';
 import { type Config, type EmailConfig, type PushConfig, savedMailSecurity, works } from '../config.js';
@@ -27,11 +27,10 @@ export interface Saved {
   present: boolean;
 }
 
-// Who does it, for the history.
-export type By = Pick<AdminLogEntry, 'admin' | 'requestId'>;
-
 // The time of settings that never changed.
 export const NEVER = new Date(0);
+// These settings are the whole installation's, no customer's.
+const NO_CUSTOMER = { customerId: null, subject: null };
 const EXPO_TOKEN: Secret = { name: 'expo-token' };
 const mailPassword = ({ host, user }: { host: string; user: string }): Secret => ({
   name: 'mail-password',
@@ -172,7 +171,7 @@ export class SettingsService implements OnModuleInit {
         password: savedPassword !== password,
         from: saved?.from !== from,
       };
-      await this.log.add(db, { ...by, action: 'saved', object: 'email', fields: namesOf(changed) });
+      await this.log.add(db, { ...by, ...NO_CUSTOMER, action: 'saved', object: 'email', fields: namesOf(changed) });
     });
   }
 
@@ -185,7 +184,7 @@ export class SettingsService implements OnModuleInit {
       const { sealed, keyMark } = this.box.seal(EXPO_TOKEN, accessToken);
       await db.update(pushSettings).set({ tokenSealed: sealed, keyMark, changedAt: later(pushSettings) });
       const changed = { accessToken: savedToken !== accessToken };
-      await this.log.add(db, { ...by, action: 'saved', object: 'push', fields: namesOf(changed) });
+      await this.log.add(db, { ...by, ...NO_CUSTOMER, action: 'saved', object: 'push', fields: namesOf(changed) });
     });
   }
 
@@ -204,7 +203,7 @@ export class SettingsService implements OnModuleInit {
         keyMark: null,
         changedAt: later(mailSettings),
       });
-      await this.log.add(db, { ...by, action: 'removed', object: 'email' });
+      await this.log.add(db, { ...by, ...NO_CUSTOMER, action: 'removed', object: 'email' });
     });
   }
 
@@ -213,7 +212,7 @@ export class SettingsService implements OnModuleInit {
       const [row] = await db.select().from(pushSettings).for('update');
       if (!savedPush(row)) return;
       await db.update(pushSettings).set({ tokenSealed: null, keyMark: null, changedAt: later(pushSettings) });
-      await this.log.add(db, { ...by, action: 'removed', object: 'push' });
+      await this.log.add(db, { ...by, ...NO_CUSTOMER, action: 'removed', object: 'push' });
     });
   }
 

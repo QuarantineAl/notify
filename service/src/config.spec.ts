@@ -19,7 +19,6 @@ describe('loadConfig', () => {
     expect(config.port).toBe(3000);
     expect(config.database.port).toBe(5432);
     expect(config.oidc?.issuer).toBe('https://auth.example.test');
-    expect(config.publishers.size).toBe(0);
   });
 
   it('reads PORT', () => {
@@ -44,16 +43,6 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, OIDC_PROJECT_ID: 'abc' })).toThrow(/OIDC_PROJECT_ID/);
     const worker = loadConfig({ ...base, ROLE: 'worker', OIDC_CLIENT_SECRET: '' });
     expect(worker.oidc).toBeNull();
-  });
-
-  it('maps each machine user to one app', () => {
-    const config = loadConfig({ ...base, NOTIFY_PUBLISHERS: 'wishora=111, termini=222' });
-    expect(config.publishers.get('111')).toBe('wishora');
-    expect(config.publishers.get('222')).toBe('termini');
-  });
-
-  it.each(['wishora', 'wishora=1=2', 'Bad=1', 'a=1,b=1'])('refuses NOTIFY_PUBLISHERS=%s', (value) => {
-    expect(() => loadConfig({ ...base, NOTIFY_PUBLISHERS: value })).toThrow(/NOTIFY_PUBLISHERS/);
   });
 
   it('keeps pushes off until there is an Expo access token', () => {

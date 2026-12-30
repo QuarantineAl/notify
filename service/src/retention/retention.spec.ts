@@ -10,6 +10,7 @@ import {
   idempotencyKeys,
   notifications,
 } from '../db/schema.js';
+import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { prune } from './retention.js';
 
@@ -18,6 +19,10 @@ describe('prune', () => {
 
   beforeAll(async () => {
     database = await pgliteDatabase();
+    await seedCustomer(database, {
+      name: 'Test',
+      apps: ['wishora', 'kept', 'old'].map((app) => ({ app, publisherId: app })),
+    });
   });
 
   afterAll(async () => {
