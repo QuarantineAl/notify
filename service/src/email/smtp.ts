@@ -29,7 +29,11 @@ export class SmtpError extends Error {
 export class Smtp {
   private readonly transport: Transporter;
 
-  constructor(private readonly config: EmailConfig) {
+  constructor(
+    private readonly config: EmailConfig,
+    // notify's own address; its host name ends each Message-ID.
+    private readonly publicUrl: string,
+  ) {
     this.transport = createTransport({
       host: config.host,
       port: config.port,
@@ -49,7 +53,7 @@ export class Smtp {
   async send(email: Email): Promise<void> {
     try {
       await this.transport.sendMail({
-        messageId: `<${email.id}@${new URL(this.config.publicUrl).hostname}>`,
+        messageId: `<${email.id}@${new URL(this.publicUrl).hostname}>`,
         from: { name: email.fromName, address: this.config.from },
         // As an object: a string would be read as a list of addresses.
         to: { name: '', address: email.to },

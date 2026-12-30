@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from './config.js';
+import { loadConfig, type Role, servesAdmin, servesApi, works } from './config.js';
 
 const base = {
   DATABASE_HOST: 'localhost',
@@ -86,7 +86,6 @@ describe('loadConfig', () => {
       security: 'starttls',
       login: null,
       from: 'mail@example.test',
-      publicUrl: 'https://notify.example.test',
     });
     expect(loadConfig({ ...mail, NOTIFY_SMTP_PORT: '465' }).email?.security).toBe('tls');
     expect(() => loadConfig({ ...mail, NOTIFY_SMTP_SECURITY: 'none' })).toThrow(/NOTIFY_SMTP_SECURITY/);
@@ -101,5 +100,72 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...mail, NOTIFY_SMTP_PASSWORD: 'fake-password' })).toThrow(
       expect.not.objectContaining({ message: expect.stringContaining('fake-password') }),
     );
+  });
+
+  it.each<[Role, boolean, boolean, boolean]>([
+    ['api', true, false, false],
+    ['worker', false, true, false],
+    ['admin', false, false, true],
+    ['all', true, true, true],
+  ])('ROLE=%s: serves the api %s, works jobs %s, serves the page %s', (role, api, jobs, admin) => {
+    expect([servesApi(role), works(role), servesAdmin(role)]).toEqual([api, jobs, admin]);
+  });
+
+  const page = {
+    ...base,
+    NOTIFY_SETTINGS_KEY: 'k'.repeat(32),
+    NOTIFY_PUBLIC_URL: 'https://notify.example.test/',
+  };
+
+  it.each(['admin', 'all'])('needs the settings key and the public address for ROLE=%s', (role) => {
+    const env = { ...page, ROLE: role };
+    expect(() => loadConfig({ ...env, NOTIFY_SETTINGS_KEY: '' })).toThrow(/NOTIFY_SETTINGS_KEY/);
+    expect(() => loadConfig({ ...env, NOTIFY_PUBLIC_URL: '' })).toThrow(/NOTIFY_PUBLIC_URL/);
+    expect(() => loadConfig({ ...env, OIDC_CLIENT_SECRET: '' })).toThrow(/OIDC/);
+    const config = loadConfig(env);
+    expect(config.settingsKeys).toEqual({ current: 'k'.repeat(32), previous: null });
+    expect(config.publicUrl).toBe('https://notify.example.test');
+    expect(config.oidc).not.toBeNull();
+    // The unsubscribe secret stays optional: only the links need it.
+    expect(config.mailLinks).toBeNull();
+  });
+
+  it('leaves the new settings out for the api and the worker', () => {
+    for (const role of ['api', 'worker']) {
+      const config = loadConfig({ ...base, ROLE: role });
+      expect(config.settingsKeys).toBeNull();
+      expect(config.publicUrl).toBeNull();
+      expect(config.mailLinks).toBeNull();
+    }
+  });
+
+  it.each([
+    [['NOTIFY_PUBLIC_URL'], 'NOTIFY_PUBLIC_URL is required'],
+    [['NOTIFY_SETTINGS_KEY'], 'NOTIFY_SETTINGS_KEY is required'],
+    [['NOTIFY_PUBLIC_URL', 'NOTIFY_SETTINGS_KEY'], 'NOTIFY_PUBLIC_URL and NOTIFY_SETTINGS_KEY are required'],
+  ])('names what is missing for the page, and only that: %j', (names, problem) => {
+    const missing = Object.fromEntries(names.map((name) => [name, '']));
+    expect(() => loadConfig({ ...page, ROLE: 'admin', ...missing })).toThrow(
+      `Invalid settings: ${problem} for ROLE admin or all`,
+    );
+  });
+
+  it('reads the previous settings key, for changing the key', () => {
+    const config = loadConfig({ ...page, ROLE: 'admin', NOTIFY_SETTINGS_KEY_PREVIOUS: 'p'.repeat(32) });
+    expect(config.settingsKeys?.previous).toBe('p'.repeat(32));
+  });
+
+  it.each(['NOTIFY_SETTINGS_KEY', 'NOTIFY_SETTINGS_KEY_PREVIOUS'])('refuses a short %s', (name) => {
+    expect(() => loadConfig({ ...page, ROLE: 'admin', [name]: 'short' })).toThrow(name);
+  });
+
+  it('makes mail links only with both the address and the secret', () => {
+    const secret = 'x'.repeat(32);
+    expect(loadConfig({ ...page, NOTIFY_UNSUBSCRIBE_SECRET: secret }).mailLinks).toEqual({
+      publicUrl: 'https://notify.example.test',
+      unsubscribeSecret: secret,
+    });
+    expect(loadConfig({ ...base, NOTIFY_UNSUBSCRIBE_SECRET: secret }).mailLinks).toBeNull();
+    expect(loadConfig(page).mailLinks).toBeNull();
   });
 });

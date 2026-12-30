@@ -1,0 +1,91 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { and, count, desc, eq, gt, lt, sql } from 'drizzle-orm';
+import type { Admin } from '../auth/access.js';
+import { DATABASE } from '../db/db.module.js';
+import type { Database, Db } from '../db/database.js';
+import { adminLog } from '../db/schema.js';
+import type { HistoryPage } from './admin.contract.js';
+
+export type AdminAction = 'saved' | 'removed' | 'tested';
+
+export interface AdminLogEntry {
+  admin: Admin;
+  action: AdminAction;
+  object: 'email' | 'push';
+  // Names of the changed fields, never their values.
+  fields?: string[];
+  requestId: string;
+}
+
+const PAGE = 20;
+
+// The history of what admins did. Rows are only added here: there is no
+// update or delete (the nightly clean-up removes the old ones).
+@Injectable()
+export class AdminLog {
+  constructor(@Inject(DATABASE) private readonly database: Database) {}
+
+  // Takes the caller's `db`, so a change and its row can share a transaction.
+  async add(db: Db, entry: AdminLogEntry): Promise<{ id: string }> {
+    const [row] = await db
+      .insert(adminLog)
+      .values({
+        adminId: entry.admin.id,
+        adminEmail: entry.admin.email,
+        action: entry.action,
+        object: entry.object,
+        fields: entry.fields,
+        result: 'ok',
+        requestId: entry.requestId,
+      })
+      .returning({ id: adminLog.id });
+    return row!;
+  }
+
+  // Newest first; `before` is the `next` of the page before.
+  async list(before: number | null): Promise<HistoryPage> {
+    const rows = await this.database.db
+      .select({
+        seq: adminLog.seq,
+        at: adminLog.at,
+        email: adminLog.adminEmail,
+        action: adminLog.action,
+        object: adminLog.object,
+        fields: adminLog.fields,
+      })
+      .from(adminLog)
+      .where(before === null ? undefined : lt(adminLog.seq, before))
+      .orderBy(desc(adminLog.seq))
+      // One more than a page, to know whether older ones are left.
+      .limit(PAGE + 1);
+    const page = rows.slice(0, PAGE);
+    return {
+      entries: page.map(({ seq: _seq, at, ...entry }) => ({ at: at.toISOString(), ...entry })),
+      next: rows.length > PAGE ? page[PAGE - 1]!.seq : null,
+    };
+  }
+
+  // How many tests this admin asked for lately, to limit them.
+  async testsSince(db: Db, adminId: string, minutes: number): Promise<number> {
+    const [row] = await db
+      .select({ tests: count() })
+      .from(adminLog)
+      .where(
+        and(
+          eq(adminLog.adminId, adminId),
+          eq(adminLog.action, 'tested'),
+          gt(adminLog.at, sql`now() - make_interval(mins => ${minutes})`),
+        ),
+      );
+    return row!.tests;
+  }
+
+  // The address of who made the entry `id`: where a test mail goes.
+  async adminEmail(id: string): Promise<string | null> {
+    const [row] = await this.database.db
+      .select({ email: adminLog.adminEmail })
+      .from(adminLog)
+      .where(eq(adminLog.id, id));
+    return row?.email ?? null;
+  }
+}

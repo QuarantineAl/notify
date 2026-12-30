@@ -39,7 +39,7 @@ export class DigestWorker implements OnApplicationBootstrap {
     @Inject(BOSS) private readonly boss: PgBoss,
     private readonly apps: AppsService,
   ) {
-    this.smtp = config.email && new Smtp(config.email);
+    this.smtp = config.email && config.mailLinks && new Smtp(config.email, config.mailLinks.publicUrl);
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -119,7 +119,8 @@ export class DigestWorker implements OnApplicationBootstrap {
       .select()
       .from(digests)
       .where(and(eq(digests.id, digestId), eq(digests.status, 'pending')));
-    if (!digest || !this.smtp || !this.config.email || !this.config.unsubscribeSecret) return;
+    const { mailLinks } = this.config;
+    if (!digest || !this.smtp || !mailLinks) return;
     const { app, tenant, recipient } = digest;
     const [address] = await db
       .select({ email: emailAddresses.email, locale: emailAddresses.locale })
@@ -132,8 +133,8 @@ export class DigestWorker implements OnApplicationBootstrap {
     if (!address || !email || !lines.length) return this.save(digestId, 'skipped');
 
     const { defaultLocale } = await this.apps.textsFor(app, []);
-    const token = unsubscribeToken({ app, tenant, sub: recipient }, this.config.unsubscribeSecret);
-    const unsubscribeUrl = `${this.config.email.publicUrl}/v1/unsubscribe?t=${token}`;
+    const token = unsubscribeToken({ app, tenant, sub: recipient }, mailLinks.unsubscribeSecret);
+    const unsubscribeUrl = `${mailLinks.publicUrl}/v1/unsubscribe?t=${token}`;
     try {
       await this.smtp.send({
         id: digestId,

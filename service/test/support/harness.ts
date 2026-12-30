@@ -47,17 +47,54 @@ export async function createDatabase(): Promise<TestDatabase> {
   };
 }
 
-// Zitadel's token introspection, answering for the tokens a test hands out.
+export interface SigningKey {
+  kid: string;
+  alg: string;
+  publicKey: CryptoKey;
+  privateKey: CryptoKey;
+}
+
+export async function signingKey(alg = 'RS256', kid = randomBytes(4).toString('hex')): Promise<SigningKey> {
+  return { kid, alg, ...(await generateKeyPair(alg)) };
+}
+
+export interface LoginOptions {
+  roles?: string[];
+  email?: string;
+  emailVerified?: boolean;
+  audience?: string[];
+  // In seconds; below zero for a token that has expired.
+  expiresIn?: number;
+  key?: SigningKey;
+  // Replaces any claim; undefined leaves it out.
+  claims?: Record<string, unknown>;
+}
+
+// Zitadel's token introspection, answering for the tokens a test hands out,
+// and the keys it signs logins with.
 export class FakeZitadel {
   readonly clientId = 'notify-client';
   readonly projectId = '271828182845';
   readonly clientSecret = randomBytes(16).toString('hex');
   readonly tokens = new Map<string, Record<string, unknown>>();
   calls = 0;
+  issuer = '';
+  // The keys it publishes. Logins are signed with the first.
+  readonly keys: SigningKey[] = [];
+  keysDown = false;
   private server: Server | null = null;
 
   async start(): Promise<string> {
+    this.keys.push(await signingKey());
     this.server = createServer((request, response) => {
+      if (request.method === 'GET' && request.url === '/oauth/v2/keys') {
+        void this.publishedKeys().then((keys) =>
+          response
+            .writeHead(this.keysDown ? 503 : 200, { 'content-type': 'application/json' })
+            .end(JSON.stringify(this.keysDown ? {} : { keys })),
+        );
+        return;
+      }
       let body = '';
       request.on('data', (chunk: Buffer) => (body += chunk.toString()));
       request.on('end', () => {
@@ -73,7 +110,39 @@ export class FakeZitadel {
       });
     });
     await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
-    return `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
+    this.issuer = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
+    return this.issuer;
+  }
+
+  // The ID token of someone who signed in, as the login proxy passes it on.
+  loginToken(id: string, options: LoginOptions = {}): Promise<string> {
+    const key = options.key ?? this.keys[0]!;
+    const now = Math.floor(Date.now() / 1000);
+    return new SignJWT({
+      iss: this.issuer,
+      sub: id,
+      aud: options.audience ?? [this.clientId, this.projectId],
+      azp: this.clientId,
+      iat: now,
+      exp: now + (options.expiresIn ?? 3600),
+      ...(options.email === undefined ? {} : { email: options.email, email_verified: options.emailVerified ?? true }),
+      ...(options.roles
+        ? {
+            [`urn:zitadel:iam:org:project:${this.projectId}:roles`]: Object.fromEntries(
+              options.roles.map((role) => [role, { '1': 'org' }]),
+            ),
+          }
+        : {}),
+      ...options.claims,
+    })
+      .setProtectedHeader({ alg: key.alg, kid: key.kid })
+      .sign(key.privateKey);
+  }
+
+  private publishedKeys(): Promise<JWK[]> {
+    return Promise.all(
+      this.keys.map(async ({ kid, alg, publicKey }) => ({ ...(await exportJWK(publicKey)), kid, alg, use: 'sig' })),
+    );
   }
 
   // A machine user's token, as Zitadel describes it: meant for a project
@@ -260,6 +329,10 @@ export class AppKey {
 export const PUBLISHERS = { wishora: 'machine-wishora', termini: 'machine-termini' } as const;
 
 const UNSUBSCRIBE_SECRET = randomBytes(32).toString('hex');
+// One for all roles of a run, as they share it in a real installation.
+const SETTINGS_KEY = randomBytes(32).toString('hex');
+// Only goes into links: the service's real port is not known yet here.
+const PUBLIC_URL = 'https://notify.example.test';
 
 export interface Harness {
   app: INestApplication;
@@ -294,10 +367,12 @@ export async function startService(
           security: 'none',
           login: null,
           from: 'mail@example.test',
-          publicUrl: 'https://notify.example.test',
         }
       : null,
     unsubscribeSecret: UNSUBSCRIBE_SECRET,
+    publicUrl: PUBLIC_URL,
+    mailLinks: { publicUrl: PUBLIC_URL, unsubscribeSecret: UNSUBSCRIBE_SECRET },
+    settingsKeys: { current: SETTINGS_KEY, previous: null },
   };
   // Warnings and errors only, so a failing test's output is readable.
   const app = await createApp(config, ['warn', 'error']);

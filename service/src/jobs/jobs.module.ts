@@ -1,6 +1,6 @@
 import { Global, Inject, Module, type DynamicModule, type OnApplicationShutdown } from '@nestjs/common';
 import { PgBoss } from 'pg-boss';
-import type { Config } from '../config.js';
+import { type Config, works } from '../config.js';
 import { connectionOptions } from '../db/database.js';
 
 export const BOSS = Symbol('PgBoss');
@@ -42,13 +42,13 @@ class BossStopper implements OnApplicationShutdown {
   }
 }
 
-// pg-boss in notify's own database (schema `pgboss`). The api only sends
-// jobs; the worker also works them and runs pg-boss's maintenance.
+// pg-boss in notify's own database (schema `pgboss`). The api and admin only
+// send jobs; the worker also works them and runs pg-boss's maintenance.
 @Global()
 @Module({})
 export class JobsModule {
   static forRoot(config: Config): DynamicModule {
-    const works = config.role !== 'api';
+    const worker = works(config.role);
     return {
       module: JobsModule,
       providers: [
@@ -63,13 +63,13 @@ export class JobsModule {
               user: options.user,
               password: config.database.password,
               application_name: 'notify-jobs',
-              max: works ? 5 : 3,
-              supervise: works,
-              schedule: works,
+              max: worker ? 5 : 3,
+              supervise: worker,
+              schedule: worker,
               // Wakes the worker the moment a job is sent, instead of at its
               // next poll. Holds one direct connection: when a pooler comes
               // (design, S1), pg-boss keeps a direct one, like the streams.
-              useListenNotify: works,
+              useListenNotify: worker,
             });
             boss.on('error', (error) => console.error('pg-boss', error));
             await boss.start();

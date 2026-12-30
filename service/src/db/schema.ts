@@ -2,7 +2,10 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
+  date,
   index,
+  integer,
   jsonb,
   pgSequence,
   pgTable,
@@ -71,6 +74,10 @@ export const idempotencyKeys = pgTable(
     seq: bigint('seq', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
     app: text('app').notNull(),
     key: text('key').notNull(),
+    // The event's type, and how many people it is for. Null on keys saved
+    // before the admin page.
+    type: text('type'),
+    recipients: integer('recipients'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -248,6 +255,96 @@ export const digests = pgTable(
   (t) => [index('digests_created_at').on(t.createdAt), index('digests_recipient').on(t.app, t.recipient)],
 );
 
+// The mail account set on the admin page: one row, with a whole account or
+// none. The password is kept encrypted.
+export const mailSettings = pgTable(
+  'mail_settings',
+  {
+    id: integer('id').primaryKey().default(1),
+    host: text('host'),
+    port: integer('port'),
+    loginUser: text('login_user'),
+    fromAddress: text('from_address'),
+    passwordSealed: text('password_sealed'),
+    // Says which key sealed the password.
+    keyMark: text('key_mark'),
+    changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check('mail_settings_one_row', sql`${t.id} = 1`),
+    check(
+      'mail_settings_all_or_none',
+      sql`num_nulls(${t.host}, ${t.port}, ${t.loginUser}, ${t.fromAddress}, ${t.passwordSealed}, ${t.keyMark}) in (0, 6)`,
+    ),
+  ],
+);
+
+// The Expo access token set on the admin page: one row, kept encrypted.
+export const pushSettings = pgTable(
+  'push_settings',
+  {
+    id: integer('id').primaryKey().default(1),
+    tokenSealed: text('token_sealed'),
+    keyMark: text('key_mark'),
+    changedAt: timestamp('changed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check('push_settings_one_row', sql`${t.id} = 1`),
+    check('push_settings_token_and_mark', sql`(${t.tokenSealed} is null) = (${t.keyMark} is null)`),
+  ],
+);
+
+// How each channel is doing, as the worker last saw it.
+export const channelStatus = pgTable('channel_status', {
+  channel: text('channel', { enum: ['bell', 'push', 'email'] }).primaryKey(),
+  seenAt: timestamp('seen_at', { withTimezone: true }),
+  variables: boolean('variables'),
+  missing: text('missing'),
+  unreadable: boolean('unreadable'),
+  settingsAt: timestamp('settings_at', { withTimezone: true }).notNull(),
+  lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+  lastFailureAt: timestamp('last_failure_at', { withTimezone: true }),
+  failureCode: text('failure_code'),
+  failingSince: timestamp('failing_since', { withTimezone: true }),
+});
+
+// The history of what admins did. Rows are only added, and deleted after a
+// year.
+export const adminLog = pgTable(
+  'admin_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // The order of the history, and its cursor.
+    seq: bigint('seq', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    // Zitadel's user id.
+    adminId: text('admin_id').notNull(),
+    adminEmail: text('admin_email'),
+    action: text('action').notNull(),
+    object: text('object').notNull(),
+    // Names of the changed fields, never their values.
+    fields: text('fields').array().notNull().default([]),
+    result: text('result').notNull(),
+    requestId: text('request_id').notNull(),
+  },
+  (t) => [index('admin_log_admin').on(t.adminId, t.at)],
+);
+
+// Numbers per day (UTC), with no people in them. Kept 13 months.
+export const dailyCounts = pgTable(
+  'daily_counts',
+  {
+    day: date('day').notNull(),
+    app: text('app').notNull(),
+    // '' for email: a digest holds several types.
+    type: text('type').notNull(),
+    channel: text('channel', { enum: ['event', 'bell', 'push', 'email'] }).notNull(),
+    outcome: text('outcome').notNull(),
+    number: integer('number').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.app, t.type, t.channel, t.outcome] })],
+);
+
 export const schema = {
   apps,
   eventTypes,
@@ -259,4 +356,9 @@ export const schema = {
   emailAddresses,
   preferences,
   digests,
+  mailSettings,
+  pushSettings,
+  channelStatus,
+  adminLog,
+  dailyCounts,
 };

@@ -33,6 +33,9 @@ These go beyond the design's words, or change them a little.
 5. **Expo's real answer to a wrong token is `AUTHENTICATION_ERROR`** (asked on 2026-12-29 with a made-up token and no ticket: 401, nothing sent). So the "Check it" button stays. The tests' fake Expo says `UNAUTHORIZED` today and changes to the real code.
 6. **Browser tests use Vitest with the `playwright` library**, not a second test runner, so they can start the service with the harness that exists.
 
+7. **`Config.publicUrl` is a field of its own** (built in Task 1): the page needs its address even without the unsubscribe secret, and `mailLinks` is null then.
+8. **The worker gets `AdminLog` without `AdminModule`** (Task 7), so that it never serves the history.
+
 ## Review Focus
 
 1. The password field is left empty but the server, port or user changed: refused with a clear message, nothing saved. (Task 4)
@@ -91,7 +94,7 @@ mailLinks: { publicUrl: string; unsubscribeSecret: string } | null; // null when
 email: EmailConfig | null; // loses publicUrl
 ```
 
-- [ ] **Step 1: Write the failing tests.** In `config.spec.ts`: `it.each` over the four roles with the three answers above; `ROLE=admin` without `NOTIFY_SETTINGS_KEY` throws `/NOTIFY_SETTINGS_KEY/`, without `NOTIFY_PUBLIC_URL` throws `/NOTIFY_PUBLIC_URL/`, without the `OIDC_*` throws; `ROLE=worker` without the key gives `settingsKeys: null`; `NOTIFY_SMTP_HOST` set without `NOTIFY_PUBLIC_URL` still throws, as today. In `roles.test.ts`, start `admin` beside the others on one database:
+- [x] **Step 1: Write the failing tests.** In `config.spec.ts`: `it.each` over the four roles with the three answers above; `ROLE=admin` without `NOTIFY_SETTINGS_KEY` throws `/NOTIFY_SETTINGS_KEY/`, without `NOTIFY_PUBLIC_URL` throws `/NOTIFY_PUBLIC_URL/`, without the `OIDC_*` throws; `ROLE=worker` without the key gives `settingsKeys: null`; `NOTIFY_SMTP_HOST` set without `NOTIFY_PUBLIC_URL` still throws, as today. In `roles.test.ts`, start `admin` beside the others on one database:
 
 ```ts
 it('the admin role serves its health check and nothing else of /v1', async () => {
@@ -105,10 +108,10 @@ it('the admin role works no jobs', async () => {
 });
 ```
 
-- [ ] **Step 2: Run them.** `npx vitest run --project unit src/config.spec.ts` and `TEST_DATABASE_URL=… npx vitest run --project db test/roles.test.ts` (in `service/`). Expected: FAIL, `Invalid settings: ROLE`.
-- [ ] **Step 3: Implement.** `NOTIFY_SETTINGS_KEY` and `NOTIFY_SETTINGS_KEY_PREVIOUS`: `z.string().min(32).optional()`. Replace every `role === …` and `role !== …` in `service/src` with the three functions (`grep -rn "role [!=]== '" src` finds none afterwards). `.env.example` lists the two variables with fake values. The harness gives every role a random key and its own URL as `publicUrl`.
-- [ ] **Step 4: Run all of `npm test` and `npm run test:db`.** Expected: PASS.
-- [ ] **Step 5: Commit** `Ask what a role does instead of which role it isn't`.
+- [x] **Step 2: Run them.** `npx vitest run --project unit src/config.spec.ts` and `TEST_DATABASE_URL=… npx vitest run --project db test/roles.test.ts` (in `service/`). Expected: FAIL, `Invalid settings: ROLE`.
+- [x] **Step 3: Implement.** `NOTIFY_SETTINGS_KEY` and `NOTIFY_SETTINGS_KEY_PREVIOUS`: `z.string().min(32).optional()`. Replace every `role === …` and `role !== …` in `service/src` with the three functions (`grep -rn "role [!=]== '" src` finds none afterwards). `.env.example` lists the two variables with fake values. The harness gives every role a random key and its own URL as `publicUrl`.
+- [x] **Step 4: Run all of `npm test` and `npm run test:db`.** Expected: PASS.
+- [x] **Step 5: Commit** `Ask what a role does instead of which role it isn't`.
 
 ### Task 2: The login is checked
 
@@ -128,8 +131,8 @@ export const CurrentAdmin: ParameterDecorator; // the Admin
 
 `AuthModule.forRole(role)` provides only the checks this process needs. A route whose check isn't there is refused.
 
-- [ ] **Step 1: Give `FakeZitadel` signing keys.** It answers `GET /oauth/v2/keys`, and `loginToken(id, { roles, email, emailVerified, audience, expiresIn, key })` signs an RS256 token with `iss`, `aud: [clientId, projectId]`, `azp: clientId`.
-- [ ] **Step 2: Write the failing tests** against `GET /admin/api/me`:
+- [x] **Step 1: Give `FakeZitadel` signing keys.** It answers `GET /oauth/v2/keys`, and `loginToken(id, { roles, email, emailVerified, audience, expiresIn, key })` signs an RS256 token with `iss`, `aud: [clientId, projectId]`, `azp: clientId`.
+- [x] **Step 2: Write the failing tests** against `GET /admin/api/me`:
 
 | Token | Answer |
 |---|---|
@@ -140,10 +143,10 @@ export const CurrentAdmin: ParameterDecorator; // the Admin
 
 And for a changing request, with a probe route in the test: another `Origin`, no `Origin`, or a body that isn't JSON gives 403 `wrong-origin`; the page's own origin and JSON passes. A 403 for a missing role logs the Zitadel id and the request id, and no address.
 
-- [ ] **Step 3: Run them.** `npx vitest run --project db test/admin-login.test.ts`. Expected: FAIL, 404.
-- [ ] **Step 4: Implement.** `jwtVerify` with `createRemoteJWKSet` on `${issuer}/oauth/v2/keys` (timeout 5 s), `algorithms: ['RS256']`, `issuer`, `audience: clientId`, `requiredClaims: ['sub', 'exp', 'iat']`, `clockTolerance: '30s'`; `azp`, when present, must be `clientId`. If the keys can't be fetched the request is refused and an error logged. The origin rule sits in the guard, for `admin` routes and every method but GET and HEAD; the allowed origin is that of `mailLinks.publicUrl`. The request id is `X-Request-Id` when it matches `/^[\w-]{1,64}$/`, otherwise a new UUID.
-- [ ] **Step 5: Run `npm run test:db`.** Expected: PASS, the publisher tests included.
-- [ ] **Step 6: Commit** `Let people with notify:admin in`.
+- [x] **Step 3: Run them.** `npx vitest run --project db test/admin-login.test.ts`. Expected: FAIL, 404.
+- [x] **Step 4: Implement.** `jwtVerify` with `createRemoteJWKSet` on `${issuer}/oauth/v2/keys` (timeout 5 s), `algorithms: ['RS256']`, `issuer`, `audience: clientId`, `requiredClaims: ['sub', 'exp', 'iat']`, `clockTolerance: '30s'`; `azp`, when present, must be `clientId`. If the keys can't be fetched the request is refused and an error logged. The origin rule sits in the guard, for `admin` routes and every method but GET and HEAD; the allowed origin is that of `mailLinks.publicUrl`. The request id is `X-Request-Id` when it matches `/^[\w-]{1,64}$/`, otherwise a new UUID.
+- [x] **Step 5: Run `npm run test:db`.** Expected: PASS, the publisher tests included.
+- [x] **Step 6: Commit** `Let people with notify:admin in`.
 
 ### Task 3: Tables and the history
 
@@ -173,11 +176,11 @@ export class AdminLog {
 
 `result` is `ok` in part 1; part 2 adds other actions and results.
 
-- [ ] **Step 1: Write the failing tests** (PGlite): 25 entries come as 20 and 5, newest first, no gap or repeat when one is added between the two requests; `prune` removes a log row of 366 days and a count of 14 months, and keeps 364 days and 12 months; a published event stores its `type` and the number of distinct recipients.
-- [ ] **Step 2: Run them.** `npm test -w notify-service`. Expected: FAIL.
-- [ ] **Step 3: Implement**, then `npm run db:generate -w notify-service -- --name admin_page`. Read the SQL: only `CREATE` and `ADD COLUMN`.
-- [ ] **Step 4: Run `npm test` and `npm run test:db`.** Expected: PASS.
-- [ ] **Step 5: Commit** `Tables for the admin page, and its history`.
+- [x] **Step 1: Write the failing tests** (PGlite): 25 entries come as 20 and 5, newest first, no gap or repeat when one is added between the two requests; `prune` removes a log row of 366 days and a count of 14 months, and keeps 364 days and 12 months; a published event stores its `type` and the number of distinct recipients.
+- [x] **Step 2: Run them.** `npm test -w notify-service`. Expected: FAIL.
+- [x] **Step 3: Implement**, then `npm run db:generate -w notify-service -- --name admin_page`. Read the SQL: only `CREATE` and `ADD COLUMN`.
+- [x] **Step 4: Run `npm test` and `npm run test:db`.** Expected: PASS.
+- [x] **Step 5: Commit** `Tables for the admin page, and its history`.
 
 ### Task 4: Settings are saved, encrypted
 
