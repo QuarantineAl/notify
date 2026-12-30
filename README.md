@@ -208,9 +208,16 @@ the moment notify's team saves it is allowed to have one. Accounts saved before
 ## Coming from 0.6.0
 
 Start 0.7.0. It updates the database by itself, and nothing is lost. For a
-customer's people the role `notify:member` is needed in Zitadel. Going back
-isn't supported: 0.6.0 can't save changes on the page on a database that 0.7.0
-has used.
+customer's people the role `notify:member` is needed in Zitadel.
+
+Going back to 0.6.0 works on the same database, and only the owner can open its
+page then. But 0.6.0 doesn't know about:
+
+- removals: a customer that is being removed would send again, and nothing goes
+  on deleting it;
+- the names of removed apps: it lets one be used again;
+- the check for public addresses: it connects to any server, also to one that a
+  customer's people saved and that turned private since.
 
 ## Coming from 0.5.0
 

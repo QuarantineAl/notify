@@ -126,6 +126,10 @@ people. The [design](plans/2026-12-30-customers-design.md) was approved on
 | [ ] CU-7 | notify | Pushes without Expo, straight to Google and Apple through Firebase. Before CU-6 if an app needs it first | Q-3 |
 | [ ] CU-8 | notify, platform | Limits and plans; apps on other servers. Each when needed, with a design of its own | Q-3 |
 
+In a release after 0.7.0, once nobody goes back to 0.6.0, drop the defaults of
+`admin_log.by_team` and `accounts.private_allowed`. They are only there for
+0.6.0.
+
 Production (Q-3) comes after CU-5, and never before CU-1: 0.6.0 needs an empty
 database.
 

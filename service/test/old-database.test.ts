@@ -190,15 +190,18 @@ describe('a database that 0.6.0 has used', () => {
     });
     expect((await client.query('select * from members')).rows).toEqual([]);
     expect((await client.query('select * from retired_apps')).rows).toEqual([]);
-    // From now on each row has to say it.
-    const unsaid = client.query(
-      `insert into admin_log (admin_id, action, object, result, request_id) values ('x', 'added', 'app', 'ok', 'r')`,
+    // 0.6.0 must still work, when someone goes back to it. It names neither of
+    // the new columns, and only the owner can use it, so both are true.
+    const { rows: logged } = await client.query(
+      `insert into admin_log (admin_id, action, object, result, request_id)
+       values ('x', 'added', 'app', 'ok', 'r') returning by_team`,
     );
-    await expect(unsaid).rejects.toMatchObject({ column: 'by_team' });
-    const unsaidToo = client.query(
+    expect(logged).toEqual([{ by_team: true }]);
+    const { rows: added } = await client.query(
       `insert into accounts (customer_id, channel, provider, name, settings, secret_sealed, key_mark)
-       values ('00000000-0000-4000-8000-000000000001', 'push', 'expo', 'Other', '{}', 'sealed', 'mark')`,
+       values ('00000000-0000-4000-8000-000000000001', 'push', 'expo', 'Other', '{}', 'sealed', 'mark')
+       returning private_allowed`,
     );
-    await expect(unsaidToo).rejects.toMatchObject({ column: 'private_allowed' });
+    expect(added).toEqual([{ private_allowed: true }]);
   });
 });

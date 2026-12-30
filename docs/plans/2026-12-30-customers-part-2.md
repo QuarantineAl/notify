@@ -1,7 +1,5 @@
 # notify for several customers, part 2: people of a customer
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** a customer's people sign in to notify's page as manager or viewer and see only their own organization, and the owner can remove a customer with everything that belongs to it.
 
 **Architecture:** Zitadel says who someone is (`notify:admin` or `notify:member`), and the new table `members` says which customers they belong to and as what. The guard turns that into a scope and checks every route against it, before any of our code runs. A job removes a customer in small steps.
