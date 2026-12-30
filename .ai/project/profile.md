@@ -44,6 +44,7 @@ Versions installed are read from `package-lock.json`.
   - `0002-postgres-for-data-jobs-and-signals.md` — Accepted
   - `0003-packages-on-npmjs.md` — Superseded by 0004
   - `0004-packages-on-github-packages.md` — Accepted
+  - `0005-admin-page-as-a-third-role.md` — Accepted
 - **Technical-debt register:** `.ai/project/technical-debt.md` (created when the first item is recorded)
 
 ## 4. Folder layout in use
