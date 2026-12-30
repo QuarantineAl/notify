@@ -93,7 +93,9 @@ Everything here is done on the owner's page, by someone with the role
    time.
    - *App* is the name the app itself uses. It can't be changed later. Under
      another name its types and keys still arrive, but its events are refused
-     (403 `app-mismatch`) and given up.
+     (403 `app-mismatch`) and given up. If that happened, give the wrong app
+     another machine user's id, since each belongs to one app only. Then add the
+     right name, and restart the back end.
    - *Machine user* is the id of the login the app sends with. On the platform,
      `quarantine machine list --json` shows it. That login needs the role
      `notify:publish` in notify's project in Zitadel.
