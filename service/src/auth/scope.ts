@@ -1,7 +1,6 @@
 import { inArray, type SQL } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import type { MemberRole } from '../admin/admin.contract.js';
-import { NotifyError } from '../common/notify-error.js';
 
 export type { MemberRole };
 
@@ -9,8 +8,10 @@ export type { MemberRole };
 export type Right = 'see' | 'manage' | 'own';
 
 declare const checked: unique symbol;
-// A customer that this login may use. Only the guard makes one, so a method
-// that takes it can't be given an id straight from a request.
+// A customer that this login may use. Only the guard makes one, for
+// @CustomerOf. The compiler refuses a plain string where one is needed. It
+// can't check what a decorator gives: `@Query('customer') id: CustomerId`
+// compiles, and so does a cast. No controller may do either.
 export type CustomerId = string & { readonly [checked]: true };
 
 export interface Membership {
@@ -56,10 +57,4 @@ export class Scope {
   within(column: PgColumn): SQL | undefined {
     return this.roles ? inArray(column, [...this.roles.keys()]) : undefined;
   }
-}
-
-// One for a customer that doesn't exist and one that isn't theirs, so that
-// nobody can tell them apart.
-export function noSuchCustomer(): NotifyError {
-  return new NotifyError('not-found', 'not-found', 'There is no such customer');
 }

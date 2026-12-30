@@ -12,7 +12,7 @@ import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { adminLog, members } from '../src/db/schema.js';
 import { seedCustomer } from './support/customers.js';
-import { adminRoutes, call, type Harness, PUBLIC_URL, startService } from './support/harness.js';
+import { adminRoutes, call, type Harness, PUBLIC_URL, routesAllowing, startService } from './support/harness.js';
 
 const API = '/admin/api';
 
@@ -173,6 +173,26 @@ describe('who may see what on the page', () => {
 
   it('every route of the page is in ROUTES', () => {
     expect(ROUTES.map(nameOf).sort()).toEqual(adminRoutes(service));
+  });
+
+  // The guard checks the customer by this name. One called :customerId would
+  // pass it unseen.
+  it('every route of the page with a parameter names the customer first, as :id', () => {
+    const withParameter = adminRoutes(service).filter((route) => route.includes(':'));
+    expect(withParameter).not.toEqual([]);
+    for (const route of withParameter) expect(route).toMatch(/^[A-Z]+ \/admin\/api\/customers\/:id(\/|$)/);
+  });
+
+  // Or else the tests here would not know of it.
+  it('a login for the page opens its own routes and no others', async () => {
+    const all = await startService('all');
+    try {
+      expect(routesAllowing(all, 'admin')).toEqual(adminRoutes(all));
+      // It does find those of others.
+      expect(routesAllowing(all, 'publisher')).toContain('POST /v1/events');
+    } finally {
+      await all.close();
+    }
   });
 
   describe.each([
@@ -367,10 +387,36 @@ describe('who may see what on the page', () => {
     expect(await send('GET', `/history?customer=${alpha.id}`, bearer)).toMatchObject({ status: 404, body: NOT_FOUND });
   });
 
-  it.each(byName(ROUTES))('without either role: 403 role-needed: %s', async (_name, route) => {
+  it('without either role: 403 role-needed on every route, which only the log keeps', async () => {
     // Also when they are on the list.
-    const bearer = await loginOf('alpha-manager', 'manager@alpha.test', ['notify:publish']);
-    expect(await ask(route, alpha, bearer)).toMatchObject({ status: 403, body: { code: 'role-needed' } });
+    await addMember(alpha.id, 'roleless', 'manager');
+    const bearer = await loginOf('roleless', 'roleless@example.test', ['notify:publish']);
+    const before = await database.db.$count(adminLog);
+    for (const route of ROUTES) {
+      const answer = await ask(route, alpha, bearer);
+      expect(answer, nameOf(route)).toMatchObject({ status: 403, body: { code: 'role-needed' } });
+    }
+    expect(await database.db.$count(adminLog)).toBe(before);
+    const lines = warned.mock.calls.map(String);
+    expect(lines).toHaveLength(ROUTES.length);
+    for (const line of lines) expect(line).toMatch(/^Refused roleless: .*role-needed \(request /);
+    expect(lines.join()).not.toContain('@');
+    await database.db.delete(members).where(eq(members.userId, 'roleless'));
+  });
+
+  it('an id in capitals is the same customer, and no way around the scope', async () => {
+    const [own, theirs] = [alpha.id.toUpperCase(), beta.id.toUpperCase()];
+    expect(own).not.toBe(alpha.id);
+    for (const bearer of [await owner(), await manager()]) {
+      const history = await send('GET', `/history?customer=${own}`, bearer);
+      expect(history).toStrictEqual(await send('GET', `/history?customer=${alpha.id}`, bearer));
+      expect(history.body.entries).not.toEqual([]);
+      expect((await send('PATCH', `/customers/${own}/apps/${alpha.app}`, bearer, {})).status).toBe(204);
+    }
+    const bearer = await manager();
+    const unknown = { status: 404, body: NOT_FOUND };
+    expect(await send('GET', `/history?customer=${theirs}`, bearer)).toMatchObject(unknown);
+    expect(await send('PATCH', `/customers/${theirs}/apps/${beta.app}`, bearer, {})).toMatchObject(unknown);
   });
 
   it('notify:admin wins when someone is a member too', async () => {

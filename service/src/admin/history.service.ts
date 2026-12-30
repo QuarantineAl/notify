@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { noSuchCustomer, type Scope } from '../auth/scope.js';
+import { noSuchCustomer } from '../auth/refusals.js';
+import type { Scope } from '../auth/scope.js';
 import { CustomersService } from '../customers/customers.service.js';
 import type { HistoryPage, HistoryQuery } from './admin.contract.js';
 import { AdminLog } from '../admin-log/admin-log.service.js';

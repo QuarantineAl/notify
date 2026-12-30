@@ -41,6 +41,11 @@
                 "group": ["drizzle-orm", "drizzle-orm/**", "**/db/**"],
                 "allowImportNames": ["CONFIG"],
                 "message": "Ask a service, with the CustomerId or Scope from the guard: a query here could show one customer to another."
+              },
+              {
+                "group": ["**/auth/scope.js"],
+                "allowTypeImports": true,
+                "message": "Take the scope from the guard with @CurrentScope(): one made here would let anyone see everything."
               }
             ]
           }

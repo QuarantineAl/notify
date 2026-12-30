@@ -3,7 +3,6 @@ import { AdminLog } from '../admin-log/admin-log.service.js';
 import { NotifyError } from '../common/notify-error.js';
 import { requestId } from '../common/request-id.js';
 import type { AuthedRequest } from './access.js';
-import { noSuchCustomer } from './scope.js';
 
 // Says no to someone who is signed in to the page, and keeps who it was and
 // what they tried (AUTHZ-09). Each gives the error to throw.
@@ -24,14 +23,28 @@ export class Refusals {
     return noSuchCustomer();
   }
 
-  // An id, not personal data. The log gets the path without the query, which
-  // could hold anything, and the history only the route: a customer's id in it
-  // would be of no use once that customer is gone.
+  // In the log and the history. That one gets only the route: a customer's id
+  // in it would be of no use once that customer is gone.
   async record(request: AuthedRequest, reason: string): Promise<void> {
-    const admin = request.admin!;
-    const id = requestId(request);
-    this.logger.warn(`Refused ${admin.id}: ${request.method} ${request.path}: ${reason} (request ${id})`);
+    this.log(request, reason);
     const { path } = request.route as { path: string };
-    await this.history.addRefused({ admin, requestId: id }, `${request.method} ${path}`);
+    await this.history.addRefused(
+      { admin: request.admin!, requestId: requestId(request) },
+      `${request.method} ${path}`,
+    );
   }
+
+  // In the log alone, for someone without a role here: the history would keep
+  // a stranger's address for a year. An id is no personal data, and the path
+  // is without the query, which could hold anything.
+  log(request: AuthedRequest, reason: string): void {
+    const { method, path } = request;
+    this.logger.warn(`Refused ${request.admin!.id}: ${method} ${path}: ${reason} (request ${requestId(request)})`);
+  }
+}
+
+// One for a customer that doesn't exist and one that isn't theirs, so that
+// nobody can tell them apart.
+export function noSuchCustomer(): NotifyError {
+  return new NotifyError('not-found', 'not-found', 'There is no such customer');
 }

@@ -8,6 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { idSchema } from '../admin/admin.contract.js';
 import type { Config } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
 import { ACCESS, type Access, type AuthedRequest, NEEDS } from './access.js';
@@ -21,8 +22,8 @@ import type { CustomerId, Right, Scope } from './scope.js';
 const JSON_TYPE = /^application\/json\s*(;\s*charset="?[\w-]+"?\s*)?$/i;
 
 // Checks every request against its route's @Allow (NEST-05), and on the page
-// against its @Needs, before any of our code runs. A check this
-// process doesn't have (AuthModule) lets nobody in.
+// against its @Needs, before any of our code runs. A check this process
+// doesn't have (AuthModule) lets nobody in.
 @Injectable()
 export class AuthGuard implements CanActivate {
   // Where the page is served. Null without a public address.
@@ -68,7 +69,7 @@ export class AuthGuard implements CanActivate {
         if (!login) throw new UnauthorizedException({ code: 'unauthorized', message: 'A login is needed' });
         request.admin = login.admin;
         if (!login.scope) {
-          await this.refusals.record(request, 'role-needed');
+          this.refusals.log(request, 'role-needed');
           throw new ForbiddenException({
             code: 'role-needed',
             message: `The role ${ADMIN_ROLE} or ${MEMBER_ROLE} is needed`,
@@ -96,9 +97,12 @@ export class AuthGuard implements CanActivate {
       if (needs !== 'see' && !scope.isOwner) throw await this.refusals.notAllowed(request);
       return true;
     }
-    if (!scope.allows(id, 'see')) throw await this.refusals.unknownCustomer(request);
-    if (!scope.allows(id, needs)) throw await this.refusals.notAllowed(request);
-    request.customerId = id as CustomerId;
+    // As the schema writes it, in small letters. What is no id at all is in no
+    // member's scope, and @CustomerOf refuses it to the owner.
+    const customerId = idSchema.safeParse(id).data ?? id;
+    if (!scope.allows(customerId, 'see')) throw await this.refusals.unknownCustomer(request);
+    if (!scope.allows(customerId, needs)) throw await this.refusals.notAllowed(request);
+    request.customerId = customerId as CustomerId;
     return true;
   }
 

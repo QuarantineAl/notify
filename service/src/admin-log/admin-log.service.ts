@@ -44,8 +44,8 @@ export interface LogPage {
 const PAGE = 20;
 const MAX_REFUSED = 10;
 
-// The history of what was done on the page. Rows are only added here: there is no
-// update or delete (the nightly clean-up removes the old ones).
+// The history of what was done on the page. Rows are only added here: there
+// is no update or delete (the nightly clean-up removes the old ones).
 @Injectable()
 export class AdminLog {
   constructor(@Inject(DATABASE) private readonly database: Database) {}

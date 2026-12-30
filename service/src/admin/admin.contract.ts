@@ -3,8 +3,9 @@ import { z } from 'zod';
 // The page takes its types from this file too, and can't compile the
 // service's code: import nothing of ours here (admin.contract.spec.ts).
 
-// In every address of the page, and in jobs and history entries.
-export const idSchema = z.uuid();
+// In every address of the page, and in jobs and history entries. In small
+// letters, as the database writes it, so that ids can be compared.
+export const idSchema = z.uuid().toLowerCase();
 
 export type MemberRole = 'manager' | 'viewer';
 
@@ -23,7 +24,8 @@ export interface MeView {
 // time. A customer's people see what was done to it.
 export const historyQuerySchema = z
   .object({
-    // The `next` of the page before.
+    // The `next` of the page before. It counts the entries of all customers,
+    // so it shows a customer at most how much happens in total. Accepted.
     before: z
       .string()
       .regex(/^[1-9][0-9]{0,17}$/)

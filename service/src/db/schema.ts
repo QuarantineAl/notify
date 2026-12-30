@@ -420,8 +420,8 @@ export const digests = pgTable(
   (t) => [index('digests_created_at').on(t.createdAt), index('digests_recipient').on(t.app, t.recipient)],
 );
 
-// The history of what was done on the page, and refused there. Rows are only added, and deleted after a
-// year.
+// The history of what was done on the page, and refused there. Rows are only
+// added, and deleted after a year.
 export const adminLog = pgTable(
   'admin_log',
   {
