@@ -1,8 +1,8 @@
 # 0010. Failed events stay in pg-boss's queue
 
-- **Status:** Accepted
+- **Status:** Proposed
 - **Date:** 2026-12-30
-- **Deciders:** project owner (Retry from the dead-letter queue is in the design approved 2026-12-29); how it is done was decided while planning part 3
+- **Deciders:** project owner, to accept. Retry from the dead-letter queue is in the designs approved on [2026-12-29](../../../docs/plans/2026-12-29-admin-page-design.md) and [2026-12-30](../../../docs/plans/2026-12-30-customers-design.md); how it is done was decided while planning part 3
 
 ## Context
 
@@ -22,7 +22,7 @@ We will leave them where they are, in pg-boss's dead-letter queue, and add no ta
 
 ## Alternatives considered
 
-- **A table of notify's own for failed events**: not chosen. The events are already in the queue, with all that a retry needs.
+- **A table of notify's own for failed events**: not chosen. The events are already in the queue, with all that a retry needs. No record exists that a table was weighed then: this alternative was written down afterwards.
 
 ## Advantages
 

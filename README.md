@@ -214,12 +214,17 @@ nothing is lost.
 - An event that failed under 0.7.0 is still kept 14 days, not 7. While one is
   there, [the check](#the-check-for-uptime-kuma) is red, until someone presses
   *Retry* or *Discard* under [*Activity*](#activity).
+- 0.7.0 didn't take a deleted person or a withdrawn notification out of events
+  that had failed or were waiting, and *Retry* sends a failed event as it is.
+  So press *Discard* for events that failed under 0.7.0, unless you know that
+  no person was deleted and no notification withdrawn since.
 - A push from before 0.8.0 that isn't in the bell shows without a tenant in
   *Find a person*, for at most 30 days.
 
 Going back to 0.7.0 works on the same database. But 0.7.0 has no check, and
 when an app deletes a person or withdraws a notification, it doesn't take them
-out of events that failed. A *Retry* later, on 0.8.0, could still send those.
+out of events that failed or are waiting. Back on 0.8.0, press *Discard*, not
+*Retry*, for the events that were waiting under *Activity* at that time.
 
 ## Coming from 0.6.0
 
@@ -316,11 +321,13 @@ so people are missing news. They are kept 7 days, and you can narrow them to a
 customer, app or type.
 
 - *Retry* sends the event again, and nobody gets it twice. If it is more than an
-  hour old, phones stay quiet and only the bell gets it. One that was only meant
-  for phones can then only be discarded.
+  hour old, phones stay quiet; the bell and the daily email get it as usual.
+  One that was only meant for phones can then only be discarded.
 - *Discard* deletes it, and asks first. The people who don't have it yet never
   get it.
 - *Retry all* and *Discard all* do the same for everything the filters show.
+  If you leave the page or change the filters meanwhile, it stops after the step
+  under way.
 
 **Find a person** answers "why didn't I get it?". Choose the *App*, enter the
 *Email address or person id*, and press *Find*. You see their phones, whether
@@ -482,7 +489,8 @@ What comes later is in the [roadmap](docs/ROADMAP.md#customers).
 
 ## What is kept, and how long
 
-A night's clean-up deletes what is older.
+A night's clean-up deletes what is older. Jobs, also those of failed events,
+are removed by the job queue (pg-boss) itself.
 
 | What | Kept |
 |---|---|
@@ -490,7 +498,7 @@ A night's clean-up deletes what is older.
 | An event's type and number of people, and what became of each push and daily email | 30 days |
 | The email address of a person who no longer comes | 180 days |
 | An event's job, which holds names and texts | An hour after it is done |
-| An event that failed for good | 7 days, or until *Retry* or *Discard* |
+| An event that failed for good | 7 days (14 if it failed under 0.7.0), or until *Retry* or *Discard* |
 | The numbers per day, without people | 13 months |
 | The history | A year |
 
