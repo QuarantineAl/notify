@@ -953,6 +953,112 @@ table.numbers .state {
   margin-top: 0.25rem;
 }
 
+/* ---- Activity ---- */
+
+/* What it is, how it failed, and the buttons. */
+.list > .event {
+  align-items: start;
+  gap: 0.5rem 1.5rem;
+}
+
+.event > div {
+  min-width: 0;
+}
+
+.event .button.quiet {
+  color: var(--ink);
+}
+
+/* An id has to be compared letter by letter. */
+.id {
+  font-size: 0.9375rem;
+}
+
+.days {
+  gap: 1.75rem;
+}
+
+.event:focus-visible,
+.person li:focus-visible {
+  /* Inside the panel's round corners. */
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+
+.list > .told {
+  display: block;
+  padding-block: 0.75rem;
+}
+
+@media (width >= 900px) {
+  .list > .event {
+    grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto;
+  }
+}
+
+/* The buttons go below the text. */
+@media (width < 900px) {
+  .list > .event {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Alone, its text is in line with the text above. */
+  .event .button.quiet:only-child {
+    margin-left: -1.0625rem;
+  }
+}
+
+.actions.beside {
+  align-items: center;
+}
+
+.nobody ul {
+  margin-top: 0.25rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+/* The state of today is short, so it comes first on a phone. Beside the lines
+   it is on the right. */
+@media (width >= 1024px) {
+  .person > :first-child {
+    grid-area: 1 / 2;
+  }
+
+  .person > :last-child {
+    grid-area: 1 / 1;
+  }
+}
+
+.today {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+}
+
+.today dd {
+  margin: 0;
+}
+
+.facts {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.facts li {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.facts .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.facts .bad {
+  color: var(--bad);
+}
+
 /* ---- Forms and buttons ---- */
 
 .button {

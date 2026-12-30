@@ -1,6 +1,6 @@
 import type { DashboardView, MeView } from '../../../service/src/admin/admin.contract.js';
 import { listFor, pathOf } from '../address.js';
-import { Link } from '../components/link.js';
+import { Link } from './link.js';
 
 interface NoAppsProps {
   me: MeView;
@@ -22,8 +22,8 @@ export function NoApps({ me, customers, customerId }: NoAppsProps) {
       <p>
         <strong>{noApps(customers, customerId)}.</strong>{' '}
         {me.owner
-          ? 'An app belongs to a customer. Once it sends its first news, the numbers are here.'
-          : "notify's team adds them. Once an app sends its first news, the numbers are here."}
+          ? 'An app belongs to a customer. Once it sends its first news, you see here how it goes.'
+          : "notify's team adds them. Once an app sends its first news, you see here how it goes."}
       </p>
       {me.owner && (
         <Link className="button main" href={customer ? pathOf(customer.id) : listFor(me)}>

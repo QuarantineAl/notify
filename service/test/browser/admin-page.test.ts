@@ -313,6 +313,7 @@ describe('Customers', () => {
     expect(await visited.page.title()).toBe('Customers - notify');
     expect(await visited.page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
       'Dashboard',
+      'Activity',
       'Customers',
       'History',
     ]);
@@ -1040,6 +1041,7 @@ describe("a customer's people", () => {
     await heading(visited, 'Bistro Group').waitFor();
     expect(await page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
       'Dashboard',
+      'Activity',
       'Settings',
       'History',
     ]);

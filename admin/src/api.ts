@@ -2,7 +2,10 @@ import type {
   Added,
   CustomersView,
   DashboardView,
+  FailedEventsDone,
+  FailedEventsPage,
   HistoryPage,
+  LookupView,
   MeView,
   PatchApp,
   PatchCustomer,
@@ -10,13 +13,15 @@ import type {
   PostAccount,
   PostApp,
   PostCustomer,
+  PostFailedEvents,
+  PostLookup,
   PostPerson,
   PostRemoval,
   PutAccount,
   TestAsked,
   TestView,
 } from '../../service/src/admin/admin.contract.js';
-import { type Filters, writeFilters } from './filters.js';
+import { type EventFilters, type Filters, writeFilters } from './filters.js';
 import { createValue } from './value.js';
 
 // The only file that talks to the service. Its answers aren't checked at run
@@ -90,6 +95,24 @@ export const api = {
     const { body, date } = await request('GET', `dashboard${writeFilters(filters)}`, { signal, inBackground });
     return { ...(body as DashboardView), answeredAt: date };
   },
+
+  // The events that failed for good, after the page whose `next` is `before`.
+  failedEvents: async (
+    filters: EventFilters,
+    before: string | null,
+    signal?: AbortSignal,
+    inBackground?: boolean,
+  ): Promise<FailedEventsPage> => {
+    const query = new URLSearchParams({ ...filters, ...(before && { before }) });
+    const path = query.size ? `failed-events?${query.toString()}` : 'failed-events';
+    return (await request('GET', path, { signal, inBackground })).body as FailedEventsPage;
+  },
+  actOnFailedEvents: async (customerId: string, body: PostFailedEvents) =>
+    (await request('POST', `customers/${customerId}/failed-events`, { body })).body as FailedEventsDone,
+
+  // In the body: an address must not get into an access log.
+  findPerson: async (customerId: string, app: string, body: PostLookup) =>
+    (await request('POST', `customers/${customerId}/apps/${app}/lookups`, { body })).body as LookupView,
 
   customers: async (signal?: AbortSignal, inBackground?: boolean): Promise<Customers> => {
     const { body, date } = await request('GET', 'customers', { signal, inBackground });

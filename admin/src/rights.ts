@@ -22,6 +22,11 @@ export function rightsOf(
   return { own: owner, manage: owner || isManager, reader };
 }
 
+// Of a customer that the service still names on a page with filters, so it is
+// not being removed.
+export const mayManage = (me: MeView, customerId: string): boolean =>
+  rightsOf(me, { id: customerId, removing: false }).manage;
+
 // Whether a list of customers fits what `mine` says. It doesn't once someone
 // was put on a list, taken off one, or may do something else there.
 export function agrees(mine: MeView, customers: CustomerView[]): boolean {

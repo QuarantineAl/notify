@@ -12,7 +12,10 @@ export interface Filters {
   type?: string;
 }
 export type Days = 7 | 30 | 90;
-type Choices = DashboardView['choices'];
+export type Choices = DashboardView['choices'];
+// Those that mean something for a failed event: it is of no channel, and the
+// list has all there are.
+export type EventFilters = Pick<Filters, 'customer' | 'app' | 'type'>;
 
 export const PERIODS: Days[] = [7, 30, 90];
 const USUAL: Days = 30;
@@ -48,6 +51,15 @@ export function writeFilters({ days, customer, app, channel, type }: Filters): '
   for (const [name, value] of Object.entries({ customer, app, channel, type })) if (value) query.set(name, value);
   return query.size ? `?${query.toString()}` : '';
 }
+
+export const inEvents = ({ customer, app, type }: Filters): EventFilters => ({
+  ...(customer && { customer }),
+  ...(app && { app }),
+  ...(type && { type }),
+});
+
+// The others, which only the dashboard shows.
+export const withoutEvents = ({ days, channel }: Filters): Filters => tidy({ days, channel });
 
 // The filters after a choice. What doesn't go together with it is dropped.
 export function changeFilters(filters: Filters, change: Partial<Filters>, { apps }: Choices): Filters {

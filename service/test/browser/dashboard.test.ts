@@ -223,6 +223,7 @@ describe('the numbers', () => {
     expect(await page.title()).toBe('Dashboard - notify');
     expect(await page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
       'Dashboard',
+      'Activity',
       'Customers',
       'History',
     ]);
@@ -1035,6 +1036,7 @@ describe('what is broken', () => {
     expect(await buttons(visited)).toEqual([
       'Enter the password again for Mail server of Bistro Group',
       'Enter a new token for Expo of Bistro Group',
+      'See failed events of Bistro Group',
     ]);
     expect(await visited.page.getByRole('status').first().textContent()).toContain('Email is failing for Bistro Group');
     await visited.looksRight();
@@ -1087,9 +1089,10 @@ describe("a customer's people", () => {
     await problem(visited, 'Email is failing')
       .getByText(/^Since .+, for menuqr\.$/)
       .waitFor();
-    await problem(visited, '1 event failed').getByText("Tell notify's team.").waitFor();
+    await problem(visited, '1 event failed').getByRole('link', { name: 'See failed events of Bistro Group' }).waitFor();
     expect(await page.getByRole('navigation').getByRole('link').allInnerTexts()).toEqual([
       'Dashboard',
+      'Activity',
       'Settings',
       'History',
     ]);

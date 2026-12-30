@@ -16,6 +16,10 @@ import { rightsOf } from './rights.js';
 const inFull = new Intl.NumberFormat('en-US');
 export const number = (value: number): string => inFull.format(value);
 
+// "1 push", "2 pushes".
+export const counted = (value: number, one: string, several: string): string =>
+  `${number(value)} ${value === 1 ? one : several}`;
+
 const WORKER_GONE_MS = 5 * 60_000;
 
 // How much the accounts' states say: the worker writes them.
@@ -38,9 +42,10 @@ export const STATE_NAMES: Record<AccountState, string> = {
 export interface Trouble {
   title: string;
   text: string;
-  // The account whose form repairs it, and what to do there. Null: nothing on
-  // this page does. `whose` tells two such links apart.
-  repair: { customerId: string; accountId: string; action: string; whose: string } | null;
+  // The account whose form repairs it, and what to do there. Without an account
+  // it is the customer's failed events. Null: nothing on this page does.
+  // `whose` tells two such links apart.
+  repair: { customerId: string; accountId: string | null; action: string; whose: string } | null;
 }
 
 // Nothing before the first worker reported: until then nobody knows. And
@@ -152,9 +157,10 @@ export function problemTrouble(problem: Problem, me: MeView, now: Date): Trouble
   if (problem.kind === 'events') {
     const isOne = problem.number === 1;
     return withBrief({
-      title: `${number(problem.number)} event${isOne ? '' : 's'} failed${whose}`,
-      text: `Since ${sinceWhen(since)}, ${isOne ? 'an event' : 'events'} could not be put in the bell, so people are missing news. It is kept for 7 days. ${reader === 'team' ? "Look in the worker's log." : "Tell notify's team."}`,
-      repair: null,
+      title: `${counted(problem.number, 'event', 'events')} failed${whose}`,
+      text: `Since ${sinceWhen(since)}, ${isOne ? 'an event' : 'events'} could not be put in the bell, so people are missing news. ${isOne ? 'It' : 'Each'} is kept for 7 days.`,
+      // Everyone may look at them.
+      repair: { customerId, accountId: null, action: 'See failed events', whose: customerName },
     });
   }
   const { accountId, accountName, channel, code, apps } = problem;
@@ -308,15 +314,16 @@ export const time = (at: Date): string => clock.format(at);
 
 // "today at 09:15", "27 Dec at 10:12".
 export function when(iso: string, now = new Date()): string {
+  return `${dayOf(iso, now)} at ${time(new Date(iso))}`;
+}
+
+// "today", "yesterday", "27 Dec".
+export function dayOf(iso: string, now = new Date()): string {
   const at = new Date(iso);
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  const day =
-    at.toDateString() === now.toDateString()
-      ? 'today'
-      : at.toDateString() === yesterday.toDateString()
-        ? 'yesterday'
-        : (at.getFullYear() === now.getFullYear() ? dayAndMonth : wholeDate).format(at);
-  return `${day} at ${time(at)}`;
+  if (at.toDateString() === now.toDateString()) return 'today';
+  if (at.toDateString() === yesterday.toDateString()) return 'yesterday';
+  return (at.getFullYear() === now.getFullYear() ? dayAndMonth : wholeDate).format(at);
 }
 
 export const ago = (iso: string, now: Date): string => `${howLong(iso, now)} ago`;

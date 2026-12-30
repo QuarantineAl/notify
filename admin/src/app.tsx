@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { MeView } from '../../service/src/admin/admin.contract.js';
-import { address, goTo, listFor, type Path, type Place } from './address.js';
+import { ActivityPage } from './activity/activity.js';
+import { address, goTo, listFor, navAddress, type Path, type Place } from './address.js';
 import { access } from './api.js';
 import { AnswerProblem } from './components/answer-problem.js';
 import { Button } from './components/button.js';
@@ -24,9 +25,11 @@ interface PageLink {
 }
 const HISTORY: PageLink = { href: '/history', name: 'History', icon: 'history' };
 const DASHBOARD: PageLink = { href: '/', name: 'Dashboard', icon: 'dashboard' };
-// Activity (failed events, Find a person) comes after the dashboard, in both.
-const OWNER_PAGES: PageLink[] = [DASHBOARD, { href: '/customers', name: 'Customers', icon: 'customers' }, HISTORY];
-const MEMBER_PAGES: PageLink[] = [DASHBOARD, { href: '/settings', name: 'Settings', icon: 'settings' }, HISTORY];
+const ACTIVITY: PageLink = { href: '/activity', name: 'Activity', icon: 'person' };
+const CUSTOMERS: PageLink = { href: '/customers', name: 'Customers', icon: 'customers' };
+const SETTINGS: PageLink = { href: '/settings', name: 'Settings', icon: 'settings' };
+const OWNER_PAGES = [DASHBOARD, ACTIVITY, CUSTOMERS, HISTORY];
+const MEMBER_PAGES = [DASHBOARD, ACTIVITY, SETTINGS, HISTORY];
 
 const LISTS: Path[] = ['/customers', '/settings'];
 
@@ -59,7 +62,7 @@ export function App() {
           {isOnList && (
             <nav aria-label="Pages">
               {(mine.owner ? OWNER_PAGES : MEMBER_PAGES).map(({ href, name, icon }) => (
-                <Link key={href} href={href} aria-current={currentOf(href, place)}>
+                <Link key={href} href={navAddress(href, place)} aria-current={currentOf(href, place)}>
                   <Icon name={icon} />
                   {name}
                 </Link>
@@ -80,6 +83,8 @@ export function App() {
         {isOnList &&
           (place.path === '/' ? (
             <DashboardPage key={rightsKey(mine)} me={mine} search={place.search} />
+          ) : place.path === '/activity' ? (
+            <ActivityPage key={rightsKey(mine)} me={mine} search={place.search} />
           ) : place.path === '/history' ? (
             <HistoryPage key={rightsKey(mine)} me={mine} />
           ) : (

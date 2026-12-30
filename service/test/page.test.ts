@@ -39,16 +39,21 @@ describe("the page's files", () => {
 
   const get = (path: string) => fetch(`${service.url}${path}`);
 
-  it.each(['/', '/?days=7', '/history', '/customers', '/settings', '/customers/8a0f4c1e-0000-4000-8000-000000000001'])(
-    'serves the page at %s, asked for again each time',
-    async (path) => {
-      const response = await get(path);
-      expect(response.status).toBe(200);
-      expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
-      expect(response.headers.get('cache-control')).toBe('no-cache');
-      expect(await response.text()).toContain('Stands in for admin/dist');
-    },
-  );
+  it.each([
+    '/',
+    '/?days=7',
+    '/activity',
+    '/history',
+    '/customers',
+    '/settings',
+    '/customers/8a0f4c1e-0000-4000-8000-000000000001',
+  ])('serves the page at %s, asked for again each time', async (path) => {
+    const response = await get(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+    expect(await response.text()).toContain('Stands in for admin/dist');
+  });
 
   it('lets a browser keep the files under /assets for a year', async () => {
     const response = await get('/assets/app-1234.js');

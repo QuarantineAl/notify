@@ -7,8 +7,8 @@ import { Link } from '../components/link.js';
 import { Section } from '../components/section.js';
 import { Table } from '../components/table.js';
 import { changeFilters, type Filters, writeFilters } from '../filters.js';
-import { capital, CHANNEL_NAMES, CHANNELS, inWords, number } from '../words.js';
-import { counted, share } from './number-words.js';
+import { capital, CHANNEL_NAMES, CHANNELS, counted, inWords, number } from '../words.js';
+import { share } from './number-words.js';
 
 type By = DashboardView['table']['by'];
 type Row = DashboardView['table']['rows'][number];

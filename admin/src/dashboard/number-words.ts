@@ -8,10 +8,6 @@ const COUNTED_LATE_MS = 2 * 60 * 60_000;
 const oneDecimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const inUtc = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-// "1 push", "2 pushes".
-export const counted = (value: number, one: string, several: string): string =>
-  `${number(value)} ${value === 1 ? one : several}`;
-
 // "7 more pushes wait for Expo's answer".
 export const waitingFor = (pushes: number, more: 'more ' | '' = ''): string =>
   `${number(pushes)} ${more}${pushes === 1 ? 'push waits' : 'pushes wait'} for Expo's answer`;

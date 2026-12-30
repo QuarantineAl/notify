@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dashboardQuerySchema } from '../../service/src/admin/admin.contract.js';
-import { changeFilters, type Filters, knownFilters, readFilters, writeFilters } from './filters.js';
+import { changeFilters, type Filters, inEvents, knownFilters, readFilters, writeFilters } from './filters.js';
 
 const BISTRO = '8a0f4c1e-0000-4000-8000-000000000001';
 const SALON = '8a0f4c1e-0000-4000-8000-000000000002';
@@ -100,6 +100,14 @@ describe('a choice', () => {
 
   it('of other days keeps everything', () => {
     expect(changeFilters(all, { days: 90 }, choices)).toEqual({ ...all, days: 90 });
+  });
+});
+
+describe('the filters of events', () => {
+  it('are the customer, app and type, and the others are kept for the dashboard', () => {
+    const all: Filters = { days: 7, customer: BISTRO, app: 'menuqr', channel: 'push', type: 'order.ready' };
+    expect(inEvents(all)).toEqual({ customer: BISTRO, app: 'menuqr', type: 'order.ready' });
+    expect(inEvents({ days: 90, channel: 'email' })).toEqual({});
   });
 });
 

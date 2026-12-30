@@ -232,16 +232,18 @@ describe('a problem on the dashboard', () => {
     }
   });
 
-  it('counts the events that failed, and names our log only to our own people', () => {
-    expect(problemTrouble(events(1), owner, now)).toMatchObject({
-      title: '1 event failed for Bistro Group',
-      text: expect.stringContaining("Look in the worker's log."),
-      repair: null,
-    });
-    const theirs = problemTrouble(events(1240), member('manager'), now);
-    expect(theirs.title).toBe('1,240 events failed');
-    expect(theirs.text).toContain("Tell notify's team.");
-    expect(theirs.text).not.toContain('log');
+  it('counts the events that failed, and leads everyone to them', () => {
+    const repair = { customerId: 'customer-1', accountId: null, action: 'See failed events', whose: 'Bistro Group' };
+    const one = problemTrouble(events(1), owner, now);
+    expect(one).toMatchObject({ title: '1 event failed for Bistro Group', repair });
+    expect(one.text).toMatch(
+      /^Since .+, an event could not be put in the bell, so people are missing news\. It is kept for 7 days\.$/,
+    );
+    for (const role of ['manager', 'viewer'] as const) {
+      const theirs = problemTrouble(events(1240), member(role), now);
+      expect(theirs).toMatchObject({ title: '1,240 events failed', repair });
+      expect(theirs.text).toMatch(/, events could not be put .+ Each is kept for 7 days\.$/);
+    }
   });
 
   it('is the worker too', () => {
