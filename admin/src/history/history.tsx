@@ -1,7 +1,7 @@
-import { type RefObject, useRef, useState } from 'react';
+import { type RefObject, useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { HistoryPage as Page } from '../../../service/src/admin/admin.contract.js';
-import { api } from '../api.js';
+import type { HistoryPage as Page, MeView } from '../../../service/src/admin/admin.contract.js';
+import { api, doubtRights } from '../api.js';
 import { AnswerProblem } from '../components/answer-problem.js';
 import { Button } from '../components/button.js';
 import { List } from '../components/list.js';
@@ -11,19 +11,21 @@ import { Section } from '../components/section.js';
 import { type Answer, messageOf, useAnswer } from '../use-answer.js';
 import { capital, historyText, when, whoDid } from '../words.js';
 
-const askForAll = (signal: AbortSignal) => api.history({}, signal);
-
-// What was done to all customers.
-export function HistoryPage() {
+// What was done to all customers that `me` may see. With only one there is no
+// need to name it.
+export function HistoryPage({ me }: { me: MeView }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const newest = useAnswer(askForAll);
+  const customerId = me.customers.length === 1 ? me.customers[0]!.id : undefined;
+  const newest = useAnswer(
+    useCallback((signal: AbortSignal) => api.history({ customer: customerId }, signal), [customerId]),
+  );
   return (
     <>
       <PageTitle page="History" ref={heading}>
         History
       </PageTitle>
       <section aria-label="Changes">
-        <Entries newest={newest} title={heading} />
+        <Entries customerId={customerId} newest={newest} title={heading} />
       </section>
     </>
   );
@@ -63,6 +65,9 @@ function Entries({ customerId, newest, title }: EntriesProps) {
     setProblem(null);
     try {
       const page = await api.history({ customer: customerId, before: next });
+      // Of several customers the service leaves out one that is no longer theirs,
+      // and doesn't say so.
+      if (!customerId) doubtRights();
       flushSync(() => setOlder({ of: first, pages: [...pages.slice(1), page] }));
       // The button is gone now: go on with the first of the new rows.
       if (page.next === null) (rows.current?.children[entries.length] as HTMLElement | undefined)?.focus();

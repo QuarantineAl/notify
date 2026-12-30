@@ -9,20 +9,22 @@ export interface Answer<T> {
   problem: string | null;
   busy: boolean;
   // Asks again, and ends when the newest answer is there. False when that failed.
-  reload: () => Promise<boolean>;
+  reload: (inBackground?: boolean) => Promise<boolean>;
 }
 
 // What the service answers to `ask`, which must stay the same function. With
-// `everyMs` it is asked again and again while the page can be seen.
+// `pause` it is asked again and again while the page can be seen, after as
+// many milliseconds as that says for the newest answer.
 export function useAnswer<T>(
   ask: (signal: AbortSignal, inBackground: boolean) => Promise<T>,
-  everyMs?: number,
+  pause?: (data: T | null) => number | undefined,
 ): Answer<T> {
   const [state, setState] = useState<Pick<Answer<T>, 'data' | 'problem' | 'busy'>>({
     data: null,
     problem: null,
     busy: true,
   });
+  const everyMs = pause?.(state.data);
   const newest = useRef<{ request: AbortController; done: Promise<boolean> }>(null);
 
   const reload = useCallback(

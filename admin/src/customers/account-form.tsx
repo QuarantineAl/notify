@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
-import type { AccountProvider, AccountView } from '../../../service/src/admin/admin.contract.js';
+import type { AccountProvider, AccountView, MeView } from '../../../service/src/admin/admin.contract.js';
 import { failureMeaning } from '../../../service/src/common/failures.js';
 import { pathOf } from '../address.js';
 import { api } from '../api.js';
@@ -51,7 +51,7 @@ interface AccountFormProps {
   // Null: a new one.
   account: AccountView | null;
   worker: Worker;
-  myAddress: string | null | undefined;
+  me: MeView;
   heading: RefObject<HTMLHeadingElement | null>;
   reload: () => Promise<void>;
   onAdded: (accountId: string) => void;
@@ -60,7 +60,7 @@ interface AccountFormProps {
 
 // What a customer sends with: save, test, remove.
 export function AccountForm(props: AccountFormProps) {
-  const { customerId, account, worker, myAddress, heading, reload, onAdded, onRemoved } = props;
+  const { customerId, account, worker, me, heading, reload, onAdded, onRemoved } = props;
   const [chosen, setChosen] = useState<AccountProvider>('smtp');
   const provider = account?.provider ?? chosen;
   const words = PROVIDERS[provider];
@@ -107,11 +107,13 @@ export function AccountForm(props: AccountFormProps) {
       if (outcome === 'no-answer') {
         return {
           kind: 'bad',
-          text: "The worker does not answer. The test may still arrive. If it doesn't, look in notify-worker's log.",
+          text: `The worker does not answer. The test may still arrive. If it doesn't, ${
+            me.owner ? "look in notify-worker's log" : "tell notify's team"
+          }.`,
         };
       }
       if (outcome.code !== null) return { kind: 'bad', text: failureMeaning(outcome.code) };
-      const mail = `The test email was sent to ${myAddress ?? 'your address'} at ${time(at)}.`;
+      const mail = `The test email was sent to ${me.email ?? 'your address'} at ${time(at)}.`;
       return { kind: 'good', text: provider === 'smtp' ? mail : 'Expo accepts the token.' };
     });
 
@@ -132,7 +134,7 @@ export function AccountForm(props: AccountFormProps) {
   };
 
   const isOther = (mine: typeof doing) => doing !== null && doing !== mine;
-  const noTest = account && whyNoTest(account, isChanged, myAddress);
+  const noTest = account && whyNoTest(account, isChanged, me.email);
   const trouble = account && worker !== 'never seen' ? accountTrouble(account) : null;
   const title = account?.name ?? 'Add an account';
 
@@ -226,7 +228,7 @@ export function AccountForm(props: AccountFormProps) {
   );
 }
 
-function whyNoTest({ provider, state }: AccountView, isChanged: boolean, myAddress: string | null | undefined) {
+function whyNoTest({ provider, state }: AccountView, isChanged: boolean, myAddress: string | null) {
   if (isChanged) return 'Save first: a test uses what is saved.';
   if (state === 'unreadable') return "There is no test while the saved secret can't be opened.";
   if (provider === 'smtp' && myAddress === null) {

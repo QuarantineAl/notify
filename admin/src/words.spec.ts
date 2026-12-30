@@ -81,7 +81,7 @@ describe('what is broken', () => {
     ['unreadable settings', account({ state: 'unreadable', smtp: null }), 'Enter everything again'],
     ['an unreadable token', account({ ...expo, state: 'unreadable' }), 'Enter a new token'],
   ])('offers what helps against %s', (_what, broken, action) => {
-    expect(troublesOf(view(minutesAgo(1), [bistro([account(), broken])]))).toEqual([
+    expect(troublesOf(view(minutesAgo(1), [bistro([account(), broken])]), true)).toEqual([
       expect.objectContaining({
         repair: { action, customerId: 'customer-1', accountId: 'account-1', whose: `${broken.name} of Bistro Group` },
       }),
@@ -97,19 +97,30 @@ describe('what is broken', () => {
       bell: { state: 'failing', failure } as const,
       accounts: { push: null, email: null },
     };
-    expect(troublesOf(view(minutesAgo(1), [{ ...bistro([]), apps: [app] }]))).toMatchObject([
+    expect(troublesOf(view(minutesAgo(1), [{ ...bistro([]), apps: [app] }]), true)).toMatchObject([
       { title: 'The bell of menuqr is failing for Bistro Group', repair: null },
     ]);
   });
 
   it('is only the worker when that is gone: the rest is old', () => {
-    expect(troublesOf(view(minutesAgo(12), [bistro([failing('mail-refused')])]))).toMatchObject([
+    expect(troublesOf(view(minutesAgo(12), [bistro([failing('mail-refused')])]), true)).toMatchObject([
       { title: 'The worker does not answer', repair: null },
     ]);
   });
 
+  it('sends nobody but our own people to the log', () => {
+    expect(troublesOf(view(minutesAgo(12)), false)[0]!.text).toBe(
+      "It was last seen 12 min ago. Nothing is sent until notify-worker runs again. Only notify's team can repair that.",
+    );
+  });
+
   it('is nothing before a worker ever ran', () => {
-    expect(troublesOf(view(null, [bistro([failing('mail-refused')])]))).toEqual([]);
+    expect(troublesOf(view(null, [bistro([failing('mail-refused')])]), true)).toEqual([]);
+  });
+
+  it('is nothing of a customer that is being removed', () => {
+    const removing = { ...bistro([failing('mail-refused')]), removing: true };
+    expect(troublesOf(view(minutesAgo(1), [removing]), true)).toEqual([]);
   });
 });
 
@@ -165,6 +176,10 @@ describe('the history', () => {
         fields: ['host', 'user', 'accessToken'],
       },
     ],
+    ['Gave Bistro access', { action: 'added', object: 'person' }],
+    ['Changed what Bistro can do', { action: 'changed', object: 'person', fields: ['role'] }],
+    ['Took access from Bistro', { action: 'removed', object: 'person' }],
+    ['Removed the customer Bistro', { action: 'removed', object: 'customer' }],
     ['Refused PATCH /customers/:id', { action: 'refused', object: 'request', subject: 'PATCH /customers/:id' }],
     // One from a later version, or from before the customers.
     ['exported key', { action: 'exported', object: 'key', subject: null }],

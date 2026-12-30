@@ -232,7 +232,7 @@ export const putAccountSchema = z.discriminatedUnion('provider', [
 export type PutAccount = z.infer<typeof putAccountSchema>;
 
 // A person's id at Zitadel.
-export const userIdSchema = z.string().regex(/^[0-9]{1,30}$/, 'The id of a person (digits)');
+export const userIdSchema = z.string().regex(/^[0-9]{1,30}$/, 'An id has only digits');
 
 // POST /admin/api/customers/<id>/people.
 export const postPersonSchema = z.object({ id: userIdSchema, role: memberRoleSchema }).strict();

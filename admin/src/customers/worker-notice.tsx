@@ -4,7 +4,7 @@ import { Notice } from '../components/notice.js';
 import { workerGone, workerOf } from '../words.js';
 
 // The worker sends everything. Without one, no state on the page is current.
-export function WorkerNotice({ view }: { view: Customers }) {
+export function WorkerNotice({ view, forTeam }: { view: Customers; forTeam: boolean }) {
   switch (workerOf(view)) {
     case 'seen':
       return null;
@@ -15,7 +15,7 @@ export function WorkerNotice({ view }: { view: Customers }) {
         </Notice>
       );
     case 'gone': {
-      const { title, text } = workerGone(view);
+      const { title, text } = workerGone(view, forTeam);
       return (
         <Alert title={title}>
           <p>{text}</p>

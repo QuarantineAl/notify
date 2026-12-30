@@ -14,12 +14,14 @@ interface AppFormProps {
   customer: CustomerView;
   // Null: a new one.
   app: AppView | null;
+  // Only the owner says who sends as this app.
+  ownsAll: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
   reload: () => Promise<void>;
   onDone: (said: string) => void;
 }
 
-export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps) {
+export function AppForm({ customer, app, ownsAll, heading, reload, onDone }: AppFormProps) {
   // Only what was typed or chosen here, and only that is sent.
   const [name, setName] = useState('');
   const [publisherId, setPublisherId] = useState<string>();
@@ -33,7 +35,7 @@ export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps
 
   const check = (): FieldErrors => ({
     ...(!app && !name.trim() && { app: "Enter the app's name." }),
-    ...(!machineUser.trim() && { publisherId: "Enter the machine user's id." }),
+    ...(ownsAll && !machineUser.trim() && { publisherId: "Enter the machine user's id." }),
   });
 
   const save = async () => {
@@ -83,26 +85,28 @@ export function AppForm({ customer, app, heading, reload, onDone }: AppFormProps
             </Field>
           </>
         )}
-        <Field
-          label="Machine user"
-          error={form.errors.publisherId}
-          hint={
-            <>
-              The id of the login that the app sends with. <code>quarantine machine list --json</code> shows it.
-            </>
-          }
-        >
-          {(control) => (
-            <input
-              {...control}
-              name="publisherId"
-              autoComplete="off"
-              inputMode="numeric"
-              value={machineUser}
-              onChange={(event) => setPublisherId(event.target.value)}
-            />
-          )}
-        </Field>
+        {ownsAll && (
+          <Field
+            label="Machine user"
+            error={form.errors.publisherId}
+            hint={
+              <>
+                The id of the login that the app sends with. <code>quarantine machine list --json</code> shows it.
+              </>
+            }
+          >
+            {(control) => (
+              <input
+                {...control}
+                name="publisherId"
+                autoComplete="off"
+                inputMode="numeric"
+                value={machineUser}
+                onChange={(event) => setPublisherId(event.target.value)}
+              />
+            )}
+          </Field>
+        )}
         {app && (
           <div className="pair">
             {CHANNELS.map((channel) => {

@@ -4,6 +4,8 @@ import type {
   AccountView,
   CustomerView,
   HistoryEntry,
+  MemberRole,
+  PersonView,
 } from '../../service/src/admin/admin.contract.js';
 import { failureMeaning } from '../../service/src/common/failures.js';
 import type { Customers } from './api.js';
@@ -35,45 +37,50 @@ export interface Trouble {
   repair: { customerId: string; accountId: string; action: string; whose: string } | null;
 }
 
-// Nothing before the first worker reported: until then nobody knows.
-export function troublesOf(view: Customers): Trouble[] {
+// Nothing before the first worker reported: until then nobody knows. And
+// nothing of a customer that is being removed: nobody can repair it any more.
+export function troublesOf(view: Customers, forTeam: boolean): Trouble[] {
   switch (workerOf(view)) {
     case 'never seen':
       return [];
     case 'gone':
-      return [workerGone(view)];
+      return [workerGone(view, forTeam)];
     case 'seen':
-      return view.customers.flatMap((customer) => [
-        ...customer.apps.flatMap(({ app, bell }) =>
-          bell.failure
-            ? [
-                {
-                  title: `The bell of ${app} is failing for ${customer.name}`,
-                  text: failureText(bell.failure),
-                  repair: null,
-                },
-              ]
-            : [],
-        ),
-        ...customer.accounts.filter(isBroken).map((account) => ({
-          title: `${account.name} ${account.state === 'failing' ? 'is failing' : "can't send"} for ${customer.name}`,
-          text: `${accountTrouble(account)} ${capital(useOf(account))}.`,
-          repair: {
-            customerId: customer.id,
-            accountId: account.id,
-            action: repairOf(account),
-            whose: `${account.name} of ${customer.name}`,
-          },
-        })),
-      ]);
+      return view.customers
+        .filter(({ removing }) => !removing)
+        .flatMap((customer) => [
+          ...customer.apps.flatMap(({ app, bell }) =>
+            bell.failure
+              ? [
+                  {
+                    title: `The bell of ${app} is failing for ${customer.name}`,
+                    text: failureText(bell.failure),
+                    repair: null,
+                  },
+                ]
+              : [],
+          ),
+          ...customer.accounts.filter(isBroken).map((account) => ({
+            title: `${account.name} ${account.state === 'failing' ? 'is failing' : "can't send"} for ${customer.name}`,
+            text: `${accountTrouble(account)} ${capital(useOf(account))}.`,
+            repair: {
+              customerId: customer.id,
+              accountId: account.id,
+              action: repairOf(account),
+              whose: `${account.name} of ${customer.name}`,
+            },
+          })),
+        ]);
   }
 }
 
-export function workerGone({ workerSeenAt, answeredAt }: Customers): Trouble {
+// `forTeam`: only notify's own people can look in its log.
+export function workerGone({ workerSeenAt, answeredAt }: Customers, forTeam: boolean): Trouble {
   const seen = workerSeenAt ? `It was last seen ${ago(workerSeenAt, answeredAt)}. ` : '';
+  const what = 'Nothing is sent until notify-worker runs again.';
   return {
     title: 'The worker does not answer',
-    text: `${seen}Nothing is sent until notify-worker runs again. Look in its log.`,
+    text: `${seen}${what} ${forTeam ? 'Look in its log.' : "Only notify's team can repair that."}`,
     repair: null,
   };
 }
@@ -126,6 +133,28 @@ export function accountDetail(account: AccountView, worker: Worker): string {
   return [what, how].filter(Boolean).join(' ');
 }
 
+// ---- People ----
+
+export const ROLES: Record<MemberRole, { name: string; about: string }> = {
+  manager: {
+    name: 'Can change settings',
+    about: 'Adds, tests and changes accounts, chooses which app sends with which, and looks after the people.',
+  },
+  viewer: { name: 'Can only look', about: 'Sees the same page without its buttons, and not how an account logs in.' },
+};
+
+// Their address, or their id as long as it isn't known.
+export const personName = ({ email, id }: PersonView): string => email ?? id;
+
+// Why there is no address, or null.
+export function whyNoAddress({ email, seenAt }: PersonView): string | null {
+  if (email) return null;
+  return seenAt ? 'No confirmed address' : 'Not signed in yet';
+}
+
+// For the last one who can change settings, when that is the reader.
+export const LAST_ONE = 'Nobody else can. Let someone else do it too before you change or remove this.';
+
 // ---- The history ----
 
 const FIELDS: Record<string, string> = {
@@ -146,6 +175,7 @@ export function historyText({ action, object, subject, fields }: HistoryEntry): 
     case 'added account':
       return `Added ${what}`;
     case 'removed account':
+    case 'removed customer':
       return `Removed ${what}`;
     case 'tested account':
       return `Tested ${what}`;
@@ -162,6 +192,12 @@ export function historyText({ action, object, subject, fields }: HistoryEntry): 
     case 'changed account':
       if (fields.join() === 'name') return `Renamed an account to ${subject}`;
       return `Changed the ${inWords(fields.map((field) => FIELDS[field] ?? field))} of ${what}`;
+    case 'added person':
+      return `Gave ${subject} access`;
+    case 'changed person':
+      return `Changed what ${subject} can do`;
+    case 'removed person':
+      return `Took access from ${subject}`;
     case 'refused request':
       return `Refused ${subject}`;
     default:

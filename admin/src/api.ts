@@ -5,9 +5,12 @@ import type {
   MeView,
   PatchApp,
   PatchCustomer,
+  PatchPerson,
   PostAccount,
   PostApp,
   PostCustomer,
+  PostPerson,
+  PostRemoval,
   PutAccount,
   TestAsked,
   TestView,
@@ -26,7 +29,7 @@ const TEST_LIMIT_MS = 60_000;
 
 export type FieldErrors = Record<string, string>;
 
-type Kind = 'login-ended' | 'role-needed' | 'refused' | 'too-slow' | 'failed';
+type Kind = 'login-ended' | 'role-needed' | 'not-allowed' | 'not-found' | 'refused' | 'too-slow' | 'failed';
 
 // Everything that can go wrong with a request. The message is for the reader.
 export class ApiError extends Error {
@@ -48,6 +51,11 @@ export const access = createValue<'ok' | 'login-ended' | 'login-end-read' | 'rol
 
 export const loginHasEnded = (): boolean => access.get() === 'login-ended' || access.get() === 'login-end-read';
 
+// Counts the times that something made it doubtful that this login may still
+// do what `me` said: then me.ts asks again.
+export const rightsInDoubt = createValue(0);
+export const doubtRights = (): void => rightsInDoubt.set(rightsInDoubt.get() + 1);
+
 export const LOGIN_ENDED = 'Your login has ended.';
 
 export type Customers = CustomersView & {
@@ -59,7 +67,8 @@ export type Customers = CustomersView & {
 export type TestOutcome = { code: string | null } | 'no-answer';
 
 export const api = {
-  me: (signal?: AbortSignal, timeoutMs?: number) => read<MeView>('me', signal, timeoutMs),
+  me: async (signal?: AbortSignal, options: Pick<Options, 'timeoutMs' | 'inBackground'> = {}) =>
+    (await request('GET', 'me', { signal, ...options })).body as MeView,
   // Of one customer or of all, after the page whose `next` is `before`.
   history: ({ customer, before }: { customer?: string; before?: number }, signal?: AbortSignal) => {
     const query = [customer && `customer=${customer}`, before && `before=${before}`].filter(Boolean).join('&');
@@ -73,6 +82,10 @@ export const api = {
 
   addCustomer: (body: PostCustomer) => add('customers', body),
   changeCustomer: (id: string, body: PatchCustomer) => request('PATCH', `customers/${id}`, { body }),
+  removeCustomer: (id: string, name: string) => {
+    const body: PostRemoval = { name };
+    return request('POST', `customers/${id}/removal`, { body });
+  },
   addApp: (customerId: string, body: PostApp) => request('POST', `customers/${customerId}/apps`, { body }),
   changeApp: (customerId: string, app: string, body: PatchApp) =>
     request('PATCH', `customers/${customerId}/apps/${app}`, { body }),
@@ -80,6 +93,10 @@ export const api = {
   changeAccount: (customerId: string, id: string, body: PutAccount) =>
     request('PUT', `customers/${customerId}/accounts/${id}`, { body }),
   removeAccount: (customerId: string, id: string) => request('DELETE', `customers/${customerId}/accounts/${id}`),
+  addPerson: (customerId: string, body: PostPerson) => request('POST', `customers/${customerId}/people`, { body }),
+  changePerson: (customerId: string, id: string, body: PatchPerson) =>
+    request('PATCH', `customers/${customerId}/people/${id}`, { body }),
+  removePerson: (customerId: string, id: string) => request('DELETE', `customers/${customerId}/people/${id}`),
 
   // The worker does the test, so its answer is fetched until it is there.
   async test(
@@ -152,14 +169,21 @@ async function request(
       ? new ApiError('too-slow', 'notify took too long to answer. Try again.')
       : new ApiError('failed', "notify can't be reached. Check your connection and try again.");
   }
-  if (response.ok && (isJson || response.status === 204)) {
-    if (loginHasEnded()) access.set('ok');
+  // Some changes are answered without a body. The login proxy never uses these.
+  if (response.ok && (isJson || response.status === 202 || response.status === 204)) {
+    if (loginHasEnded()) {
+      access.set('ok');
+      // It may be somebody else's.
+      if (path !== 'me') doubtRights();
+    }
     return { body: answer, date: new Date(response.headers.get('date') ?? Date.now()) };
   }
   const problem = problemOf(method, response, isJson ? answer : null);
   if (problem.kind === 'role-needed') access.set('role-needed');
   // Not again in the background once it was read.
   if (problem.kind === 'login-ended' && !(inBackground && loginHasEnded())) access.set('login-ended');
+  // `me` is the newest answer there is, so it doesn't lead to another one.
+  if (path !== 'me' && ['role-needed', 'not-allowed', 'not-found'].includes(problem.kind)) doubtRights();
   throw problem;
 }
 
@@ -169,7 +193,7 @@ function problemOf(method: string, { type, status }: Response, answer: unknown):
   if (status >= 500) {
     return new ApiError(
       'failed',
-      "notify could not answer. Try again. If it stays like this, look in notify-admin's log.",
+      "notify could not answer. Try again. If it stays like this, tell notify's team: notify-admin's log says why.",
     );
   }
   if (type === 'opaqueredirect' || status === 401 || answer === null) {
@@ -185,6 +209,7 @@ function problemOf(method: string, { type, status }: Response, answer: unknown):
     errors?: { path: string; message: string }[];
   };
   if (code === 'role-needed') return new ApiError('role-needed', message);
+  if (code === 'not-allowed' || code === 'not-found') return new ApiError(code, message);
   return new ApiError('refused', message, Object.fromEntries(errors.map((error) => [error.path, error.message])));
 }
 

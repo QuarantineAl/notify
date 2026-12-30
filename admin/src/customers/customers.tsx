@@ -1,5 +1,5 @@
 import { type ReactNode, useRef, useState } from 'react';
-import type { AccountChannel, CustomerView } from '../../../service/src/admin/admin.contract.js';
+import type { AccountChannel, CustomerView, MeView } from '../../../service/src/admin/admin.contract.js';
 import { type Place, formOf, goTo, pathOf } from '../address.js';
 import { api, type Customers as View } from '../api.js';
 import { Alert } from '../components/alert.js';
@@ -9,6 +9,8 @@ import { Link } from '../components/link.js';
 import { PageTitle } from '../components/page-title.js';
 import { State } from '../components/state.js';
 import { Table } from '../components/table.js';
+import { askForCustomers } from '../me.js';
+import { rightsOf } from '../rights.js';
 import { type Answer, useAnswer } from '../use-answer.js';
 import { CHANNEL_NAMES, CHANNELS, channelState, troublesOf, when, type Worker, workerOf } from '../words.js';
 import { Customer } from './customer.js';
@@ -16,31 +18,40 @@ import { NameForm } from './name-form.js';
 import { WorkerNotice } from './worker-notice.js';
 
 const REFRESH_MS = 30_000;
+// A removal is mostly done in seconds, and whoever asked for it is waiting.
+const REMOVING_MS = 5_000;
+const pauseAfter = (view: View | null) => (view?.customers.some(({ removing }) => removing) ? REMOVING_MS : REFRESH_MS);
 
 interface CustomersProps {
+  me: MeView;
   place: Place;
-  // The confirmed one in the login, where a test goes. Null: it has none.
-  // Undefined: not known yet.
-  myAddress: string | null | undefined;
 }
 
-// The list, or the customer that the address names.
-export function Customers({ place, myAddress }: CustomersProps) {
-  const answer = useAnswer(api.customers, REFRESH_MS);
+// The list, or one customer: the one in the address, or the only one of a
+// customer's own people.
+export function Customers({ me, place }: CustomersProps) {
+  const answer = useAnswer(askForCustomers, pauseAfter);
   const { data } = answer;
-  if (!place.customerId) return <CustomerList answer={answer} />;
-  const customer = data?.customers.find(({ id }) => id === place.customerId);
-  if (!data || !customer) return <NoCustomer answer={answer} />;
-  return (
-    <Customer key={customer.id} customer={customer} view={data} answer={answer} place={place} myAddress={myAddress} />
-  );
+  const only = me.customers.length === 1 ? me.customers[0]! : null;
+  const customerId = place.customerId ?? only?.id;
+  const customer = data?.customers.find(({ id }) => id === customerId);
+  // As it was last seen, to say what became of it.
+  const [last, setLast] = useState(customer);
+  if (customer && customer !== last) setLast(customer);
+
+  if (!customerId) return <CustomerList me={me} answer={answer} />;
+  if (!data || !customer) {
+    return <NoCustomer me={me} id={customerId} answer={answer} last={last?.id === customerId ? last : undefined} />;
+  }
+  return <Customer key={customer.id} me={me} customer={customer} view={data} answer={answer} place={place} />;
 }
 
-function CustomerList({ answer }: { answer: Answer<View> }) {
+function CustomerList({ me, answer }: { me: MeView; answer: Answer<View> }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [adding, setAdding] = useState(false);
   const { data, reload } = answer;
-  const troubles = data ? troublesOf(data) : [];
+  const troubles = data ? troublesOf(data, me.owner) : [];
+  const mayRepair = (id: string) => data!.customers.some((one) => one.id === id && rightsOf(me, one).manage);
 
   const add = async (name: string) => {
     const { id } = await api.addCustomer({ name });
@@ -54,7 +65,7 @@ function CustomerList({ answer }: { answer: Answer<View> }) {
         <PageTitle page="Customers" ref={heading}>
           Customers
         </PageTitle>
-        {data && (
+        {data && me.owner && (
           <Button look="main" onClick={() => setAdding(true)}>
             Add a customer
           </Button>
@@ -66,12 +77,12 @@ function CustomerList({ answer }: { answer: Answer<View> }) {
         {troubles.map(({ title }) => title).join('. ')}
       </p>
       {data && workerOf(data) !== 'seen' ? (
-        <WorkerNotice view={data} />
+        <WorkerNotice view={data} forTeam={me.owner} />
       ) : (
         troubles.map(({ title, text, repair }) => (
           <Alert key={repair?.accountId ?? title} title={title}>
             <p>{text}</p>
-            {repair && (
+            {repair && mayRepair(repair.customerId) && (
               <Link className="button main" href={formOf(repair.customerId, `account/${repair.accountId}`)}>
                 <span>
                   {repair.action} <span className="unseen">for {repair.whose}</span>
@@ -110,7 +121,10 @@ function CustomerTable({ view }: { view: View }) {
             <Link className="crumb" href={pathOf(customer.id)}>
               {customer.name}
             </Link>
-            {customer.pausedAt && <span className="small block">Paused since {when(customer.pausedAt)}</span>}
+            {customer.removing && <span className="small block">Being removed</span>}
+            {!customer.removing && customer.pausedAt && (
+              <span className="small block">Paused since {when(customer.pausedAt)}</span>
+            )}
           </>,
           customer.apps.length ? (
             customer.apps.map(({ app }) => app).join(', ')
@@ -125,23 +139,51 @@ function CustomerTable({ view }: { view: View }) {
 }
 
 function channelCell(customer: CustomerView, channel: AccountChannel, worker: Worker): ReactNode {
+  if (customer.removing) return <span className="mute">Off</span>;
   const state = channelState(customer, channel);
   return state ? <State state={state} worker={worker} /> : <span className="mute">Not set up</span>;
 }
 
+interface NoCustomerProps {
+  me: MeView;
+  id: string;
+  answer: Answer<View>;
+  // What was shown until now.
+  last: CustomerView | undefined;
+}
+
 // Until the answer is there, or when the address names nobody.
-function NoCustomer({ answer }: { answer: Answer<View> }) {
+function NoCustomer({ me, id, answer, last }: NoCustomerProps) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const isKnown = answer.data !== null && !answer.problem;
+  // Theirs, as far as is known. If the answer doesn't have it, `me` is being
+  // asked again.
+  const theirs = me.customers.find((one) => one.id === id)?.name;
+  const isGone = answer.data !== null && !answer.problem && !theirs;
+  const wasRemoved = isGone && last?.removing;
+  const title = wasRemoved
+    ? `${last!.name} was removed`
+    : isGone
+      ? 'There is no such customer'
+      : (theirs ?? 'Customer');
   return (
     <>
-      <Link className="crumb" href="/">
-        All customers
-      </Link>
-      <PageTitle page="Customer" ref={heading}>
-        {isKnown ? 'There is no such customer' : 'Customer'}
+      {me.customers.length !== 1 && (
+        <Link className="crumb" href="/">
+          All customers
+        </Link>
+      )}
+      {/* Another heading once it is known, so that it gets the focus. */}
+      <PageTitle key={title} page={theirs ?? 'Customer'} ref={heading}>
+        {title}
       </PageTitle>
-      {isKnown ? <p>The address may be incomplete.</p> : <AnswerProblem answer={answer} title={heading} />}
+      {wasRemoved && <p>Everything it had here is deleted.</p>}
+      {isGone && !wasRemoved && (
+        <p>
+          The address may be incomplete, or{' '}
+          {me.owner ? 'the customer was removed.' : "you are no longer on this customer's list."}
+        </p>
+      )}
+      {!isGone && <AnswerProblem answer={answer.problem ? answer : { ...answer, data: null }} title={heading} />}
     </>
   );
 }

@@ -3,7 +3,8 @@ import { createValue } from './value.js';
 // Which page is open, in the browser's address and its history. After the #
 // is which of a customer's forms is open, so that the back button closes it.
 export type Path = '/' | '/history' | `/customers/${string}`;
-export type Form = 'new-app' | 'new-account' | `app/${string}` | `account/${string}`;
+export type Form =
+  'new-app' | 'new-account' | 'new-person' | `app/${string}` | `account/${string}` | `person/${string}`;
 export type Address = Path | `/customers/${string}#${Form}`;
 
 export interface Place {

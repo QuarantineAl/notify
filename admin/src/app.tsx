@@ -1,25 +1,38 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
+import type { MeView } from '../../service/src/admin/admin.contract.js';
 import { address, type Address } from './address.js';
-import { access, api } from './api.js';
+import { access } from './api.js';
+import { AnswerProblem } from './components/answer-problem.js';
 import { Button } from './components/button.js';
+import { Copy } from './components/copy.js';
 import { Dialog } from './components/dialog.js';
 import { Icon, type IconName } from './components/icon.js';
 import { Link } from './components/link.js';
 import { PageTitle } from './components/page-title.js';
 import { Customers } from './customers/customers.js';
 import { HistoryPage } from './history/history.js';
+import { me, useMe } from './me.js';
+import { rightsKey } from './rights.js';
+import type { Answer } from './use-answer.js';
 import { useValue } from './value.js';
 
-const PAGES: { href: '/' | '/history'; name: string; icon: IconName }[] = [
-  { href: '/', name: 'Customers', icon: 'customers' },
-  { href: '/history', name: 'History', icon: 'history' },
-];
+interface PageLink {
+  href: '/' | '/history';
+  name: string;
+  icon: IconName;
+}
+const HISTORY: PageLink = { href: '/history', name: 'History', icon: 'history' };
+const OWNER_PAGES: PageLink[] = [{ href: '/', name: 'Customers', icon: 'customers' }, HISTORY];
+const MEMBER_PAGES: PageLink[] = [{ href: '/', name: 'Settings', icon: 'settings' }, HISTORY];
 
 export function App() {
   const place = useValue(address);
   const state = useValue(access);
-  const myAddress = useMyAddress();
-  const mayEnter = state !== 'role-needed';
+  const known = useValue(me);
+  const answer = useMe();
+  const mine = state === 'role-needed' ? null : known;
+  const isOnList = mine !== null && (mine.owner || mine.customers.length > 0);
+  const top = mine && topOf(mine, place.customerId);
 
   return (
     <>
@@ -32,9 +45,9 @@ export function App() {
             </svg>
             notify
           </span>
-          {mayEnter && (
+          {isOnList && (
             <nav aria-label="Pages">
-              {PAGES.map(({ href, name, icon }) => (
+              {(mine.owner ? OWNER_PAGES : MEMBER_PAGES).map(({ href, name, icon }) => (
                 <Link key={href} href={href} aria-current={currentOf(href, place.path)}>
                   <Icon name={icon} />
                   {name}
@@ -43,16 +56,22 @@ export function App() {
             </nav>
           )}
           <span className="me">
-            {myAddress && <span className="address small">{myAddress}</span>}
+            {top && <span className="address small">{top}</span>}
             {/* The login proxy's address, not a page of ours. */}
             <a href="/oauth2/sign_out">Sign out</a>
           </span>
         </div>
       </header>
       <main>
-        {!mayEnter && <RoleNeeded />}
-        {mayEnter && place.path === '/history' && <HistoryPage />}
-        {mayEnter && place.path !== '/history' && <Customers place={place} myAddress={myAddress} />}
+        {state === 'role-needed' && <RoleNeeded />}
+        {state !== 'role-needed' && !mine && <NotKnownYet answer={answer} />}
+        {mine && !isOnList && <OnNoList id={mine.id} />}
+        {isOnList &&
+          (place.path === '/history' ? (
+            <HistoryPage key={rightsKey(mine)} me={mine} />
+          ) : (
+            <Customers key={rightsKey(mine)} me={mine} place={place} />
+          ))}
       </main>
       {state === 'login-ended' && <LoginEnded from={place.path} />}
     </>
@@ -65,21 +84,28 @@ function currentOf(href: Address, open: Address): 'page' | 'true' | undefined {
   return href === '/' && open !== '/history' ? 'true' : undefined;
 }
 
-// Null when the login has none. Undefined as long as nobody knows.
-function useMyAddress(): string | null | undefined {
-  const [mine, setMine] = useState<string | null>();
-  useEffect(() => {
-    const left = new AbortController();
-    api.me(left.signal).then(
-      ({ email }) => setMine(email),
-      // `access` says it when the login is the reason.
-      () => {},
-    );
-    return () => left.abort();
-  }, []);
-  return mine;
+// Who is signed in, and for which customer: the only one, or the open one.
+function topOf({ email, customers }: MeView, openId: string | null): string {
+  const customer = customers.length === 1 ? customers[0] : customers.find(({ id }) => id === openId);
+  return [customer?.name, email].filter(Boolean).join(', ');
 }
 
+// Until it is known who is signed in, there is no page to show.
+function NotKnownYet({ answer }: { answer: Answer<MeView> }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <>
+      {answer.problem && (
+        <PageTitle page="Not loaded" ref={heading}>
+          This page could not be loaded
+        </PageTitle>
+      )}
+      <AnswerProblem answer={answer} title={heading} />
+    </>
+  );
+}
+
+// The answer to a login without a role has no id, so there is none to show.
 function RoleNeeded() {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
@@ -87,10 +113,26 @@ function RoleNeeded() {
       <PageTitle page="No access" ref={heading}>
         You may not open this page
       </PageTitle>
+      <p>Your login works, but you have no access here yet. Ask whoever gave you this address.</p>
+      <p>Once you have access, sign out and in again.</p>
+    </div>
+  );
+}
+
+// Also for someone who was taken off the last one.
+function OnNoList({ id }: { id: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  return (
+    <div className="headline">
+      <PageTitle page="No access" ref={heading}>
+        You are not on any customer's list yet
+      </PageTitle>
       <p>
-        Your login works, but it lacks the role <code>notify:admin</code>. Whoever manages the logins can give it to
-        you. Then sign out and in again.
+        Your login works. Send this id to whoever gave you this address, so that they can add you. The page opens by
+        itself then.
       </p>
+      <Copy text={id} />
+      <p className="small">If you saw settings here before, you were taken off the list.</p>
     </div>
   );
 }
