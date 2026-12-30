@@ -91,9 +91,10 @@ describe('prune', () => {
   it('keeps the admin history 365 days and the counts 13 months', async () => {
     const entry = (requestId: string, days: number) => ({
       adminId: 'admin-1',
+      byTeam: true,
       action: 'saved',
       object: 'email',
-      result: 'ok',
+      result: 'ok' as const,
       requestId,
       at: sql`now() - make_interval(days => ${days})`,
     });

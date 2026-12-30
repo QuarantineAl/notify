@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo, createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, RequestMethod, type Type } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
+import { MetadataScanner, ModulesContainer, Reflector } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
 import pg from 'pg';
@@ -11,6 +13,8 @@ import type { AccountChannel, PostAccount } from '../../src/admin/admin.contract
 import type { By } from '../../src/admin-log/admin-log.service.js';
 import { createApp } from '../../src/app.setup.js';
 import { AppsService } from '../../src/apps/apps.service.js';
+import { ACCESS, type Access } from '../../src/auth/access.js';
+import { type CustomerId, Scope } from '../../src/auth/scope.js';
 import type { Config, Role } from '../../src/config.js';
 import { CustomersService } from '../../src/customers/customers.service.js';
 import type { Database } from '../../src/db/database.js';
@@ -474,18 +478,21 @@ export async function startService(
 // The login of every mail account here.
 export const MAIL_LOGIN = { user: 'mailer', password: 'fake-mail-password' };
 
-const OWNER: By = { admin: { id: 'owner', email: 'owner@example.test' }, requestId: 'setup' };
+const OWNER: By = { admin: { id: 'owner', email: 'owner@example.test', isOwner: true }, requestId: 'setup' };
 
 // A customer's accounts, one for each channel, that all its apps use. Not
 // over HTTP: the page takes only real mail ports, and the fake one has any.
 export async function accountsOf({ app }: Pick<Harness, 'app'>, customer = 'Test') {
   const accounts = app.get(AccountsService);
   const customersService = app.get(CustomersService);
-  const { id: customerId } = (await customersService.list()).find(({ name }) => name === customer)!;
+  const { id } = (await customersService.list(Scope.everything)).find(({ name }) => name === customer)!;
+  const customerId = id as CustomerId;
   const find = async (channel: AccountChannel) =>
-    (await accounts.list()).find((account) => account.customerId === customerId && account.channel === channel);
+    (await accounts.list(Scope.everything)).find(
+      (account) => account.customerId === customerId && account.channel === channel,
+    );
   const use = async (channel: AccountChannel, accountId: string | null) => {
-    const apps = (await app.get(AppsService).list()).filter((one) => one.customerId === customerId);
+    const apps = (await app.get(AppsService).list(Scope.everything)).filter((one) => one.customerId === customerId);
     for (const one of apps)
       await accounts.changeApp(OWNER, customerId, one.app, { accounts: { [channel]: accountId } });
   };
@@ -522,6 +529,27 @@ export function adminRoutes({ app }: Harness): string[] {
         : [],
     )
     .sort() as string[];
+}
+
+// Every route with this @Allow, wherever it is, written like adminRoutes. From
+// the controllers, since the router doesn't know who may call a route.
+export function routesAllowing({ app }: Harness, access: Access): string[] {
+  const reflector = new Reflector();
+  const controllers = [...app.get(ModulesContainer).values()].flatMap((module) =>
+    [...module.controllers.values()].map(({ metatype }) => metatype as Type),
+  );
+  return controllers
+    .flatMap((controller) =>
+      new MetadataScanner().getAllMethodNames(controller.prototype).flatMap((name) => {
+        const handler = controller.prototype[name];
+        const method = Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod | undefined;
+        if (method === undefined || reflector.getAllAndOverride(ACCESS, [handler, controller]) !== access) return [];
+        const parts = [controller, handler].map((target) => Reflect.getMetadata(PATH_METADATA, target) as string);
+        const path = parts.flatMap((part) => part.split('/')).filter(Boolean);
+        return [`${RequestMethod[method]} /${path.join('/')}`];
+      }),
+    )
+    .sort();
 }
 
 // JSON over HTTP, with the machine user or the person's token.

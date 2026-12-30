@@ -1,15 +1,23 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
+import { createRemoteJWKSet, errors, type JWTPayload, jwtVerify } from 'jose';
 import { errorText } from '../common/error-text.js';
 import type { Config, OidcConfig } from '../config.js';
 import { CONFIG } from '../db/db.module.js';
+import { MembersService } from '../members/members.service.js';
 import type { Admin } from './access.js';
-import { ADMIN_ROLE, hasRole } from './roles.js';
+import { ADMIN_ROLE, hasRole, MEMBER_ROLE } from './roles.js';
+import { Scope } from './scope.js';
 
 const TIMEOUT_MS = 5_000;
 
-// Who is signed in, from the ID token the login proxy passes on, and whether
-// they may use the page. Checked on every request: other containers can reach
+export interface Login {
+  admin: Admin;
+  // Null without any role for the page.
+  scope: Scope | null;
+}
+
+// Who is signed in, from the ID token the login proxy passes on, and what
+// they may use on the page. Checked on every request: other containers can reach
 // this process without the proxy.
 @Injectable()
 export class AdminTokens {
@@ -19,15 +27,31 @@ export class AdminTokens {
   // appears. The address is ours, never one from a token.
   private readonly keys: ReturnType<typeof createRemoteJWKSet>;
 
-  constructor(@Inject(CONFIG) config: Config) {
+  constructor(
+    @Inject(CONFIG) config: Config,
+    private readonly members: MembersService,
+  ) {
     if (!config.oidc) throw new Error('The admin login needs the OIDC settings');
     this.oidc = config.oidc;
     this.keys = createRemoteJWKSet(new URL(`${this.oidc.issuer}/oauth/v2/keys`), { timeoutDuration: TIMEOUT_MS });
   }
 
   // Null for a token that isn't a valid login here, whatever is wrong with it.
-  async verify(token: string): Promise<{ admin: Admin; allowed: boolean } | null> {
-    const { issuer, clientId, projectId } = this.oidc;
+  async verify(token: string): Promise<Login | null> {
+    const claims = await this.claimsOf(token);
+    if (!claims) return null;
+    const { projectId } = this.oidc;
+    const isOwner = hasRole(claims, projectId, ADMIN_ROLE);
+    const email = claims.email_verified === true && typeof claims.email === 'string' ? claims.email : null;
+    const admin = { id: claims.sub, email, isOwner };
+    // The owner first: they stay it when they are on a customer's list too.
+    if (isOwner) return { admin, scope: Scope.everything };
+    if (!hasRole(claims, projectId, MEMBER_ROLE)) return { admin, scope: null };
+    return { admin, scope: Scope.of(await this.members.membershipsOf(admin.id)) };
+  }
+
+  private async claimsOf(token: string): Promise<(JWTPayload & { sub: string }) | null> {
+    const { issuer, clientId } = this.oidc;
     try {
       const { payload } = await jwtVerify(token, this.keys, {
         algorithms: ['RS256'],
@@ -36,12 +60,12 @@ export class AdminTokens {
         requiredClaims: ['sub', 'exp', 'iat'],
         clockTolerance: '30s',
       });
-      if (typeof payload.sub !== 'string' || payload.sub === '') return null;
+      const { sub } = payload;
+      if (typeof sub !== 'string' || sub === '') return null;
       // The audience lists every client of the project; azp is the one that
       // asked for the token.
       if (payload.azp !== undefined && payload.azp !== clientId) return null;
-      const email = payload.email_verified === true && typeof payload.email === 'string' ? payload.email : null;
-      return { admin: { id: payload.sub, email }, allowed: hasRole(payload, projectId, ADMIN_ROLE) };
+      return { ...payload, sub };
     } catch (error) {
       if (!isTokenProblem(error)) {
         this.logger.error(`Zitadel's keys could not be used: ${errorText(error)}${causeText(error)}`);

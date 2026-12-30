@@ -19,7 +19,7 @@ describe('GET /admin/api/history', () => {
     login = await service.zitadel.loginToken('admin-1', { roles: ['notify:admin'] });
     const log = service.app.get(AdminLog);
     const { db } = service.app.get<Database>(DATABASE);
-    const admin = { id: 'admin-1', email: 'owner@example.test' };
+    const admin = { id: 'admin-1', email: 'owner@example.test', isOwner: true };
     for (let i = 0; i < 21; i++) {
       await log.add(db, {
         customerId: null,
@@ -43,7 +43,7 @@ describe('GET /admin/api/history', () => {
     expect(first.body.entries).toHaveLength(20);
     expect(first.body.entries[0]).toStrictEqual({
       at: expect.any(String),
-      email: 'owner@example.test',
+      by: { team: true, email: 'owner@example.test' },
       action: 'changed',
       object: 'account',
       customer: null,
@@ -59,7 +59,7 @@ describe('GET /admin/api/history', () => {
     const database = service.app.get<Database>(DATABASE);
     const id = await seedCustomer(database, { name: 'Before', apps: [] });
     const other = await seedCustomer(database, { name: 'Other', apps: [] });
-    const admin = { id: 'admin-1', email: null };
+    const admin = { id: 'admin-1', email: null, isOwner: true };
     const paused = { admin, action: 'paused', object: 'customer', requestId: 'r' } as const;
     await service.app.get(AdminLog).add(database.db, { ...paused, customerId: id, subject: 'Before' });
     await service.app.get(AdminLog).add(database.db, { ...paused, customerId: other, subject: 'Other' });
@@ -90,6 +90,6 @@ describe('GET /admin/api/history', () => {
     const warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const response = await call(service.url, 'GET', HISTORY, { bearer: person });
     warned.mockRestore();
-    expect(response).toMatchObject({ status: 403, body: { code: 'admin-role-needed' } });
+    expect(response).toMatchObject({ status: 403, body: { code: 'role-needed' } });
   });
 });

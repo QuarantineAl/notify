@@ -64,6 +64,13 @@ describe('all answers of /admin/api', () => {
         templates: { en: texts },
       },
     });
+    const [customer] = await db.select().from(schema.customers).limit(1);
+    await db.insert(schema.members).values({
+      customerId: customer!.id,
+      userId: '271',
+      role: 'viewer',
+      email: 'SECRET-member@example.test',
+    });
     await db.insert(schema.eventTypes).values({
       app,
       type,
@@ -122,6 +129,7 @@ describe('all answers of /admin/api', () => {
         app = '',
         accountId = '',
         testId = '',
+        personId = '',
         query = '',
         body = {},
         bearer = owner,
@@ -130,7 +138,7 @@ describe('all answers of /admin/api', () => {
       }: Request = {},
     ) => {
       const [method, path] = route.split(' ') as [string, string];
-      const params: Record<string, string> = { id, app, accountId, testId };
+      const params: Record<string, string> = { id, app, accountId, testId, personId };
       const response = await fetch(
         `${service.url}${path.replace(/:(\w+)/g, (_param, name: string) => params[name]!)}${query}`,
         {
@@ -145,7 +153,10 @@ describe('all answers of /admin/api', () => {
         },
       );
       const text = await response.text();
-      answers.push(text);
+      // A customer's people are listed with their address, on purpose. Nowhere
+      // else, and never in the log.
+      const listed = route === `GET ${PATH}/customers` && response.status === 200;
+      answers.push(listed ? text.replaceAll('SECRET-member@example.test', '') : text);
       return { status: response.status, body: text ? JSON.parse(text) : null };
     };
     interface Request {
@@ -153,6 +164,7 @@ describe('all answers of /admin/api', () => {
       app?: string;
       accountId?: string;
       testId?: string;
+      personId?: string;
       query?: string;
       body?: unknown;
       bearer?: string;
@@ -171,6 +183,7 @@ describe('all answers of /admin/api', () => {
     const expoAccount = { provider: 'expo', name: 'Expo', accessToken: 'SECRET-token' };
     const CUSTOMER = `${PATH}/customers/:id`;
     const ACCOUNT = `${CUSTOMER}/accounts/:accountId`;
+    const PERSON = `${CUSTOMER}/people/:personId`;
     let customer = '';
     const ids = { email: '', push: '' };
     let testId = '';
@@ -253,6 +266,28 @@ describe('all answers of /admin/api', () => {
         expect((await send(route, { ...at, body: { accounts: { email: ids.push } } })).status).toBe(422);
         expect((await send(route, { ...at, body: { accounts: { sms: 'SECRET-id' } } })).status).toBe(400);
       },
+      [`POST ${CUSTOMER}/people`]: async () => {
+        const route = `POST ${CUSTOMER}/people`;
+        const body = { id: '314', role: 'viewer' };
+        expect((await send(route, { id: customer, body })).status).toBe(204);
+        expect((await send(route, { id: customer, body })).status).toBe(422);
+        expect((await send(route, { id: customer, body: { id: 'SECRET-id', role: 'SECRET-role' } })).status).toBe(400);
+      },
+      [`PATCH ${PERSON}`]: async () => {
+        const at = { id: customer, personId: '314' };
+        expect((await send(`PATCH ${PERSON}`, { ...at, body: { role: 'manager' } })).status).toBe(204);
+        const wrong = { id: customer, personId: 'SECRET-id', body: { role: 'viewer' } };
+        expect((await send(`PATCH ${PERSON}`, wrong)).status).toBe(400);
+      },
+      [`DELETE ${PERSON}`]: async () => {
+        // The one with an address. Only here, after the history was read: it
+        // names them by it.
+        const seeded = eq(schema.members.userId, '271');
+        const [row] = await database.db.select().from(schema.members).where(seeded);
+        const at = { id: row!.customerId, personId: '271' };
+        expect((await send(`PATCH ${PERSON}`, { ...at, body: { role: 'manager' } })).status).toBe(204);
+        expect((await send(`DELETE ${PERSON}`, at)).status).toBe(204);
+      },
       [`GET ${PATH}/customers`]: async () => {
         const [added] = (await send(`GET ${PATH}/customers`)).body.customers;
         expect(added).toMatchObject({
@@ -265,10 +300,12 @@ describe('all answers of /admin/api', () => {
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.email })).status).toBe(204);
       },
       [`GET ${PATH}/me`]: async () => {
-        expect((await send(`GET ${PATH}/me`)).body).toEqual({ email: 'o@example.test' });
+        // Its own id is the one id a login may see, so not the marked one.
+        const me = { id: 'admin-2', email: 'o@example.test', owner: true, customers: [] };
+        expect((await send(`GET ${PATH}/me`, { bearer: second })).body).toEqual(me);
       },
       [`GET ${PATH}/history`]: async () => {
-        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(18);
+        expect((await send(`GET ${PATH}/history`)).body.entries).toHaveLength(20);
         expect((await send(`GET ${PATH}/history`, { query: '?before=SECRET-page' })).status).toBe(400);
       },
     };
@@ -279,7 +316,15 @@ describe('all answers of /admin/api', () => {
     for (const route of Object.keys(requests)) if (!deletes.includes(route)) await requests[route]!();
     for (const route of adminRoutes(service)) {
       // A refusal names who and which request in the log, so none marked.
-      const refused = { id: customer, app: 'new', accountId: ids.push, testId, body: mail, requestId: 'request-1' };
+      const refused = {
+        id: customer,
+        app: 'new',
+        accountId: ids.push,
+        testId,
+        personId: '314',
+        body: mail,
+        requestId: 'request-1',
+      };
       expect((await send(route, { ...refused, bearer: '' })).status).toBe(401);
       expect((await send(route, { ...refused, bearer: person })).status).toBe(403);
       if (route.startsWith('GET')) continue;

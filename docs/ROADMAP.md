@@ -117,10 +117,10 @@ people. The [design](plans/2026-12-30-customers-design.md) was approved on
 
 | Step | Repository | What | Needs |
 |---|---|---|---|
-| [ ] CU-1 | notify | Customers, their apps and accounts, and the owner's Customers page ([plan](plans/2026-12-30-customers-part-1.md)), for 0.6.0. Merged: QuarantineAl/notify#31 and #32, 2026-12-30. Built, waits for its merge: the page, QuarantineAl/notify#33 | A-1 |
-| [ ] CU-2 | platform | The new variables of the worker, the old ones gone, the guide; release | CU-1 |
-| [ ] CU-3 | platform-quarantine | 0.6.0 on dev, with [an empty database](../README.md#coming-from-050); **Owner** sets up the customer, its app and accounts | CU-2, A-3 |
-| [ ] CU-4 | notify, platform | People of a customer, as manager or viewer, who see only their own; the role `notify:member`; removing a customer. With it the check that a customer's mail server has a public address | CU-3 |
+| [x] CU-1 | notify | Customers, their apps and accounts, and the owner's Customers page ([plan](plans/2026-12-30-customers-part-1.md)). QuarantineAl/notify#31, #32 and #33, released in 0.6.0, 2026-12-30 | A-1 |
+| [x] CU-2 | platform | The new variables of the worker, the old ones gone, the guide. QuarantineAl/platform#112, released in v1.26.0, 2026-12-30 | CU-1 |
+| [x] CU-3 | platform-quarantine | 0.6.0 on dev, with [an empty database](../README.md#coming-from-050); **Owner** set up the customer, its app and accounts. QuarantineAl/platform-quarantine#263; bell and push seen on a real phone, 2026-12-30 | CU-2, A-3 |
+| [ ] CU-4 | notify, platform | ([plan](plans/2026-12-30-customers-part-2.md)) People of a customer, as manager or viewer, who see only their own; the role `notify:member`; removing a customer. With it the check that a customer's mail server has a public address | CU-3 |
 | [ ] CU-5 | notify, platform | The dashboard with filters, failed events with retry, Find a person, `/health/channels` and the Uptime Kuma check | CU-4 |
 | [ ] CU-6 | notify | SMS, and single emails to people without an account | Q-3 |
 | [ ] CU-7 | notify | Pushes without Expo, straight to Google and Apple through Firebase. Before CU-6 if an app needs it first | Q-3 |

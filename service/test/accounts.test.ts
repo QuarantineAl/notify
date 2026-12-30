@@ -123,6 +123,7 @@ describe('customers and their accounts on the admin page', () => {
           ...untested,
         },
       ],
+      people: [],
     } satisfies CustomerView);
     expect((await send('GET', `${HISTORY}?customer=${id}`)).body.entries).toHaveLength(8);
   });
@@ -188,6 +189,9 @@ describe('customers and their accounts on the admin page', () => {
       ['DELETE /:id/accounts/:accountId', `/${one}/accounts/${theirs}`],
       ['POST /:id/accounts/:accountId/tests', `/${one}/accounts/${theirs}/tests`],
       ['GET /:id/tests/:testId', `/${one}/tests/${NOBODY}`],
+      ['POST /:id/people', `/${NOBODY}/people`, { id: '404', role: 'viewer' }],
+      ['PATCH /:id/people/:personId', `/${one}/people/404`, { role: 'viewer' }],
+      ['DELETE /:id/people/:personId', `/${one}/people/404`],
     ];
     const withId = adminRoutes(service).filter((route) => route.includes(`${CUSTOMERS}/`));
     expect([...new Set(requests.map(([route]) => route.replace('/', `${CUSTOMERS}/`)))].sort()).toEqual(withId);
@@ -221,21 +225,24 @@ describe('customers and their accounts on the admin page', () => {
     }
   });
 
-  it('refuses every route without notify:admin and every change from another origin', async () => {
+  it('refuses every route without a role and every change from another origin', async () => {
     vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const person = await service.zitadel.loginToken('person-1');
     const routes = adminRoutes(service).filter((route) => route.includes(CUSTOMERS) || route.includes(HISTORY));
     expect(routes).toEqual([
       `DELETE ${CUSTOMERS}/:id/accounts/:accountId`,
+      `DELETE ${CUSTOMERS}/:id/people/:personId`,
       `GET ${CUSTOMERS}`,
       `GET ${CUSTOMERS}/:id/tests/:testId`,
       `GET ${HISTORY}`,
       `PATCH ${CUSTOMERS}/:id`,
       `PATCH ${CUSTOMERS}/:id/apps/:app`,
+      `PATCH ${CUSTOMERS}/:id/people/:personId`,
       `POST ${CUSTOMERS}`,
       `POST ${CUSTOMERS}/:id/accounts`,
       `POST ${CUSTOMERS}/:id/accounts/:accountId/tests`,
       `POST ${CUSTOMERS}/:id/apps`,
+      `POST ${CUSTOMERS}/:id/people`,
       `PUT ${CUSTOMERS}/:id/accounts/:accountId`,
     ]);
     for (const route of routes) {
@@ -244,9 +251,10 @@ describe('customers and their accounts on the admin page', () => {
         .replace(':id', one)
         .replace(':app', 'wishora')
         .replace(':accountId', NOBODY)
+        .replace(':personId', '404')
         .replace(':testId', NOBODY);
       expect((await send(method, at, {}, '')).status, route).toBe(401);
-      expect(await send(method, at, {}, person), route).toMatchObject({ body: { code: 'admin-role-needed' } });
+      expect(await send(method, at, {}, person), route).toMatchObject({ body: { code: 'role-needed' } });
       if (method === 'GET') continue;
       const foreign = await send(method, at, {}, login, 'https://evil.example.test');
       expect(foreign, route).toMatchObject({ status: 403, body: { code: 'wrong-origin' } });

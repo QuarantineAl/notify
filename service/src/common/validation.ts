@@ -5,6 +5,8 @@ import { BadRequestException, StandardSchemaValidationPipe } from '@nestjs/commo
 export function validationPipe(): StandardSchemaValidationPipe {
   return new StandardSchemaValidationPipe({
     transform: true,
+    // Our own ones too, when they name a schema (@CustomerOf).
+    validateCustomDecorators: true,
     exceptionFactory: (issues) =>
       new BadRequestException({
         code: 'invalid-request',

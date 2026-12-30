@@ -1,13 +1,14 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Admin } from '../auth/access.js';
+import { Scope } from '../auth/scope.js';
 import type { Database } from '../db/database.js';
 import { adminLog, customers } from '../db/schema.js';
 import { seedCustomer } from '../../test/support/customers.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { AdminLog } from './admin-log.service.js';
 
-const owner: Admin = { id: 'admin-1', email: 'owner@example.test' };
+const owner: Admin = { id: 'admin-1', email: 'owner@example.test', isOwner: true };
 const noCustomer = { customerId: null, subject: null };
 
 describe('AdminLog', () => {
@@ -57,19 +58,19 @@ describe('AdminLog', () => {
     });
     await log.add(database.db, {
       ...noCustomer,
-      admin: { id: 'admin-2', email: null },
+      admin: { id: 'member-1', email: null, isOwner: false },
       action: 'removed',
       object: 'account',
       requestId: 'request-2',
     });
 
     const at = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    expect(await log.list({ before: null, customer: null })).toStrictEqual({
+    expect(await log.list(Scope.everything, { before: null, customer: null })).toStrictEqual({
       entries: [
-        { at, email: null, action: 'removed', object: 'account', fields: [], ...noCustomer },
+        { at, by: { team: false, email: null }, action: 'removed', object: 'account', fields: [], ...noCustomer },
         {
           at,
-          email: 'owner@example.test',
+          by: { team: true, email: 'owner@example.test' },
           action: 'changed',
           object: 'account',
           fields: ['host', 'password'],
@@ -88,11 +89,11 @@ describe('AdminLog', () => {
 
   it('gives 20 at a time, newest first, with no gap or repeat when one is added in between', async () => {
     await addNumbered(1, 25);
-    const first = await log.list({ before: null, customer: null });
+    const first = await log.list(Scope.everything, { before: null, customer: null });
     expect(first.entries.map((entry) => entry.fields[0])).toEqual(numbers(25, 6));
 
     await addNumbered(26, 26);
-    const second = await log.list({ before: first.next, customer: null });
+    const second = await log.list(Scope.everything, { before: first.next, customer: null });
     expect(second.entries.map((entry) => entry.fields[0])).toEqual(numbers(5, 1));
     expect(second.next).toBeNull();
   });
@@ -106,17 +107,37 @@ describe('AdminLog', () => {
       await log.add(database.db, { ...paused, customerId: two, subject: 'Two', fields: ['two'] });
       await addNumbered(100, 100);
     }
-    const first = await log.list({ before: null, customer: one });
+    const first = await log.list(Scope.everything, { before: null, customer: one });
     expect(first.entries.map((entry) => entry.fields[0])).toEqual(numbers(21, 2));
     expect(first.entries[0]).toMatchObject({ customerId: one, subject: 'One' });
-    const second = await log.list({ before: first.next, customer: one });
+    const second = await log.list(Scope.everything, { before: first.next, customer: one });
     expect(second.entries.map((entry) => entry.fields[0])).toEqual(['1']);
     expect(second.next).toBeNull();
   });
 
+  it('tells a customer’s people only of their own, and of the team no address', async () => {
+    const one = await seedCustomer(database, { name: 'One', apps: [] });
+    const two = await seedCustomer(database, { name: 'Two', apps: [] });
+    const paused = { action: 'paused', object: 'customer', requestId: 'r' } as const;
+    const manager: Admin = { id: 'member-1', email: 'manager@example.test', isOwner: false };
+    await add('of no customer');
+    await log.add(database.db, { ...paused, admin: owner, customerId: one, subject: 'One' });
+    await log.add(database.db, { ...paused, admin: manager, customerId: one, subject: 'One' });
+    await log.add(database.db, { ...paused, admin: owner, customerId: two, subject: 'Two' });
+
+    const scope = Scope.of([{ customerId: one, role: 'viewer' }]);
+    const { entries } = await log.list(scope, { before: null, customer: null });
+    expect(entries.map(({ customerId, by }) => ({ customerId, by }))).toEqual([
+      { customerId: one, by: { team: false, email: 'manager@example.test' } },
+      { customerId: one, by: { team: true, email: null } },
+    ]);
+    expect((await log.list(scope, { before: null, customer: two })).entries).toEqual([]);
+    expect((await log.list(Scope.of([]), { before: null, customer: null })).entries).toEqual([]);
+  });
+
   it('says there is nothing older when exactly 20 are left', async () => {
     await addNumbered(1, 20);
-    const page = await log.list({ before: null, customer: null });
+    const page = await log.list(Scope.everything, { before: null, customer: null });
     expect(page.entries).toHaveLength(20);
     expect(page.next).toBeNull();
   });
@@ -127,17 +148,18 @@ describe('AdminLog', () => {
       throw new Error('the change failed');
     });
     await expect(failed).rejects.toThrow('the change failed');
-    expect((await log.list({ before: null, customer: null })).entries).toEqual([]);
+    expect((await log.list(Scope.everything, { before: null, customer: null })).entries).toEqual([]);
   });
 
   it('counts the tests one admin asked for in the last minutes', async () => {
     const tested = { ...noCustomer, admin: owner, action: 'tested', object: 'account', requestId: 'r' } as const;
     await log.add(database.db, tested);
     await log.add(database.db, tested);
-    await log.add(database.db, { ...tested, admin: { id: 'admin-2', email: null } });
+    await log.add(database.db, { ...tested, admin: { id: 'admin-2', email: null, isOwner: true } });
     await add('r');
     await database.db.insert(adminLog).values({
       adminId: owner.id,
+      byTeam: true,
       action: 'tested',
       object: 'account',
       result: 'ok',
@@ -152,7 +174,7 @@ describe('AdminLog', () => {
 
   it('finds the address of who made an entry', async () => {
     const { id } = await add('r');
-    await add('r', { id: 'admin-2', email: 'other@example.test' });
+    await add('r', { id: 'admin-2', email: 'other@example.test', isOwner: true });
     expect(await log.adminEmail(id)).toBe('owner@example.test');
     expect(await log.adminEmail(crypto.randomUUID())).toBeNull();
   });

@@ -5,6 +5,7 @@ import { seedCustomer } from '../../test/support/customers.js';
 import type { PostAccount, PutAccount } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
+import { type CustomerId, Scope } from '../auth/scope.js';
 import { type Config, loadConfig } from '../config.js';
 import { CustomersService } from '../customers/customers.service.js';
 import type { Database } from '../db/database.js';
@@ -12,8 +13,8 @@ import { accounts, accountStatus, adminLog, appAccounts, apps, customers } from 
 import { pgliteDatabase } from '../testing/pglite.js';
 import { AccountsService } from './accounts.service.js';
 
-const by: By = { admin: { id: 'admin-1', email: 'owner@example.test' }, requestId: 'request-1' };
-const NOBODY = '00000000-0000-4000-8000-000000000000';
+const by: By = { admin: { id: 'admin-1', email: 'owner@example.test', isOwner: true }, requestId: 'request-1' };
+const NOBODY = '00000000-0000-4000-8000-000000000000' as CustomerId;
 const KEY = 'k'.repeat(32);
 const OTHER_KEY = 'o'.repeat(32);
 
@@ -38,8 +39,8 @@ describe('AccountsService', () => {
   let database: Database & { close(): Promise<void> };
   let service: AccountsService;
   // Two customers with one app each.
-  let one: string;
-  let two: string;
+  let one: CustomerId;
+  let two: CustomerId;
 
   beforeAll(async () => {
     database = await pgliteDatabase();
@@ -83,7 +84,7 @@ describe('AccountsService', () => {
     );
   }
 
-  const add = async (customer: string, body: PostAccount) => (await service.add(by, customer, body)).id;
+  const add = async (customer: CustomerId, body: PostAccount) => (await service.add(by, customer, body)).id;
   const change = (id: string, body: PutAccount) => service.change(by, one, id, body);
   const row = async (id: string) => (await database.db.select().from(accounts).where(eq(accounts.id, id)))[0]!;
   const set = (id: string, values: Partial<typeof accounts.$inferInsert>) =>
@@ -99,7 +100,7 @@ describe('AccountsService', () => {
       })
       .from(adminLog)
       .orderBy(adminLog.seq);
-  const view = async (id: string) => (await service.list()).find((account) => account.id === id)!;
+  const view = async (id: string) => (await service.list(Scope.everything)).find((account) => account.id === id)!;
 
   describe('what an app sends with', () => {
     it('no account: off', async () => {
@@ -273,7 +274,11 @@ describe('AccountsService', () => {
     it('is in no readable column', async () => {
       await add(one, MAIL);
       await add(one, EXPO);
-      const text = JSON.stringify([await database.db.select().from(accounts), await service.list(), await history()]);
+      const text = JSON.stringify([
+        await database.db.select().from(accounts),
+        await service.list(Scope.everything),
+        await history(),
+      ]);
       expect(text).not.toContain(PASSWORD);
       expect(text).not.toContain(TOKEN);
     });
@@ -407,7 +412,7 @@ describe('AccountsService', () => {
       await expect(add(one, { ...EXPO, name: 'MAIL SERVER' })).rejects.toMatchObject(taken);
       await expect(change(push, { ...EXPO, name: 'mail server' })).rejects.toMatchObject(taken);
       await add(two, MAIL);
-      expect(await service.list()).toHaveLength(3);
+      expect(await service.list(Scope.everything)).toHaveLength(3);
     });
 
     it('does not turn a mail server into an Expo account', async () => {
@@ -528,7 +533,7 @@ describe('AccountsService', () => {
       expect(await service.mailFor('wishora')).toMatchObject({ state: 'on' });
       await service.changeApp(by, one, 'wishora', { accounts: { email: null } });
       await service.remove(by, one, id);
-      expect(await service.list()).toEqual([]);
+      expect(await service.list(Scope.everything)).toEqual([]);
     });
 
     it('writes each choice to the history once', async () => {
@@ -554,7 +559,7 @@ describe('AccountsService', () => {
     it('changes the machine user and the accounts of an app together, or nothing', async () => {
       const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
       const publisherId = async () =>
-        (await new AppsService(database).list()).find(({ app }) => app === 'wishora')?.publisherId;
+        (await new AppsService(database).list(Scope.everything)).find(({ app }) => app === 'wishora')?.publisherId;
       const refused = [
         [{ publisherId: '333', accounts: { email: mail, push: mail } }, 'wrong-channel'],
         [{ publisherId: '222', accounts: { email: mail } }, 'publisher-taken'],
@@ -583,7 +588,7 @@ describe('AccountsService', () => {
       for (const app of ['wishora', 'termini']) await service.changeApp(by, one, app, { accounts: { email: mail } });
       const untested = { customerId: one, state: 'untested', failure: null, lastSuccessAt: null };
       const changedAt = async (id: string) => (await row(id)).changedAt.toISOString();
-      expect(await service.list()).toStrictEqual([
+      expect(await service.list(Scope.everything)).toStrictEqual([
         {
           ...untested,
           id: push,

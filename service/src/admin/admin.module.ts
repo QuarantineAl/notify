@@ -3,15 +3,18 @@ import { AccountsModule } from '../accounts/accounts.module.js';
 import { AdminLogModule } from '../admin-log/admin-log.module.js';
 import { AppsModule } from '../apps/apps.module.js';
 import { CustomersModule } from '../customers/customers.module.js';
+import { MembersModule } from '../members/members.module.js';
 import { CustomersController } from './customers.controller.js';
 import { HistoryController } from './history.controller.js';
 import { HistoryService } from './history.service.js';
 import { MeController } from './me.controller.js';
+import { PeopleController } from './people.controller.js';
+import { PeopleService } from './people.service.js';
 
-// What the owner's page asks for (ROLE=admin).
+// What the page asks for (ROLE=admin).
 @Module({
-  imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule],
-  controllers: [MeController, HistoryController, CustomersController],
-  providers: [HistoryService],
+  imports: [AccountsModule, CustomersModule, AppsModule, AdminLogModule, MembersModule],
+  controllers: [MeController, HistoryController, CustomersController, PeopleController],
+  providers: [HistoryService, PeopleService],
 })
 export class AdminModule {}

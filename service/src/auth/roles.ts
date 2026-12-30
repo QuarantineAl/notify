@@ -1,4 +1,8 @@
+// The owner of notify.
 export const ADMIN_ROLE = 'notify:admin';
+// Someone of a customer. Alone it shows nothing: whose they are, and as what,
+// is in the table members.
+export const MEMBER_ROLE = 'notify:member';
 
 // Whether Zitadel's claims give this role in the project. Zitadel names the
 // project in the role claim when the token was asked with

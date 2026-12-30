@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service.js';
+import { type CustomerId, Scope } from '../src/auth/scope.js';
 import { CustomersService } from '../src/customers/customers.service.js';
 import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
@@ -10,7 +11,7 @@ import { adminLog, apps, eventTypes, idempotencyKeys, notifications } from '../s
 import { seedCustomer } from './support/customers.js';
 import { AppKey, call, type Harness, PUBLISHERS, startService, WISHORA_TYPES } from './support/harness.js';
 
-const by = { admin: { id: 'admin-1', email: 'owner@example.test' }, requestId: 'request-1' };
+const by = { admin: { id: 'admin-1', email: 'owner@example.test', isOwner: true }, requestId: 'request-1' };
 
 describe('customers and their apps', () => {
   let service: Harness;
@@ -45,7 +46,7 @@ describe('customers and their apps', () => {
       'Machine user 314159 has notify:publish, but no app here is its. Add the app on the admin page',
     );
 
-    await customers.addApp(by, id, { app: 'late', publisherId: '314159' });
+    await customers.addApp(by, id as CustomerId, { app: 'late', publisherId: '314159' });
     expect((await putTypes(bearer)).status).toBe(200);
   });
 
@@ -84,7 +85,7 @@ describe('customers and their apps', () => {
         bearer,
         body: { app, type: `only.${app}`, recipients: [{ sub: 'ana' }], idempotencyKey, href: '/' },
       });
-    const give = (customerId: string, app: string, publisherId: string) =>
+    const give = (customerId: CustomerId, app: string, publisherId: string) =>
       service.app.get(AccountsService).changeApp(by, customerId, app, { publisherId });
     const stored = async (app: string) => ({
       app: await database.db.select().from(apps).where(eq(apps.app, app)),
@@ -144,9 +145,11 @@ describe('customers and their apps', () => {
       expect(refusals, code).toMatchObject(Array(4).fill({ kind: 'invalid', code }));
     };
     await atOnce('name-taken', (n) => customers.create(by, { name: n % 2 ? 'Busy' : 'BUSY' }));
-    const { id } = (await customers.list()).find(({ name }) => name.toLowerCase() === 'busy')!;
-    await atOnce('app-taken', (n) => customers.addApp(by, id, { app: 'busy', publisherId: `500${n}` }));
-    await atOnce('publisher-taken', (n) => customers.addApp(by, id, { app: `busy-${n}`, publisherId: '600' }));
+    const { id } = (await customers.list(Scope.everything)).find(({ name }) => name.toLowerCase() === 'busy')!;
+    await atOnce('app-taken', (n) => customers.addApp(by, id as CustomerId, { app: 'busy', publisherId: `500${n}` }));
+    await atOnce('publisher-taken', (n) =>
+      customers.addApp(by, id as CustomerId, { app: `busy-${n}`, publisherId: '600' }),
+    );
     expect(await database.db.$count(apps, eq(apps.customerId, id))).toBe(2);
     // One customer and two apps, and no row for what was refused.
     expect(await database.db.$count(adminLog, eq(adminLog.customerId, id))).toBe(3);

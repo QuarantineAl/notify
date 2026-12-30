@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
+import { type CustomerId, Scope } from '../auth/scope.js';
 import type { Database } from '../db/database.js';
 import { adminLog, apps, customers } from '../db/schema.js';
 import { pgliteDatabase } from '../testing/pglite.js';
 import { CustomersService } from './customers.service.js';
 
-const by: By = { admin: { id: 'admin-1', email: 'owner@example.test' }, requestId: 'request-1' };
-const NOBODY = '00000000-0000-4000-8000-000000000000';
+const by: By = { admin: { id: 'admin-1', email: 'owner@example.test', isOwner: true }, requestId: 'request-1' };
+const NOBODY = '00000000-0000-4000-8000-000000000000' as CustomerId;
 
 describe('CustomersService', () => {
   let database: Database & { close(): Promise<void> };
@@ -29,8 +30,8 @@ describe('CustomersService', () => {
     for (const table of [adminLog, apps, customers]) await database.db.delete(table);
   });
 
-  const add = async (name: string) => (await service.create(by, { name })).id;
-  const changePublisher = (id: string, app: string, publisherId: string) =>
+  const add = async (name: string) => (await service.create(by, { name })).id as CustomerId;
+  const changePublisher = (id: CustomerId, app: string, publisherId: string) =>
     database.transaction(({ db }) => service.changePublisher(db, by, id, app, publisherId));
   const history = () =>
     database.db
@@ -46,7 +47,7 @@ describe('CustomersService', () => {
 
   it('lists the customers by name, whatever the case', async () => {
     for (const name of ['beta', 'Gamma', 'Alpha']) await add(name);
-    expect((await service.list()).map(({ name, pausedAt }) => ({ name, pausedAt }))).toEqual([
+    expect((await service.list(Scope.everything)).map(({ name, pausedAt }) => ({ name, pausedAt }))).toEqual([
       { name: 'Alpha', pausedAt: null },
       { name: 'beta', pausedAt: null },
       { name: 'Gamma', pausedAt: null },
@@ -59,7 +60,7 @@ describe('CustomersService', () => {
     const taken = { kind: 'invalid', code: 'name-taken' };
     await expect(add('QUALITECH')).rejects.toMatchObject(taken);
     await expect(service.change(by, other, { name: 'qualitech' })).rejects.toMatchObject(taken);
-    expect((await service.list()).map(({ name }) => name)).toEqual(['Other', 'Qualitech']);
+    expect((await service.list(Scope.everything)).map(({ name }) => name)).toEqual(['Other', 'Qualitech']);
   });
 
   it('lets a customer change the case of its own name', async () => {
@@ -162,7 +163,7 @@ describe('CustomersService', () => {
     await expect(add('Other')).rejects.toThrow('no history');
     await expect(service.change(by, id, { paused: true })).rejects.toThrow('no history');
     await expect(service.addApp(by, id, { app: 'wishora', publisherId: '111' })).rejects.toThrow('no history');
-    expect(await service.list()).toEqual([{ id, name: 'Qualitech', pausedAt: null }]);
+    expect(await service.list(Scope.everything)).toEqual([{ id, name: 'Qualitech', pausedAt: null }]);
     expect(await appsService.appOfPublisher('111')).toBeNull();
   });
 });

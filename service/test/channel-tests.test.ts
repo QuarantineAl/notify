@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AccountsService } from '../src/accounts/accounts.service.js';
 import type { AccountChannel, AccountView } from '../src/admin/admin.contract.js';
 import { AdminLog } from '../src/admin-log/admin-log.service.js';
+import type { CustomerId } from '../src/auth/scope.js';
 import { AccountStatus } from '../src/channel-status/account-status.service.js';
 import { ChannelTestWorker } from '../src/channel-tests/channel-tests.worker.js';
 import type { Database } from '../src/db/database.js';
@@ -142,7 +143,7 @@ describe('the tests an admin can start', () => {
     const { id: logId } = await new AdminLog(database).add(database.db, {
       customerId: accounts.customerId,
       subject: 'Mail server',
-      admin: { id: 'admin-1', email: OWNER },
+      admin: { id: 'admin-1', email: OWNER, isOwner: true },
       action: 'tested',
       object: 'account',
       requestId: 'request-1',
@@ -227,7 +228,7 @@ describe('the tests an admin can start', () => {
   });
 
   describe('of another customer', () => {
-    let two: string;
+    let two: CustomerId;
 
     beforeAll(async () => {
       two = await seedCustomer(database, { name: 'Two', apps: [] });
@@ -301,6 +302,7 @@ describe('the tests an admin can start', () => {
     expect(entry).toMatchObject({
       id,
       adminId: 'admin-1',
+      byTeam: true,
       adminEmail: OWNER,
       action: 'tested',
       object: 'account',

@@ -43,6 +43,7 @@ const bistro = (accounts: AccountView[]): CustomerView => ({
   pausedAt: null,
   apps: [],
   accounts,
+  people: [],
 });
 const expo = { provider: 'expo', channel: 'push', name: 'Expo', smtp: null } as const;
 
@@ -162,12 +163,13 @@ describe('the history', () => {
         fields: ['host', 'user', 'accessToken'],
       },
     ],
+    ['Refused PATCH /customers/:id', { action: 'refused', object: 'request', subject: 'PATCH /customers/:id' }],
     // One from a later version, or from before the customers.
     ['exported key', { action: 'exported', object: 'key', subject: null }],
   ])('%s', (text, changes) => {
     const entry = {
       at: minutesAgo(1),
-      email: null,
+      by: { team: true, email: null },
       action: '',
       object: '',
       customer: null,
