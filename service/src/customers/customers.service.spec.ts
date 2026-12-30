@@ -105,23 +105,22 @@ describe('CustomersService', () => {
     await expect(service.addApp(by, NOBODY, { app: 'menuqr', publisherId: '222' })).rejects.toMatchObject(missing);
     await expect(service.changePublisher(by, second, 'wishora', '222')).rejects.toMatchObject(missing);
     await expect(service.changePublisher(by, first, 'menuqr', '222')).rejects.toMatchObject(missing);
-    await expect(appsService.customerOf('menuqr')).rejects.toMatchObject(missing);
+    await expect(appsService.customerIdOf('menuqr')).rejects.toMatchObject(missing);
     expect(await appsService.appOfPublisher('111')).toBe('wishora');
   });
 
   it('pauses a customer, and keeps the first time when it is paused again', async () => {
     const id = await add('Qualitech');
-    await service.addApp(by, id, { app: 'wishora', publisherId: '111' });
-    expect(await appsService.customerOf('wishora')).toEqual({ id, pausedAt: null });
+    expect(await service.require(id)).toMatchObject({ pausedAt: null });
 
     await service.change(by, id, { paused: true });
     const { pausedAt } = await service.require(id);
     expect(pausedAt).toBeInstanceOf(Date);
     await service.change(by, id, { paused: true });
-    expect(await appsService.customerOf('wishora')).toEqual({ id, pausedAt });
+    expect(await service.require(id)).toMatchObject({ pausedAt });
 
     await service.change(by, id, { paused: false });
-    expect(await appsService.customerOf('wishora')).toEqual({ id, pausedAt: null });
+    expect(await service.require(id)).toMatchObject({ pausedAt: null });
   });
 
   it('writes each change to the history, with the names of the fields only', async () => {

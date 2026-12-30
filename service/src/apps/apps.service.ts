@@ -4,7 +4,7 @@ import { importJWK, type JWK } from 'jose';
 import { NotifyError, type ErrorDetail } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
-import { apps, customers, eventTypes, type TypeChannels } from '../db/schema.js';
+import { apps, eventTypes, type TypeChannels } from '../db/schema.js';
 import type { AppEmail, PutKeys, PutTypes } from './apps.contract.js';
 import { paramNames, sampleParams } from './params-schema.js';
 import { checkTemplates } from './templates.js';
@@ -45,16 +45,11 @@ export class AppsService {
     return row?.app ?? null;
   }
 
-  // Whose app it is. Reads `customers` itself: CustomersService uses this
-  // service, so asking it would go round in a circle.
-  async customerOf(app: string, db: Db = this.database.db): Promise<{ id: string; pausedAt: Date | null }> {
-    const [row] = await db
-      .select({ id: customers.id, pausedAt: customers.pausedAt })
-      .from(apps)
-      .innerJoin(customers, eq(customers.id, apps.customerId))
-      .where(eq(apps.app, app));
+  // Whose app it is. CustomersService says the rest about that customer.
+  async customerIdOf(app: string, db: Db = this.database.db): Promise<string> {
+    const [row] = await db.select({ customerId: apps.customerId }).from(apps).where(eq(apps.app, app));
     if (!row) throw noSuchApp();
-    return row;
+    return row.customerId;
   }
 
   // Replaces the app's types with the list it sent. A type left out is
@@ -93,10 +88,12 @@ export class AppsService {
     }
 
     await this.database.transaction(async ({ db }) => {
-      await db
+      const updated = await db
         .update(apps)
         .set({ defaultLocale: body.defaultLocale, email: body.email ?? null, updatedAt: sql`now()` })
-        .where(eq(apps.app, app));
+        .where(eq(apps.app, app))
+        .returning({ app: apps.app });
+      if (!updated.length) throw noSuchApp();
       const names = body.types.map((type) => type.type);
       await db
         .delete(eventTypes)
@@ -142,10 +139,12 @@ export class AppsService {
       }
     }
     if (problems.length) throw new NotifyError('invalid', 'invalid-keys', 'Some keys are not valid', problems);
-    await this.database.db
+    const updated = await this.database.db
       .update(apps)
       .set({ publicKeys: body.keys as JWK[], updatedAt: sql`now()` })
-      .where(eq(apps.app, app));
+      .where(eq(apps.app, app))
+      .returning({ app: apps.app });
+    if (!updated.length) throw noSuchApp();
     return { keys: body.keys.length };
   }
 

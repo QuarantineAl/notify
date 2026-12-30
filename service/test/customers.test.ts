@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CustomersService } from '../src/customers/customers.service.js';
 import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
-import { apps, eventTypes, notifications } from '../src/db/schema.js';
+import { adminLog, apps, eventTypes, notifications } from '../src/db/schema.js';
 import { seedCustomer } from './support/customers.js';
 import { AppKey, call, type Harness, PUBLISHERS, startService, WISHORA_TYPES } from './support/harness.js';
 
@@ -86,6 +86,23 @@ describe('customers and their apps', () => {
     }
     const [row] = await database.db.select().from(apps).where(eq(apps.app, 'menuqr'));
     expect(row).toMatchObject({ customerId, publisherId: '271828', publicKeys: [{ kid: key.kid }] });
+  });
+
+  // Each looks free to all of them: only the database can tell who was first.
+  it('several admins add the same at once: one succeeds, the others are told what is taken', async () => {
+    const customers = service.app.get(CustomersService);
+    const atOnce = async (code: string, add: (n: number) => Promise<unknown>) => {
+      const results = await Promise.allSettled([1, 2, 3, 4, 5].map(add));
+      const refusals = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+      expect(refusals, code).toMatchObject(Array(4).fill({ kind: 'invalid', code }));
+    };
+    await atOnce('name-taken', (n) => customers.create(by, { name: n % 2 ? 'Busy' : 'BUSY' }));
+    const { id } = (await customers.list()).find(({ name }) => name.toLowerCase() === 'busy')!;
+    await atOnce('app-taken', (n) => customers.addApp(by, id, { app: 'busy', publisherId: `500${n}` }));
+    await atOnce('publisher-taken', (n) => customers.addApp(by, id, { app: `busy-${n}`, publisherId: '600' }));
+    expect(await database.db.$count(apps, eq(apps.customerId, id))).toBe(2);
+    // One customer and two apps, and no row for what was refused.
+    expect(await database.db.$count(adminLog, eq(adminLog.customerId, id))).toBe(3);
   });
 
   it('the database refuses a notification for an app that does not exist', async () => {
