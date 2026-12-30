@@ -6,21 +6,18 @@ import { AnswerProblem } from '../components/answer-problem.js';
 import { Button } from '../components/button.js';
 import { Dialog } from '../components/dialog.js';
 import { FormResult } from '../components/form-result.js';
-import { Icon } from '../components/icon.js';
 import { Link } from '../components/link.js';
-import { List } from '../components/list.js';
 import { Notice } from '../components/notice.js';
 import { PageTitle } from '../components/page-title.js';
-import { Section } from '../components/section.js';
-import { State } from '../components/state.js';
-import { Table } from '../components/table.js';
 import { CustomerHistory } from '../history/history.js';
 import { type Rights, rightsOf } from '../rights.js';
 import { type Answer, useAnswer } from '../use-answer.js';
 import { useForm } from '../use-form.js';
-import { accountDetail, CHANNEL_NAMES, CHANNELS, failureText, inWords, when, type Worker, workerOf } from '../words.js';
+import { inWords, when, workerOf } from '../words.js';
 import { AccountForm } from './account-form.js';
+import { Accounts } from './accounts.js';
 import { AppForm } from './app-form.js';
+import { Apps } from './apps.js';
 import { NameForm } from './name-form.js';
 import { People } from './people.js';
 import { PersonForm } from './person-form.js';
@@ -284,116 +281,5 @@ function Overview({ customer, view, rights, isTeam, heading, reload }: OverviewP
         </Dialog>
       )}
     </>
-  );
-}
-
-interface PartProps {
-  customer: CustomerView;
-  rights: Rights;
-}
-
-function Accounts({ customer: { id, accounts }, rights, worker }: PartProps & { worker: Worker }) {
-  return (
-    <Section
-      title="Accounts that send"
-      aside={
-        rights.manage && (
-          <Link className="button" href={formOf(id, 'new-account')}>
-            Add an account
-          </Link>
-        )
-      }
-    >
-      {accounts.length ? (
-        <List columns>
-          {accounts.map((account) => (
-            <li key={account.id}>
-              <span className="name">
-                <Icon name={account.channel} />
-                <span>{account.name}</span>
-              </span>
-              <State state={account.state} worker={worker} />
-              <span className="detail small">{accountDetail(account, worker)}</span>
-              {rights.manage && (
-                <Link className="button action" href={formOf(id, `account/${account.id}`)}>
-                  Edit <span className="unseen">{account.name}</span>
-                </Link>
-              )}
-            </li>
-          ))}
-        </List>
-      ) : (
-        <div className="panel pad">
-          <p>
-            <strong>No accounts yet.</strong> Without one, messages are only shown in the bell. Emails need a mail
-            server, pushes an Expo account.
-          </p>
-        </div>
-      )}
-    </Section>
-  );
-}
-
-function Apps({ customer: { id, apps, accounts }, rights }: PartProps) {
-  const nameOf = (accountId: string | null) => accounts.find((account) => account.id === accountId)?.name;
-  const hasOff = apps.some((app) => CHANNELS.some((channel) => !app.accounts[channel]));
-  return (
-    <Section
-      title="Apps"
-      aside={
-        rights.own && (
-          <Link className="button" href={formOf(id, 'new-app')}>
-            Add an app
-          </Link>
-        )
-      }
-    >
-      {apps.length ? (
-        <Table
-          heads={['App', ...CHANNELS.map((channel) => CHANNEL_NAMES[channel]), ...(rights.manage ? [''] : [])]}
-          rows={apps.map(({ app, registered, bell, accounts: chosen }) => ({
-            key: app,
-            cells: [
-              <>
-                {app}
-                {!registered && <span className="small block">Not connected yet. It connects when it starts.</span>}
-                {bell.failure && (
-                  <>
-                    <span className="state bad block">
-                      <Icon name="bad" />
-                      The bell is failing
-                    </span>
-                    <span className="small block">{failureText(bell.failure)}</span>
-                  </>
-                )}
-              </>,
-              ...CHANNELS.map((channel) => nameOf(chosen[channel]) ?? <span className="mute">Off</span>),
-              ...(rights.manage
-                ? [
-                    <Link className="button" href={formOf(id, `app/${app}`)}>
-                      Edit <span className="unseen">{app}</span>
-                    </Link>,
-                  ]
-                : []),
-            ],
-          }))}
-        />
-      ) : (
-        <div className="panel pad">
-          <p>
-            <strong>No apps yet.</strong>{' '}
-            {rights.own
-              ? 'Add an app before its first start: until then notify refuses what it sends.'
-              : "To add one, write to notify's team."}
-          </p>
-        </div>
-      )}
-      {hasOff && (
-        <p className="small">
-          Off: nothing is sent there until {rights.manage ? 'you choose an account' : 'an account is chosen'} for the
-          app.
-        </p>
-      )}
-    </Section>
   );
 }
