@@ -7,6 +7,7 @@ import { AppsModule } from './apps/apps.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ChannelStatusModule } from './channel-status/channel-status.module.js';
 import { ChannelTestsModule } from './channel-tests/channel-tests.module.js';
+import { ChannelsModule } from './channels/channels.module.js';
 import { ErrorFilter } from './common/error.filter.js';
 import { validationPipe } from './common/validation.js';
 import { type Config, servesAdmin, servesApi, works } from './config.js';
@@ -14,6 +15,7 @@ import { DbModule } from './db/db.module.js';
 import { DevicesModule } from './devices/devices.module.js';
 import { DigestWorker } from './email/digest.worker.js';
 import { EventsModule } from './events/events.module.js';
+import { ChannelsHealthModule } from './health/channels-health.module.js';
 import { HealthController } from './health/health.controller.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
@@ -38,11 +40,11 @@ export class AppModule {
         AuthModule.forRole(config.role),
         AppsModule,
         ...(servesApi(config.role) ? [DevicesModule, InboxModule, PreferencesModule, StreamModule] : []),
-        ...(servesAdmin(config.role) ? [AdminModule] : []),
+        ...(servesAdmin(config.role) ? [AdminModule, ChannelsHealthModule] : []),
         ...(servesAdmin(config.role) || works(config.role)
           ? [AccountsModule, ChannelStatusModule.forRole(config.role), ChannelTestsModule.forRole(config.role)]
           : []),
-        ...(works(config.role) ? [RemovalModule] : []),
+        ...(works(config.role) ? [ChannelsModule, RemovalModule] : []),
       ],
       controllers: [HealthController, ...(servesApi(config.role) ? [AppsController] : [])],
       providers: [

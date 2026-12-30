@@ -31,6 +31,11 @@ describe('ROLE=api and ROLE=worker', () => {
     expect((await call(worker.url, 'GET', '/admin/api/customers')).status).toBe(404);
   });
 
+  it('neither has the check for Uptime Kuma', async () => {
+    expect((await call(api.url, 'GET', '/health/channels')).status).toBe(404);
+    expect((await call(worker.url, 'GET', '/health/channels')).status).toBe(404);
+  });
+
   it.each(['/', '/assets/app-1234.js'])('neither serves the owner’s page: %s', async (path) => {
     expect((await call(api.url, 'GET', path)).status).toBe(404);
     expect((await call(worker.url, 'GET', path)).status).toBe(404);
@@ -85,6 +90,11 @@ describe('ROLE=admin beside the api', () => {
     expect((await call(admin.url, 'POST', '/v1/events', { body: {} })).status).toBe(404);
   });
 
+  it('the admin role has the check for Uptime Kuma, without a login', async () => {
+    // It has no worker here.
+    expect(await call(admin.url, 'GET', '/health/channels')).toEqual({ status: 503, body: { status: 'failing' } });
+  });
+
   it('the admin role works no jobs', async () => {
     const response = await call(api.url, 'POST', '/v1/events', {
       bearer: api.publisher('wishora'),
@@ -108,5 +118,16 @@ describe('ROLE=admin beside the api', () => {
     );
     await client.end();
     expect(rows).toEqual([{ state: 'created' }]);
+  });
+});
+
+describe('ROLE=all', () => {
+  it('has the check for Uptime Kuma, and all is well at the start', async () => {
+    const all = await startService();
+    try {
+      expect(await call(all.url, 'GET', '/health/channels')).toEqual({ status: 200, body: { status: 'ok' } });
+    } finally {
+      await all.close();
+    }
   });
 });

@@ -75,9 +75,13 @@ function boundTo(secret: Secret): Buffer {
   );
 }
 
+// A key of its own for each purpose, so that one can't be used for another.
+export const keyFor = (variable: string, purpose: string): Buffer =>
+  Buffer.from(hkdfSync('sha256', variable, '', purpose, 32));
+
 function toKey(variable: string): Key {
   return {
     mark: createHash('sha256').update(variable).digest('hex').slice(0, 8),
-    bytes: Buffer.from(hkdfSync('sha256', variable, '', 'notify settings', 32)),
+    bytes: keyFor(variable, 'notify settings'),
   };
 }

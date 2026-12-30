@@ -8,6 +8,7 @@ import { PushWorker } from './push.worker.js';
 @Module({
   imports: [AccountsModule, AppsModule],
   providers: [PushQueue, PushWorker],
-  exports: [PushQueue],
+  // PushWorker: for the nightly clean-up.
+  exports: [PushQueue, PushWorker],
 })
 export class ChannelsModule {}

@@ -6,7 +6,8 @@ import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { adminLog } from '../db/schema.js';
 
-export type AdminAction = 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed' | 'retried' | 'discarded';
+export type AdminAction =
+  'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed' | 'retried' | 'discarded' | 'looked-up';
 
 export interface AdminLogEntry {
   admin: Admin;
@@ -15,7 +16,8 @@ export interface AdminLogEntry {
   // Null for what belongs to no customer.
   customerId: string | null;
   // The name of the customer, app or account it was done to. Of a person:
-  // their address, or their id when that isn't known. Of events: their app.
+  // their address, or their id when that isn't known. Of events, and when
+  // someone was looked up: the app, and never whom.
   subject: string | null;
   // Names of the changed fields, never their values.
   fields?: string[];

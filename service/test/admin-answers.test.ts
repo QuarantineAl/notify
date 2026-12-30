@@ -96,7 +96,9 @@ describe('all answers of /admin/api', () => {
     const [owner] = await db.select().from(schema.apps).where(eq(schema.apps.app, app));
     const failed = await service.app.get<PgBoss>(BOSS).send(FAN_OUT_DEAD, event, { group: { id: owner!.customerId } });
     await db.execute(sql`update pgboss.job set source_output = '{"message":"SECRET-error"}' where id = ${failed}`);
+    const notificationId = randomUUID();
     await db.insert(schema.notifications).values({
+      id: notificationId,
       eventId,
       eventSeq: 1,
       app,
@@ -111,6 +113,7 @@ describe('all answers of /admin/api', () => {
       .values({ app, id: randomUUID(), recipient, token: 'SECRET-phone', platform: 'ios' });
     await db.insert(schema.deliveries).values({
       eventId,
+      notificationId,
       app,
       recipient,
       channel: 'push',
@@ -173,7 +176,15 @@ describe('all answers of /admin/api', () => {
       // A customer's people are listed with their address, on purpose. Nowhere
       // else, and never in the log.
       const listed = route === `GET ${PATH}/customers` && response.status === 200;
-      answers.push(listed ? text.replaceAll('SECRET-member@example.test', '') : text);
+      // And whoever looks someone up is told the id they asked for.
+      const looked = route === `POST ${CUSTOMER}/apps/:app/lookups` && response.status === 200;
+      answers.push(
+        listed
+          ? text.replaceAll('SECRET-member@example.test', '')
+          : looked
+            ? text.replace('"id":"SECRET-person"', '')
+            : text,
+      );
       return { status: response.status, body: text ? JSON.parse(text) : null };
     };
     interface Request {
@@ -344,6 +355,21 @@ describe('all answers of /admin/api', () => {
         const done = await send(route, { ...at, body: { action: 'discard', ids: [event.id] } });
         expect(done).toEqual({ status: 200, body: { done: 1, gone: 0, tooOld: 0 } });
         expect((await send(route, { ...at, body: { action: 'SECRET-action', ids: ['SECRET-id'] } })).status).toBe(400);
+      },
+      [`POST ${CUSTOMER}/apps/:app/lookups`]: async () => {
+        const route = `POST ${CUSTOMER}/apps/:app/lookups`;
+        const [owner] = await database.db.select().from(schema.apps).where(eq(schema.apps.app, 'wishora'));
+        const at = { id: owner!.customerId, app: 'wishora' };
+        for (const person of ['SECRET-person', 'SECRET-ana@example.test']) {
+          const found = await send(route, { ...at, body: { person } });
+          expect(found).toMatchObject({ status: 200, body: { found: 'one', hasAddress: true } });
+          expect(found.body.lines).toHaveLength(2);
+        }
+        expect((await send(route, { ...at, body: { person: 'SECRET-other' } })).body).toEqual({ found: 'none' });
+        expect((await send(route, { ...at, body: { person: 'SECRET-person', before: 'SECRET-page' } })).status).toBe(
+          400,
+        );
+        expect((await send(route, { ...at, app: 'new', body: { person: 'SECRET-person' } })).status).toBe(404);
       },
       [`DELETE ${ACCOUNT}`]: async () => {
         expect((await send(`DELETE ${ACCOUNT}`, { id: customer, accountId: ids.push })).status).toBe(422);

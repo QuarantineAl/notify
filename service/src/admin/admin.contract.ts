@@ -50,8 +50,8 @@ export interface HistoryEntry {
   // Null for what belongs to no customer. By its name today.
   customer: { id: string; name: string } | null;
   // The name of the customer, app or account at that time. Of a person: their
-  // address, or their id when it wasn't known. Of a refused request: its
-  // method and route.
+  // address, or their id when it wasn't known; when someone was looked up only
+  // the app. Of a refused request: its method and route.
   subject: string | null;
   // Names of the changed fields.
   fields: string[];
@@ -297,6 +297,12 @@ export type Problem =
   // Events that failed for good, and since when there is one.
   | { kind: 'events'; customerId: string; customerName: string; number: number; since: string };
 
+// Where a page of a list ended: a time and an id (common/place.ts).
+const PLACE = '[0-9]{1,18}_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const placeSchema = z.string().regex(new RegExp(`^${PLACE}$`));
+// With when its search began, and signed for it (lookups/signed-place.ts).
+const signedPlaceSchema = z.string().regex(new RegExp(`^${PLACE}\\.[0-9]{1,15}\\.[\\w-]{43}$`));
+
 // GET /admin/api/failed-events: events that could not be put in the bell,
 // although it was tried for a while. The newest first, 50 at a time. They are
 // kept 7 days.
@@ -307,10 +313,7 @@ export const failedEventsQuerySchema = z
     // Only together with its app, as on the dashboard.
     type: typeNameSchema.optional(),
     // The `next` of the page before.
-    before: z
-      .string()
-      .regex(/^[0-9]{1,18}_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
-      .optional(),
+    before: placeSchema.optional(),
   })
   .strict()
   .refine(({ app, type }) => !type || app, { path: ['type'], message: 'A type needs its app' });
@@ -357,6 +360,74 @@ export interface FailedEventsDone {
   // They could not be sent again (`retry: 'no'`), and are still there.
   tooOld: number;
 }
+
+// The database takes no NUL and changes half characters.
+const storedText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .regex(/^[^\p{Cc}\p{Cs}]*$/u, 'No control characters');
+
+// POST /admin/api/customers/<id>/apps/<app>/lookups: what someone was sent in
+// the last 30 days, the newest first, 50 at a time.
+export const postLookupSchema = z
+  .object({
+    // Their id, or their email address in any case.
+    person: storedText(320).min(1),
+    // Only what is of this tenant, and '' what is of none. Phones have no
+    // tenant. A push outside the bell from before 0.8.0 is then missing, since
+    // its tenant was not kept.
+    tenant: storedText(200).optional(),
+    // The `next` of the page before. Without it, with one of another search, or
+    // an hour after the first page, it is a new search, which the history
+    // keeps, but not for whom.
+    before: signedPlaceSchema.optional(),
+  })
+  .strict();
+
+export type PostLookup = z.infer<typeof postLookupSchema>;
+
+// What became of a push or an email, in the same words as Counts. `waiting`:
+// it was not sent yet, and its code says why the last tries failed.
+export type Outcome = keyof Counts | 'waiting';
+
+export type LookupView =
+  // notify holds nothing about them in this app.
+  | { found: 'none' }
+  // The address belongs to more than one. The last seen first, each once for
+  // each tenant. At most 100, and then tenants are left out before people.
+  | { found: 'several'; people: { id: string; tenant: string; seenAt: string }[] }
+  | {
+      found: 'one';
+      id: string;
+      // Whether notify knows where to send their emails.
+      hasAddress: boolean;
+      // As they are today, not when something was sent.
+      phones: { platform: 'android' | 'ios'; seenAt: string }[];
+      // Type '': all types.
+      turnedOff: { tenant: string; type: string; channel: Channel }[];
+      lines: PersonLine[];
+      // Null when there is nothing older.
+      next: string | null;
+    };
+
+// `code`: one of common/failures.ts, or `unknown`. Null: nothing failed.
+export type PersonLine =
+  | {
+      kind: 'news';
+      // Of the newest event on this line.
+      at: string;
+      // '': none, or a push outside the bell from before 0.8.0, when it was not
+      // kept.
+      tenant: string;
+      type: string;
+      // Null: it is not in the bell. It was a push only, or it was withdrawn.
+      bell: 'read' | 'unread' | null;
+      // One per phone. Empty: notify made none.
+      pushes: { outcome: Outcome; code: string | null }[];
+    }
+  // A daily email.
+  | { kind: 'email'; at: string; tenant: string; outcome: Outcome; code: string | null };
 
 // POST /admin/api/customers/<id>/apps.
 export const postAppSchema = z.object({ app: appNameSchema, publisherId: publisherIdSchema }).strict();

@@ -74,8 +74,8 @@ export class AppsService {
   // customer's people, who can do nothing with it.
   async list(
     scope: Scope,
+    db: Db = this.database.db,
   ): Promise<{ app: string; customerId: string; publisherId: string | null; registered: boolean }[]> {
-    const { db } = this.database;
     const types = db.select({ type: eventTypes.type }).from(eventTypes).where(eq(eventTypes.app, apps.app));
     const rows = await db
       .select({

@@ -48,8 +48,8 @@ export class CustomersService {
   ) {}
 
   // By name.
-  async list(scope: Scope): Promise<Customer[]> {
-    return this.database.db
+  async list(scope: Scope, db: Db = this.database.db): Promise<Customer[]> {
+    return db
       .select(CUSTOMER)
       .from(customers)
       .where(scope.within(customers.id))
@@ -59,12 +59,13 @@ export class CustomersService {
   // The customers of the scope with their apps, by name, without those that are
   // being removed: they appear nowhere, also not for the owner. `chosen`: what
   // the filters leave of the apps. A filter that names something else is
-  // refused like one that names nothing.
-  async withApps(scope: Scope, { customer, app }: { customer?: string; app?: string }) {
-    const customers = (await this.list(scope)).filter(({ removingSince }) => removingSince === null);
+  // refused like one that names nothing. `db`: inside a transaction, that
+  // transaction's.
+  async withApps(scope: Scope, { customer, app }: { customer?: string; app?: string } = {}, db: Db = this.database.db) {
+    const customers = (await this.list(scope, db)).filter(({ removingSince }) => removingSince === null);
     const ids = new Set(customers.map(({ id }) => id));
     if (customer && !ids.has(customer)) throw noSuchCustomer();
-    const apps = (await this.apps.list(scope)).filter(({ customerId }) => ids.has(customerId));
+    const apps = (await this.apps.list(scope, db)).filter(({ customerId }) => ids.has(customerId));
     const chosen = apps.filter((one) => (!app || one.app === app) && (!customer || one.customerId === customer));
     if (app && !chosen.length) throw noSuchApp();
     return { customers, apps, chosen };

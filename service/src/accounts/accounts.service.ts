@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { and, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, eq, gte, getTableColumns, inArray, or, type SQL, sql } from 'drizzle-orm';
 import type { AccountChannel, AccountView, PatchApp, PostAccount, PutAccount } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
@@ -151,11 +151,21 @@ export class AccountsService implements OnModuleInit {
     }));
   }
 
+  // Whose accounts have worked or failed since then, and for which channel. For
+  // the health check.
+  async heardSince(since: Date, db: Db): Promise<{ customerId: string; channel: AccountChannel }[]> {
+    return db
+      .selectDistinct({ customerId: accounts.customerId, channel: accounts.channel })
+      .from(accounts)
+      .innerJoin(accountStatus, eq(accountStatus.accountId, accounts.id))
+      .where(or(gte(accountStatus.lastSuccessAt, since), gte(accountStatus.lastFailureAt, since)));
+  }
+
   // ---- For the page ----
 
   // By name. A viewer doesn't see how an account logs in.
-  async list(scope: Scope): Promise<(AccountView & { customerId: string })[]> {
-    const views = await this.views(scope.within(accounts.customerId));
+  async list(scope: Scope, db: Db = this.database.db): Promise<(AccountView & { customerId: string })[]> {
+    const views = await this.views(scope.within(accounts.customerId), db);
     return views.map((view) => (scope.allows(view.customerId, 'manage') ? view : { ...view, smtp: null }));
   }
 

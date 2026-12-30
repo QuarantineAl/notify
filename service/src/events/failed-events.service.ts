@@ -11,7 +11,7 @@ import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { CustomerId, Scope } from '../auth/scope.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
-import type { Database, Db, Tx } from '../db/database.js';
+import { type Database, type Db, SAME_MOMENT, type Tx } from '../db/database.js';
 import { idempotencyKeys } from '../db/schema.js';
 import {
   BOSS,
@@ -46,6 +46,8 @@ export class FailedEvents {
   async list(scope: Scope, { before, ...filters }: FailedEventsQuery): Promise<FailedEventsPage> {
     const filter = await this.within(scope, filters);
     return this.database.transaction(async ({ db, sql }) => {
+      // The total is then of the events that the list shows.
+      await db.execute(SAME_MOMENT);
       // One more than a page, to know whether older ones are left.
       const found = await deadEvents(sql, filter, { before: before ?? null, limit: PAGE + 1 });
       const counts = await countDeadEvents(sql, filter);

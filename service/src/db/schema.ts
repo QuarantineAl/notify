@@ -344,6 +344,8 @@ export const deliveries = pgTable(
     // Null when the event isn't in the bell.
     notificationId: uuid('notification_id'),
     app: ofApp(),
+    // The event's. Null: not known, from before 0.8.0.
+    tenant: text('tenant'),
     recipient: text('recipient').notNull(),
     channel: text('channel', { enum: ['push'] }).notNull(),
     token: text('token').notNull(),
@@ -455,7 +457,7 @@ export const adminLog = pgTable(
     // Null for what belongs to no customer.
     customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'restrict' }),
     // The name of the customer, app or account at that time; of a person, their
-    // address or id; of events, their app.
+    // address or id; of events, and when someone was looked up, the app.
     subject: text('subject'),
     // Names of the changed fields, never their values.
     fields: text('fields').array().notNull().default([]),

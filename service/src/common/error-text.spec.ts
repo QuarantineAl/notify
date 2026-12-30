@@ -21,4 +21,12 @@ describe('errorText', () => {
     expect(errorText(new Error('no'), 'stack')).toContain('error-text.spec');
     expect(errorText('odd')).toBe('odd');
   });
+
+  it('names each address that could not be reached, since the error itself says nothing', () => {
+    const tried = ['::1', '127.0.0.1'].map((address) => new Error(`connect ECONNREFUSED ${address}:5432`));
+    expect(errorText(new AggregateError(tried))).toBe(
+      'connect ECONNREFUSED ::1:5432, connect ECONNREFUSED 127.0.0.1:5432',
+    );
+    expect(errorText(new AggregateError(tried, 'All failed'))).toBe('All failed');
+  });
 });

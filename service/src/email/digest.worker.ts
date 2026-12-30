@@ -7,6 +7,7 @@ import { pickLocale, render } from '../apps/templates.js';
 import { Scope } from '../auth/scope.js';
 import { AccountStatus } from '../channel-status/account-status.service.js';
 import { AccountResting } from '../channel-status/rest.js';
+import { GAVE_UP } from '../common/failures.js';
 import type { Config } from '../config.js';
 import { CONFIG, DATABASE } from '../db/db.module.js';
 import type { Database } from '../db/database.js';
@@ -23,6 +24,7 @@ import {
 import { forEach } from '../jobs/for-each.js';
 import { orWarn } from '../jobs/or-warn.js';
 import { notTurnedOff } from '../preferences/turned-off.js';
+import { lostOnes } from '../statistics/waiting.js';
 import { type DigestLine, digestTexts, writeDigest } from './digest.js';
 import { type MailTimes, Smtp, SmtpError, UNCONFIRMED } from './smtp.js';
 import { unsubscribeToken } from './unsubscribe-token.js';
@@ -268,6 +270,15 @@ export class DigestWorker implements OnApplicationBootstrap {
     this.logger.error(`Gave up on digest ${digestId}`);
   }
 
+  // Those that have no job any more. For the nightly clean-up.
+  async giveUpLost(): Promise<void> {
+    for (;;) {
+      const ids = await lostOnes(this.database.db, 'email');
+      if (!ids.length) return;
+      for (const id of ids) await this.giveUp(id);
+    }
+  }
+
   // Ends a digest that was never sent, and gives the person's mark back, so
   // that a later one says it: tomorrow's after a failure, which keeps its
   // code. When emails were off (skipped), the 24 hours are given back too.
@@ -284,7 +295,7 @@ export class DigestWorker implements OnApplicationBootstrap {
       const ends = mayHaveArrived ? 'failed' : status;
       await db
         .update(digests)
-        .set({ status: ends, error: ends === 'failed' ? (digest.error ?? 'gave-up') : null, updatedAt: sql`now()` })
+        .set({ status: ends, error: ends === 'failed' ? (digest.error ?? GAVE_UP) : null, updatedAt: sql`now()` })
         .where(eq(digests.id, digestId));
       if (mayHaveArrived) return;
       await db

@@ -85,6 +85,12 @@ const ROUTES: Route[] = [
     needs: 'manage',
     body: ({ failedId }) => ({ action: 'retry', ids: [failedId] }),
   },
+  {
+    method: 'POST',
+    path: '/customers/:id/apps/:app/lookups',
+    needs: 'manage',
+    body: ({ app }) => ({ person: `person-${app}` }),
+  },
   { method: 'GET', path: '/customers', needs: 'see' },
   { method: 'POST', path: '/customers', needs: 'own', body: () => ({ name: 'New' }) },
   { method: 'PATCH', path: '/customers/:id', needs: 'own', body: () => ({ name: 'Renamed', paused: true }) },
@@ -188,6 +194,8 @@ describe('who may see what on the page', () => {
       insert into digests (app, recipient, after_seq, upto_seq, created_at)
       select ${app}, 'someone', 0, 1, make_timestamptz(${number / 100}, 1, 1, 0, 0, 0)
       from generate_series(1, 7)`);
+    await db.execute(sql`
+      insert into digests (app, recipient, after_seq, upto_seq, status) values (${app}, ${`person-${app}`}, 0, 1, 'sent')`);
     await db.execute(sql`
       insert into account_status (account_id, settings_at, last_failure_at, failure_code, failing_since)
       select id, changed_at, now(), 'mail-refused', now() from accounts where id = ${accountId}`);
@@ -380,6 +388,18 @@ describe('who may see what on the page', () => {
       expect(answer).toStrictEqual(await act(action, nobody.failedId));
     }
     expect(await rowsOf(beta)).toEqual(before);
+  });
+
+  // POST too. Nobody learns that Beta knows someone, not even in an app of the
+  // same people.
+  it('a person of Beta is found by Beta only', async () => {
+    const find = (one: Ids, bearer: string, person: string) =>
+      send('POST', `/customers/${one.id}/apps/${one.app}/lookups`, bearer, { person });
+    const theirs = `person-${beta.app}`;
+    expect((await find(beta, await manager('beta'), theirs)).body).toMatchObject({ found: 'one', id: theirs });
+    const answer = await find(alpha, await manager(), theirs);
+    expect(answer).toStrictEqual({ status: 200, body: { found: 'none' } });
+    expect(answer).toStrictEqual(await find(alpha, await manager(), 'person-nobody'));
   });
 
   it.each(['app=:app', 'customer=:own&app=:app'])(
