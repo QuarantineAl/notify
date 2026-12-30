@@ -22,6 +22,8 @@ export interface FailedView {
   total: number;
   numbers: Map<string, number>;
   next: string | null;
+  // How far the server's clock is ahead of this device's.
+  aheadMs: number;
 }
 
 interface ActivityPageProps {
@@ -45,10 +47,11 @@ export function ActivityPage({ me, search }: ActivityPageProps) {
     const asked = inEvents(filters);
     // What can be chosen, and how many events each customer has, is in the
     // dashboard's answer.
-    const [{ choices, problems }, first] = await Promise.all([
+    const [{ choices, problems, answeredAt }, first] = await Promise.all([
       api.dashboard({ ...asked, days: filters.days }, signal, inBackground),
       api.failedEvents(asked, null, signal, inBackground),
     ]);
+    const aheadMs = answeredAt.getTime() - Date.now();
     const { total } = first;
     let { events, next } = first;
     for (let page = 1; page < pages.current.number && next; page++) {
@@ -59,7 +62,7 @@ export function ActivityPage({ me, search }: ActivityPageProps) {
     const numbers = new Map(
       problems.flatMap((problem) => (problem.kind === 'events' ? [[problem.customerId, problem.number]] : [])),
     );
-    newest.current = { choices, events, total, numbers, next };
+    newest.current = { choices, events, total, numbers, next, aheadMs };
     return newest.current;
   }, []);
 
@@ -116,6 +119,7 @@ export function ActivityPage({ me, search }: ActivityPageProps) {
               view={shown.view}
               filters={inEvents(shownFilters)}
               me={me}
+              pageTitle={heading}
               reload={async () => ((await answer.reload()) ? newest.current : null)}
               onOlder={() => pages.current.number++}
             />
@@ -124,7 +128,16 @@ export function ActivityPage({ me, search }: ActivityPageProps) {
           )}
         </div>
       )}
-      {findable.length > 0 && <FindPerson titleRef={finder} apps={findable} filtered={filters.app} choices={choices} />}
+      {findable.length > 0 && (
+        <FindPerson
+          // Someone found in an app doesn't stay under another one.
+          key={`${filters.customer} ${filters.app}`}
+          titleRef={finder}
+          apps={findable}
+          filtered={filters.app}
+          choices={choices}
+        />
+      )}
     </>
   );
 }

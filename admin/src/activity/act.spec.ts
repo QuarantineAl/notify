@@ -14,9 +14,10 @@ const events = (number: number, customerId = 'bistro'): FailedEvent[] =>
     failedAt: '2026-12-30T10:30:00.000Z',
     code: 'event-failed',
     retry: 'yes',
+    retryOnceOld: 'no-push',
   }));
 const allDone = (_customer: string, { ids }: PostFailedEvents): Promise<FailedEventsDone> =>
-  Promise.resolve({ done: ids.length, gone: 0, tooOld: 0 });
+  Promise.resolve({ done: ids.length, quiet: 0, gone: 0, tooOld: 0 });
 
 describe('acting on failed events', () => {
   it('goes customer by customer, as many at a time as the service takes, and says how far it is', async () => {
@@ -29,17 +30,27 @@ describe('acting on failed events', () => {
       ['salon', 'retry', 1],
     ]);
     expect(progress.mock.calls.flat()).toEqual([3, STEP + 3, STEP + 4]);
-    expect(outcome).toEqual({ done: STEP + 4, gone: 0, tooOld: 0, unknown: 0, untouched: 0, problem: null });
+    expect(outcome).toEqual({
+      done: STEP + 4,
+      quiet: 0,
+      gone: 0,
+      tooOld: 0,
+      unknown: 0,
+      untouched: 0,
+      problem: null,
+      isLeft: false,
+    });
   });
 
   it('adds up what the service says', async () => {
     const answers = [
-      { done: 1, gone: 2, tooOld: 0 },
-      { done: 0, gone: 1, tooOld: 1 },
+      { done: 1, quiet: 1, gone: 2, tooOld: 0 },
+      { done: 0, quiet: 0, gone: 1, tooOld: 1 },
     ];
     const post = () => Promise.resolve(answers.shift()!);
     expect(await act('retry', [...events(3), ...events(2, 'salon')], post)).toMatchObject({
       done: 1,
+      quiet: 1,
       gone: 3,
       tooOld: 1,
     });
@@ -62,12 +73,25 @@ describe('acting on failed events', () => {
     const post = vi.fn(allDone).mockRejectedValueOnce(new ApiError(kind, 'No answer.'));
     expect(await act('retry', [...events(3), ...events(7, 'salon')], post)).toEqual({
       done: 0,
+      quiet: 0,
       gone: 0,
       tooOld: 0,
       unknown: 3,
       untouched: 7,
       problem: 'No answer.',
+      isLeft: false,
     });
+  });
+
+  it('starts no other step once the list is left, and counts the one under way', async () => {
+    const left = new AbortController();
+    const post = vi.fn((customer: string, body: PostFailedEvents) => {
+      left.abort();
+      return allDone(customer, body);
+    });
+    const outcome = await act('discard', events(STEP + 7), post, undefined, left.signal);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject({ done: STEP, untouched: 7, problem: null, isLeft: true });
   });
 
   it('a login that ended half way does not say that nothing was changed', async () => {

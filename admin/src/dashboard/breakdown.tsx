@@ -87,7 +87,7 @@ function FailedShare({ counts }: { counts: (Counts | null)[] }) {
 function RowState({ row: { failing, push, email }, isOld }: { row: Row; isOld: boolean }) {
   const isSent = [push, email].some((counts) => counts && counts.sent + counts.unanswered > 0);
   if (!failing.length && !isSent) return <span className="state mute">Nothing sent</span>;
-  const text = failing.length ? `${capital(inWords(failing.map(nameOfChannel)))} failing` : 'Nothing failing';
+  const text = failing.length ? `${capital(inWords(failing.map(nameOfChannel)))} failing` : 'No account failing';
   return (
     <span className={`state ${isOld ? 'mute' : failing.length ? 'bad' : 'good'}`}>
       <Icon name={failing.length ? 'bad' : 'good'} />

@@ -1,8 +1,15 @@
-import type { FailedEvent } from '../../../service/src/admin/admin.contract.js';
-import { counted, inWords, number, when } from '../words.js';
+import type { FailedEvent, Retry } from '../../../service/src/admin/admin.contract.js';
+import { isOldNews } from '../../../service/src/common/retry.js';
+import { capital, counted, inWords, number, when } from '../words.js';
 import type { Action, Outcome } from './act.js';
 
 // How the page says what failed, and what became of it.
+
+// What a Retry would do at `now`. The answer of the service gets old while it
+// is on the page.
+export function retryAt({ retry, retryOnceOld, publishedAt }: FailedEvent, now: number): Retry {
+  return retry === 'yes' && isOldNews(new Date(publishedAt), now) ? retryOnceOld : retry;
+}
 
 // What to know before pressing Retry, or null.
 export function retryNote({ retry }: FailedEvent): string | null {
@@ -10,9 +17,9 @@ export function retryNote({ retry }: FailedEvent): string | null {
     case 'yes':
       return null;
     case 'no-push':
-      return 'It is more than an hour old, so phones stay quiet: Retry puts it only in the bell.';
+      return 'Phones stay quiet: it is more than an hour old';
     case 'no':
-      return 'It was only meant for phones, and it is too old for that: it can only be discarded.';
+      return 'Only meant for phones, and too old for that: it can only be discarded';
   }
 }
 
@@ -36,35 +43,69 @@ export interface Said {
 
 const PAST: Record<Action, string> = { retry: 'sent again', discard: 'discarded' };
 
-// `stillThere`: how many of them the list still shows. Null: it could not be
-// read again.
-export function outcomeText(action: Action, outcome: Outcome, stillThere: number | null): Said {
-  const { done, gone, tooOld, unknown, untouched, problem } = outcome;
+// On the page with the list. `stillThere`: how many of them it still shows, null
+// when it could not be read again. `quietBefore`: for how many the page said
+// that phones stay quiet.
+export function outcomeText(action: Action, outcome: Outcome, stillThere: number | null, quietBefore = 0): Said {
+  return said(action, outcome, { stillThere, quietBefore, isHere: true });
+}
+
+// On any other page, so with what it was about.
+export function keptText(action: Action, asked: FailedEvent[], outcome: Outcome, quietBefore: number): Said {
+  const { kind, text } = said(action, outcome, { stillThere: null, quietBefore, isHere: false });
+  const [first] = asked;
+  const what = first && asked.length === 1 ? `${first.type} of ${first.app}` : aboutEvents(asked);
+  return { kind, text: `${capital(action)}, ${what}: ${text}` };
+}
+
+interface Around {
+  stillThere: number | null;
+  quietBefore: number;
+  // The list is on the same page.
+  isHere: boolean;
+}
+
+function said(action: Action, outcome: Outcome, { stillThere, quietBefore, isHere }: Around): Said {
+  const { done, quiet, gone, tooOld, unknown, untouched, problem, isLeft } = outcome;
   const isOne = done + gone + tooOld + unknown + untouched === 1;
+  const isNew = quiet !== quietBefore;
+  const list = isHere ? 'the list' : 'the list in Activity';
+  const why = isLeft ? ', because you left the list' : '';
   const parts = [
     problem,
-    done > 0 && doneText(action, done, isOne),
-    gone > 0 && (isOne ? goneText(stillThere) : severalGone(gone, stillThere)),
+    done > 0 && action === 'discard' && `${eventsOf(done, isOne)} ${done === 1 ? 'was' : 'were'} discarded.`,
+    done > 0 && action === 'retry' && againText(eventsOf(done, isOne), done, isOne && isNew && quiet > 0, isHere),
+    done > 0 && action === 'retry' && isNew && quietText(quiet, isOne),
+    gone > 0 && (isOne ? goneText(stillThere) : severalGone(gone)),
     tooOld > 0 &&
       (isOne
         ? 'The event was only meant for phones, and it is too old for that by now. It can only be discarded.'
         : `${number(tooOld)} ${tooOld === 1 ? 'is' : 'are'} too old by now for phones, and meant for nothing else: only Discard is left.`),
     unknown > 0 &&
       (isOne
-        ? 'Whether it worked is not known: the list shows what is left.'
-        : `Whether ${done ? 'another ' : ''}${number(unknown)} ${unknown === 1 ? 'was' : 'were'}${done ? '' : ` ${PAST[action]}`}, is not known: the list shows what is left.`),
+        ? `Whether it worked is not known: ${list} shows what is left.`
+        : `Whether ${done ? 'another ' : ''}${number(unknown)} ${unknown === 1 ? 'was' : 'were'}${done ? '' : ` ${PAST[action]}`}, is not known: ${list} shows what is left.`),
     untouched > 0 &&
-      (isOne ? 'The event was not touched.' : `${number(untouched)} ${untouched === 1 ? 'was' : 'were'} not touched.`),
+      `${isOne ? 'The event' : number(untouched)} ${untouched === 1 ? 'was' : 'were'} not touched${why}.`,
   ];
   return { kind: problem ? 'bad' : done ? 'good' : 'waiting', text: parts.filter(Boolean).join(' ') };
 }
 
-function doneText(action: Action, done: number, isOne: boolean): string {
-  const events = isOne ? 'The event' : counted(done, 'event', 'events');
-  if (action === 'discard') return `${events} ${done === 1 ? 'was' : 'were'} discarded.`;
-  return done === 1
-    ? `${events} is on its way again. If it fails again, it comes back here.`
-    : `${events} are on their way again. What fails again comes back here.`;
+const eventsOf = (done: number, isOne: boolean): string => (isOne ? 'The event' : counted(done, 'event', 'events'));
+
+function againText(events: string, done: number, isQuiet: boolean, isHere: boolean): string {
+  const back = isHere ? 'here' : 'in Activity';
+  if (done > 1) return `${events} are on their way again. What fails again comes back ${back}.`;
+  const quiet = isQuiet ? ', but phones stay quiet: it is more than an hour old by now' : '';
+  return `${events} is on its way again${quiet}. If it fails again, it comes back ${back}.`;
+}
+
+// Only when it isn't what the page said before the click.
+function quietText(quiet: number, isOne: boolean): string | null {
+  if (isOne) return quiet ? null : 'Phones get it too: it is not an hour old yet.';
+  return quiet
+    ? `Phones stay quiet for ${number(quiet)} of them, which ${quiet === 1 ? 'is' : 'are'} more than an hour old.`
+    : 'None of them is more than an hour old, so phones get them too.';
 }
 
 // Not there any more, or held by something else at that moment: the service
@@ -76,9 +117,8 @@ function goneText(stillThere: number | null): string {
     : 'The event was already gone: someone else sent it again or discarded it, or its app took it back.';
 }
 
-function severalGone(gone: number, stillThere: number | null): string {
-  const text = `${number(gone)} ${gone === 1 ? 'was' : 'were'} already gone`;
-  return stillThere === 0
-    ? `${text}.`
-    : `${text}, or something else is working on ${gone === 1 ? 'it' : 'them'} right now.`;
-}
+// They can be on a page of the list that isn't open.
+const severalGone = (gone: number): string =>
+  gone === 1
+    ? '1 was already handled, or is being handled right now.'
+    : `${number(gone)} were already handled, or are being handled right now.`;

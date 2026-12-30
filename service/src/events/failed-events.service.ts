@@ -6,9 +6,11 @@ import type {
   FailedEventsPage,
   FailedEventsQuery,
   PostFailedEvents,
+  Retry,
 } from '../admin/admin.contract.js';
 import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { CustomerId, Scope } from '../auth/scope.js';
+import { isOldNews } from '../common/retry.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { DATABASE } from '../db/db.module.js';
 import { type Database, type Db, SAME_MOMENT, type Tx } from '../db/database.js';
@@ -27,8 +29,6 @@ import {
 import type { FanOutJob } from './fan-out.js';
 
 const PAGE = 50;
-// After this long a push is old news, and phones would ring for it.
-const PUSH_MS = 3_600_000;
 
 type Filters = Omit<FailedEventsQuery, 'before'>;
 
@@ -67,6 +67,7 @@ export class FailedEvents {
             // The only one the worker has for an event (FanOutWorker).
             code: 'event-failed',
             retry: retryOf(channels, at),
+            retryOnceOld: retryOnceOld(channels),
           };
         }),
         total: counts.reduce((total, { number }) => total + number, 0),
@@ -88,32 +89,39 @@ export class FailedEvents {
     return this.database.transaction(async (tx) => {
       await this.customers.requireUnremoved(id, tx.db);
       const held = await holdDeadEvents(tx.sql, id, asked);
-      const again = action === 'retry' ? await this.sendAgain(tx, id, held) : held;
+      const { again, quiet } = action === 'retry' ? await this.sendAgain(tx, id, held) : { again: held, quiet: 0 };
       const done = again.map((event) => event.id);
       if (done.length) {
         await this.boss.deleteJob(FAN_OUT_DEAD, done, { db: tx.sql });
         await this.record(tx, id, by, action, again);
       }
-      return { done: done.length, gone: asked.length - held.length, tooOld: held.length - done.length };
+      return { done: done.length, quiet, gone: asked.length - held.length, tooOld: held.length - done.length };
     });
   }
 
   // As the same event with its old number, so nobody gets it twice and newer
-  // news on the same line stays. Returns those that were not too old.
-  private async sendAgain({ db, sql }: Tx, customerId: string, held: DeadJob[]): Promise<DeadJob[]> {
+  // news on the same line stays. Returns those that were not too old,
+  // and for how many of them phones stay quiet.
+  private async sendAgain(
+    { db, sql }: Tx,
+    customerId: string,
+    held: DeadJob[],
+  ): Promise<{ again: DeadJob[]; quiet: number }> {
     const published = await publishedAt(
       db,
       held.map(({ data }) => data),
     );
+    let quiet = 0;
     const again = held.flatMap(({ id, data }) => {
       const retry = retryOf(data.channels, published.get(data.eventId));
       if (retry === 'no') return [];
+      if (retry === 'no-push') quiet++;
       return [{ id, data: retry === 'yes' ? data : { ...data, channels: { ...data.channels, push: false } } }];
     });
     const group = { id: customerId };
     const jobs = again.map(({ data }) => ({ data, group, deleteAfterSeconds: DONE_JOB_SECONDS }));
     if (jobs.length) await this.boss.insert(FAN_OUT, jobs, { db: sql });
-    return again;
+    return { again, quiet };
   }
 
   // One line in the history for each app.
@@ -151,8 +159,10 @@ async function publishedAt(db: Db, events: { eventId: string }[]): Promise<Map<s
   return new Map(rows.map(({ id, at }) => [id, at]));
 }
 
-function retryOf({ inApp, push }: FanOutJob['channels'], published: Date | undefined): FailedEvent['retry'] {
-  const isOld = !published || Date.now() - published.getTime() > PUSH_MS;
-  if (!push || !isOld) return 'yes';
+const retryOf = (channels: FanOutJob['channels'], published: Date | undefined): Retry =>
+  published && !isOldNews(published, Date.now()) ? 'yes' : retryOnceOld(channels);
+
+function retryOnceOld({ inApp, push }: FanOutJob['channels']): Retry {
+  if (!push) return 'yes';
   return inApp ? 'no-push' : 'no';
 }

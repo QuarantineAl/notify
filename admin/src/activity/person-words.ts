@@ -28,7 +28,7 @@ const REASONS: Record<string, string> = {
   MessageRateExceeded: 'the phone got too many in a short time',
   unreachable: NO_ANSWER,
   'http-5xx': NO_ANSWER,
-  'gave-up': 'it was tried several times and never worked',
+  'gave-up': 'notify could not send it and gave up',
   'event-failed': 'the event could not be put in the bell',
   'channel-off': 'it was switched off by then',
   unreadable: 'the saved password or token could not be opened',
@@ -47,22 +47,24 @@ export interface Became {
   isBad: boolean;
 }
 
+// The worker has many reasons for it, and keeps none.
+const HELD_BACK: [string, string] = ['held back', 'it was no longer wanted, or could not be sent any more'];
 const PUSHES: Record<Exclude<Outcome, 'failed'>, [what: string, meaning: string]> = {
   sent: ['accepted', 'Google or Apple took it'],
-  skipped: ['held back', 'nobody needed it any more, or push was off by then'],
+  skipped: HELD_BACK,
   unanswered: ['without an answer', 'Expo took it, but has not said what became of it'],
   waiting: ['waiting', 'it was not sent yet'],
 };
 const EMAILS: typeof PUSHES = {
   sent: ['sent', 'the mail server took it'],
-  skipped: ['held back', 'nothing was left to say, or email was off by then'],
+  skipped: HELD_BACK,
   unanswered: ['without an answer', 'nobody has said what became of it'],
   waiting: ['waiting', 'it was not sent yet'],
 };
 
 function becameOf(words: typeof PUSHES, outcome: Outcome, code: string | null): [what: string, meaning: string] {
   if (outcome === 'failed') return ['failed', reasonFor(code ?? 'unknown')];
-  if (outcome === 'waiting' && code) return ['waiting', `${reasonFor(code)}, so notify tries again`];
+  if (outcome === 'waiting' && code) return ['waiting', `${reasonFor(code)}. notify tries again`];
   return words[outcome];
 }
 

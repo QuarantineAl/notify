@@ -1,6 +1,6 @@
 import { createServer, type AddressInfo } from 'node:net';
 import axe from 'axe-core';
-import { type Browser, chromium, type Locator, type Page } from 'playwright';
+import { type Browser, chromium, type Locator, type Page, type Route } from 'playwright';
 import { expect } from 'vitest';
 import { BUILT_PAGE } from '../../src/admin/page.js';
 import type { Harness } from './harness.js';
@@ -130,6 +130,11 @@ export const hasFocus = (control: Locator): Promise<boolean> =>
   control.evaluate((element: any) => element === element.ownerDocument.activeElement);
 
 export const heading = ({ page }: Visit, name: string) => page.getByRole('heading', { level: 1, name, exact: true });
+// The answer to it, for a test that holds it back or looks into it. Asked from
+// here it goes past the route that adds the login.
+export const fetchAs = ({ login }: Visit, route: Route) =>
+  route.fetch({ headers: { ...route.request().headers(), authorization: `Bearer ${login.token}` } });
+
 export const button = ({ page }: Visit, name: string) => page.getByRole('button', { name, exact: true });
 export const link = ({ page }: Visit, name: string) => page.getByRole('link', { name, exact: true });
 export const section = ({ page }: Visit, name: string) => page.getByRole('region', { name, exact: true });

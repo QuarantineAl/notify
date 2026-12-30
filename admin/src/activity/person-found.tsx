@@ -18,12 +18,14 @@ interface PersonFoundProps {
   titleRef: Ref<HTMLHeadingElement>;
   app: Choices['apps'][number];
   view: Found;
+  // Aborted once the next search starts: then nothing of this one counts.
+  search: AbortSignal;
   // With older lines, or without the person when they are gone meanwhile.
   onView: (view: LookupView) => void;
 }
 
 // What one person was sent, and what is true for them now.
-export function PersonFound({ titleRef, app, view, onView }: PersonFoundProps) {
+export function PersonFound({ titleRef, app, view, search, onView }: PersonFoundProps) {
   const lines = useRef<HTMLDivElement>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -34,7 +36,8 @@ export function PersonFound({ titleRef, app, view, onView }: PersonFoundProps) {
     setProblem(null);
     try {
       // Their id, not what was entered: it is the same search only like that.
-      const page = await api.findPerson(app.customerId, app.app, { person: view.id, before: view.next });
+      const page = await api.findPerson(app.customerId, app.app, { person: view.id, before: view.next }, search);
+      if (search.aborted) return;
       flushSync(() => onView(page.found === 'one' ? { ...page, lines: [...view.lines, ...page.lines] } : page));
       // The button is gone now: go on with the first of the new lines. Each
       // has a list inside it too.
@@ -42,7 +45,7 @@ export function PersonFound({ titleRef, app, view, onView }: PersonFoundProps) {
         lines.current?.querySelectorAll<HTMLElement>('.list > li')[view.lines.length]?.focus();
       }
     } catch (error) {
-      setProblem(messageOf(error));
+      if (!search.aborted) setProblem(messageOf(error));
     } finally {
       setIsLoading(false);
     }
@@ -189,12 +192,13 @@ function Meanings() {
             <b>Accepted</b> and <b>sent</b> don't prove that it arrived.
           </li>
           <li>
-            <b>No push:</b> they had no phone then or had turned it off, or push was off, or this kind of news has none.
+            <b>No push:</b> no phone was asked to show it. For example because they had none then or had turned it off,
+            or because it was sent again after more than an hour.
           </li>
           <li>
-            <b>Not in the bell:</b> it was only meant for phones, or the app took it back.
+            <b>Not in the bell:</b> it isn't there now. It may have been only for phones, or its app took it back, or
+            newer news took its place.
           </li>
-          <li>Newer news can take the place of older news. Then only the newest is here.</li>
         </ul>
       </details>
     </div>

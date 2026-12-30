@@ -1,4 +1,4 @@
-import { type Ref, useRef, useState } from 'react';
+import { type Ref, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { LookupView } from '../../../service/src/admin/admin.contract.js';
 import { api, type FieldErrors } from '../api.js';
@@ -16,7 +16,8 @@ import { groupPeople, type OneOfSeveral } from './person-words.js';
 
 type App = Choices['apps'][number];
 // Where was looked, and what came of it.
-type Answer = { app: App; view: LookupView };
+// `search`: tells it from the one before, and stops when the next one starts.
+type Answer = { app: App; view: LookupView; search: AbortSignal; number: number };
 
 interface FindPersonProps {
   titleRef: Ref<HTMLHeadingElement>;
@@ -30,14 +31,12 @@ interface FindPersonProps {
 // What someone was sent, for whoever they ask why nothing came. What is entered
 // stays in this form: it never gets into the address or any storage.
 export function FindPerson({ titleRef, apps, filtered, choices }: FindPersonProps) {
-  const [chosen, setChosen] = useState<{ app: string; under: string | undefined } | null>(null);
+  const [name, setName] = useState(filtered ?? '');
   const [typed, setTyped] = useState('');
   const [answer, setAnswer] = useState<Answer | null>(null);
   const result = useRef<HTMLHeadingElement>(null);
   const form = useForm<string>('Nothing was looked up.');
 
-  // A new filter chooses the app again.
-  const name = (chosen?.under === filtered ? chosen?.app : undefined) ?? filtered ?? '';
   const app = apps.find((one) => one.app === name) ?? (apps.length === 1 ? apps[0] : undefined);
   const person = typed.trim();
 
@@ -46,16 +45,41 @@ export function FindPerson({ titleRef, apps, filtered, choices }: FindPersonProp
     ...(!person && { person: 'Enter an email address or an id' }),
   });
 
+  // The newest search. What an older one still brings is of someone else.
+  const newest = useRef<AbortController>(null);
+  const number = useRef(0);
+  const leave = () => {
+    newest.current?.abort();
+    setAnswer(null);
+  };
+  useEffect(() => () => newest.current?.abort(), []);
+
   const look = async (inApp: App, whom: string) => {
-    const view = await api.findPerson(inApp.customerId, inApp.app, { person: whom });
-    flushSync(() => setAnswer({ app: inApp, view }));
-    // Whoever is not found is most likely entered again.
-    if (view.found !== 'none') result.current?.focus();
+    newest.current?.abort();
+    const search = new AbortController();
+    newest.current = search;
+    try {
+      const view = await api.findPerson(inApp.customerId, inApp.app, { person: whom }, search.signal);
+      if (search.signal.aborted) return null;
+      flushSync(() => setAnswer({ app: inApp, view, search: search.signal, number: ++number.current }));
+      // Whoever is not found is most likely entered again.
+      if (view.found !== 'none') result.current?.focus();
+    } catch (error) {
+      if (!search.signal.aborted) throw error;
+    }
     return null;
   };
   const find = () => {
-    setAnswer(null);
+    leave();
     return look(app!, person);
+  };
+  const choose = (next: string) => {
+    // What was entered before the first app was chosen is for that one.
+    if (app) {
+      leave();
+      setTyped('');
+    }
+    setName(next);
   };
 
   const view = answer?.view;
@@ -72,12 +96,7 @@ export function FindPerson({ titleRef, apps, filtered, choices }: FindPersonProp
           <div className="pair">
             <Field label="App" error={form.errors.app}>
               {(control) => (
-                <Select
-                  {...control}
-                  name="app"
-                  value={app?.app ?? ''}
-                  onChange={(event) => setChosen({ app: event.target.value, under: filtered })}
-                >
+                <Select {...control} name="app" value={app?.app ?? ''} onChange={(event) => choose(event.target.value)}>
                   {!app && <option value="">Choose an app</option>}
                   {apps.map((one) => (
                     <option key={one.app} value={one.app}>
@@ -121,6 +140,7 @@ export function FindPerson({ titleRef, apps, filtered, choices }: FindPersonProp
       {view?.found === 'several' && (
         <Several
           titleRef={result}
+          app={answer!.app.app}
           people={groupPeople(view.people)}
           doing={form.doing}
           onChoose={(id) => void form.run(id, () => look(answer!.app, id))}
@@ -128,12 +148,13 @@ export function FindPerson({ titleRef, apps, filtered, choices }: FindPersonProp
       )}
       {view?.found === 'one' && (
         <PersonFound
-          // Someone else, or a new search: older lines of before don't stay.
-          key={view.id}
+          // Nothing of the search before stays, also when it is the same person.
+          key={answer!.number}
           titleRef={result}
           app={answer!.app}
           view={view}
-          onView={(next: LookupView) => setAnswer({ app: answer!.app, view: next })}
+          search={answer!.search}
+          onView={(next: LookupView) => setAnswer({ ...answer!, view: next })}
         />
       )}
     </>
@@ -166,15 +187,19 @@ function Nobody({ app }: { app: string }) {
 
 interface SeveralProps {
   titleRef: Ref<HTMLHeadingElement>;
+  app: string;
   people: OneOfSeveral[];
   // Whose lines are on their way.
   doing: string | null;
   onChoose: (id: string) => void;
 }
 
-function Several({ titleRef, people, doing, onChoose }: SeveralProps) {
+function Several({ titleRef, app, people, doing, onChoose }: SeveralProps) {
   return (
-    <Section title={`${counted(people.length, 'person has', 'people have')} this address`} titleRef={titleRef}>
+    <Section
+      title={`${counted(people.length, 'person has', 'people have')} this address in ${app}`}
+      titleRef={titleRef}
+    >
       <p>Choose who is meant.</p>
       <List>
         {people.map(({ id, tenants, seenAt }) => (

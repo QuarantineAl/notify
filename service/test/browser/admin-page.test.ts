@@ -29,6 +29,7 @@ import {
   clock,
   DESKTOP,
   field,
+  fetchAs,
   gate,
   hasFocus,
   heading,
@@ -336,7 +337,7 @@ describe('Customers', () => {
     expect(text).toContain(failureMeaning('mail-login-refused', 'team'));
     expect(text).toContain(clock(since));
     expect(text).toContain('Used by menuqr');
-    expect(await visited.page.getByRole('status').allTextContents()).toEqual([title]);
+    expect(await main(visited).getByRole('status').allTextContents()).toEqual([title]);
     // Above everything that is fine.
     const { y } = (await alert.boundingBox())!;
     expect(y).toBeLessThan((await visited.page.getByRole('table').boundingBox())!.y);
@@ -781,7 +782,7 @@ describe('the form of an account', () => {
     expect(await server.inputValue()).toBe('not a server');
     expect(await field(visited, 'Password').inputValue()).toBe('typed-password');
     // Seen at the field; the status is only for who can't see that.
-    expect(await visited.page.getByRole('status').allTextContents()).toEqual(['Not saved. See the marked field.']);
+    expect(await main(visited).getByRole('status').allTextContents()).toEqual(['Not saved. See the marked field.']);
     expect(await main(visited).locator('.notice').count()).toBe(0);
     await visited.looksRight();
   });
@@ -1325,7 +1326,7 @@ describe("a customer's people", () => {
       await page.route(
         `**/admin/api/${name}`,
         async (route: Route) => {
-          const response = await route.fetch();
+          const response = await fetchAs(visited, route);
           held[index]!.release();
           await late.opened;
           // The page may have stopped waiting for it.
@@ -1344,12 +1345,18 @@ describe("a customer's people", () => {
     visited.expected.add('404');
     await page.goBack();
     await heading(visited, "You are not on any customer's list").waitFor();
+    // Everything shown from here on: the page would soon put a wrong one right.
+    await page.evaluate(`
+      window.shown = [];
+      const main = document.querySelector('main');
+      new MutationObserver(() => shown.push(main.innerText)).observe(main, { childList: true, subtree: true });
+    `);
     late.release();
     for (const { opened } of arrived) await opened;
     // Asked after them, so the page has had both by then.
     await page.evaluate("fetch('/admin/api/me').then((answer) => answer.text())");
-    expect(await main(visited).innerText()).not.toContain('Bistro Group');
-    expect(await heading(visited, "You are not on any customer's list").isVisible()).toBe(true);
+    const shown = [...(await page.evaluate<string[]>('shown')), await main(visited).innerText()];
+    expect(shown.filter((text) => !text.startsWith("You are not on any customer's list"))).toEqual([]);
   });
 
   it('a manager who may only look from now on sees that at the next click, and the form goes', async () => {

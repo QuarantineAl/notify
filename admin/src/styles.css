@@ -965,8 +965,47 @@ table.numbers .state {
   min-width: 0;
 }
 
-.event .button.quiet {
+.event .button.quiet,
+.both .button.quiet {
   color: var(--ink);
+}
+
+/* Goes to the next line as one. */
+.whole {
+  display: inline-block;
+}
+
+/* Matters before the click, so it has a line of its own. */
+.event .note {
+  display: flex;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.note .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* On every page, between the bar and the page itself. */
+.kept > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 76rem;
+  margin: auto;
+  padding: 1.5rem var(--gutter) 0;
+}
+
+.kept .notice {
+  flex: 1 1 18rem;
+}
+
+.kept .notice p {
+  max-width: none;
 }
 
 /* An id has to be compared letter by letter. */
@@ -976,6 +1015,13 @@ table.numbers .state {
 
 .days {
   gap: 1.75rem;
+}
+
+/* Clearly below the title of the section. */
+.days h3 {
+  color: var(--mute);
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
 
 .event:focus-visible,

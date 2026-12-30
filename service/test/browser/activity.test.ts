@@ -30,6 +30,7 @@ import {
   button,
   clock,
   DESKTOP,
+  fetchAs,
   gate,
   hasFocus,
   heading,
@@ -117,9 +118,6 @@ const start = async (path = '/activity', options: Start = {}): Promise<Visit> =>
   return visited;
 };
 
-// What asks for it here goes past the route that adds the login.
-const fetchAs = ({ login }: Visit, route: Route) =>
-  route.fetch({ headers: { ...route.request().headers(), authorization: `Bearer ${login.token}` } });
 const addressOf = ({ page }: Visit) => page.url().replace(admin.url, '');
 const failedEvents = (visited: Visit) => section(visited, 'Failed events');
 // The rows of the list, not what is said between them.
@@ -186,7 +184,8 @@ describe('failed events', () => {
     expect(first).toContain('menuqr, Bistro Group');
     expect(first).toContain('For 1 person');
     expect(first).toContain(`Sent ${dayAndTime(minutesAgo(25))}, failed ${dayAndTime(minutesAgo(5))}`);
-    expect(first).toContain('An event could not be put in the bell.');
+    // Said once above all of them.
+    expect(first).not.toContain('could not be put in the bell');
     expect(await rowOf(visited, 'order.new').innerText()).toContain('For 1,240 people');
     // When it was sent is no longer known, so the page doesn't say it.
     const old = await rowOf(visited, 'visit.moved').innerText();
@@ -196,7 +195,7 @@ describe('failed events', () => {
     const text = await failedEvents(visited).innerText();
     expect(text).toContain('3 events could not be put in the bell, so people are missing news.');
     expect(text).toContain('Each is kept for 7 days.');
-    expect(text).toContain("The worker's log says why.");
+    expect(text).toMatch(/Each is kept for 7 days\. The worker's log says why\./);
     expect(await main(visited).innerText()).not.toMatch(/SECRET|person-|NaN|undefined|event-failed/);
     await visited.looksRight();
   });
@@ -258,8 +257,8 @@ describe('retry', () => {
     ]);
     const visited = await start();
     await rowOf(visited, 'order.ready').waitFor();
-    expect(await rowOf(visited, 'order.new').innerText()).not.toContain('phones');
-    expect(await rowOf(visited, 'order.ready').innerText()).toContain('phones stay quiet');
+    expect(await rowOf(visited, 'order.new').innerText()).not.toContain('hones');
+    expect(await rowOf(visited, 'order.ready').innerText()).toContain('Phones stay quiet');
 
     // By keyboard, as on every page.
     await visited.tabTo(inRow(rowOf(visited, 'order.ready'), 'Retry'));
@@ -312,7 +311,9 @@ describe('retry', () => {
       { type: 'order.new', sent: 50, failed: 5, channels: { inApp: false } },
     ]);
     const visited = await start();
-    await rowOf(visited, 'order.old').getByText('it can only be discarded').waitFor();
+    await rowOf(visited, 'order.old')
+      .getByText(/can only be discarded/)
+      .waitFor();
     expect(await inRow(rowOf(visited, 'order.old'), 'Retry').count()).toBe(0);
     expect(await inRow(rowOf(visited, 'order.old'), 'Discard').count()).toBe(1);
     await visited.looksRight();
@@ -373,6 +374,225 @@ describe('retry', () => {
   });
 });
 
+describe('the hour in which phones still get a push', () => {
+  it('passes while the page is open: the row says so by itself', async () => {
+    await seedBistro();
+    await seedFailed(admin, 'menuqr', [
+      { type: 'order.new', sent: 57 },
+      { type: 'order.late', sent: 57, failed: 6, channels: { inApp: false } },
+      { type: 'order.quiet', sent: 57, failed: 7, channels: { push: false } },
+    ]);
+    const visited = await prepare();
+    await visited.page.clock.install();
+    await visited.page.goto('/activity');
+    await rowOf(visited, 'order.new').waitFor();
+    expect(await failedEvents(visited).innerText()).not.toMatch(/hones/);
+    await inRow(rowOf(visited, 'order.late'), 'Retry').focus();
+    await visited.page.clock.runFor(4 * 60_000);
+    await rowOf(visited, 'order.new').getByText('Phones stay quiet').waitFor();
+    expect(await rowOf(visited, 'order.late').innerText()).toMatch(/can only be discarded/);
+    expect(await inRow(rowOf(visited, 'order.late'), 'Retry').count()).toBe(0);
+    await expect.poll(() => hasFocus(rowOf(visited, 'order.late'))).toBe(true);
+    // It never was for phones.
+    expect(await rowOf(visited, 'order.quiet').innerText()).not.toMatch(/hones/);
+  });
+
+  it('passes while the question for all is open: its numbers follow', async () => {
+    await seedBistro();
+    await seedFailed(admin, 'menuqr', [
+      { type: 'order.new', sent: 57 },
+      { type: 'order.late', sent: 57, channels: { inApp: false } },
+      { type: 'order.ready', sent: 10 },
+    ]);
+    const visited = await prepare();
+    await visited.page.clock.install();
+    await visited.page.goto('/activity');
+    await button(visited, 'Retry all 3').click();
+    await inDialog(visited, 'Retry 3 events').waitFor();
+    expect(await dialog(visited).innerText()).not.toMatch(/hones/);
+    await visited.page.clock.runFor(4 * 60_000);
+    await inDialog(visited, 'Retry 2 events').waitFor();
+    const text = await dialog(visited).innerText();
+    expect(text).toContain('1 is more than an hour old: phones stay quiet');
+    expect(text).toContain('1 can only be discarded');
+  });
+
+  it('passed for the service, but not yet for the page: that is said afterwards', async () => {
+    await seedBistro();
+    await seedFailed(admin, 'menuqr', [{ type: 'order.new' }, { type: 'order.ready' }, { type: 'order.late' }]);
+    const visited = await start();
+    await rowOf(visited, 'order.new').waitFor();
+    await database.db.update(idempotencyKeys).set({ createdAt: minutesAgo(90) });
+    await inRow(rowOf(visited, 'order.new'), 'Retry').click();
+    await saysAfterwards(
+      visited,
+      /^The event is on its way again, but phones stay quiet: it is more than an hour old by now\./,
+    );
+    // The page knows by now, says it before, and so not again afterwards.
+    await inRow(rowOf(visited, 'order.ready'), 'Retry').click();
+    await saysAfterwards(visited, /^The event is on its way again\. If/);
+  });
+});
+
+// More than one step of the service.
+const seedMany = () =>
+  seedFailed(
+    admin,
+    'menuqr',
+    Array.from({ length: 510 }, () => ({})),
+  );
+// Holds the answer to the first step.
+const holdStep = async (visited: Visit) => {
+  const [arrived, answer] = [gate(), gate()];
+  const steps: number[] = [];
+  await visited.page.route('**/customers/*/failed-events', async (route: Route) => {
+    steps.push((route.request().postDataJSON() as { ids: string[] }).ids.length);
+    const response = await fetchAs(visited, route);
+    arrived.release();
+    await answer.opened;
+    await route.fulfill({ response });
+  });
+  return { arrived, answer, steps };
+};
+// What is said on every page, after the list was left.
+const kept = ({ page }: Visit) => page.locator('.kept');
+
+describe('leaving while it works', () => {
+  it('by the back button: no other step starts, and the next page says what was done', async () => {
+    await seedBistro();
+    await seedMany();
+    const visited = await start('/history');
+    await link(visited, 'Activity').click();
+    await button(visited, 'Discard all 510').click();
+    const { arrived, answer, steps } = await holdStep(visited);
+    await inDialog(visited, 'Discard 510 events').click();
+    await arrived.opened;
+    await visited.page.goBack();
+    await heading(visited, 'History').waitFor();
+    answer.release();
+    await kept(visited)
+      .getByText(
+        'Discard, 510 events of menuqr: 500 events were discarded. 10 were not touched, because you left the list.',
+      )
+      .waitFor();
+    expect(steps).toEqual([500]);
+    expect((await eventsLeft(admin)).failed).toHaveLength(10);
+    await visited.looksRight();
+
+    // Until it is closed, on every page.
+    await link(visited, 'Dashboard').click();
+    await heading(visited, 'Dashboard').waitFor();
+    await kept(visited).getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => kept(visited).innerText()).toBe('');
+    expect(await hasFocus(heading(visited, 'Dashboard'))).toBe(true);
+  });
+
+  it('by going back to other filters', async () => {
+    await seedBistro();
+    await seedSalon();
+    await seedMany();
+    const visited = await start();
+    await filter(visited, 'App').selectOption('menuqr');
+    await button(visited, 'Clear filters').waitFor();
+    await failedEvents(visited).locator('..').and(visited.page.locator('[aria-busy=false]')).waitFor();
+    const { arrived, answer, steps } = await holdStep(visited);
+    await button(visited, 'Discard all 510').click();
+    await inDialog(visited, 'Discard 510 events').click();
+    await arrived.opened;
+    await visited.page.goBack();
+    await dialog(visited).waitFor({ state: 'detached' });
+    await expect.poll(() => hasFocus(heading(visited, 'Activity'))).toBe(true);
+    answer.release();
+    await kept(visited)
+      .getByText(/500 events were discarded\. 10 were not touched/)
+      .waitFor();
+    expect(steps).toEqual([500]);
+    await visited.looksRight();
+
+    // The next action takes its place.
+    await visited.page.reload();
+    await button(visited, 'Discard all 10').waitFor();
+    expect(await kept(visited).innerText()).toBe('');
+  });
+
+  it('during a single Retry', async () => {
+    await seedBistro();
+    await seedFailed(admin, 'menuqr', [{ type: 'order.new' }, { type: 'order.ready', failed: 6 }]);
+    const visited = await start();
+    const { arrived, answer } = await holdStep(visited);
+    await inRow(rowOf(visited, 'order.new'), 'Retry').click();
+    await arrived.opened;
+    await link(visited, 'Dashboard').click();
+    await heading(visited, 'Dashboard').waitFor();
+    answer.release();
+    await kept(visited)
+      .getByText(
+        'Retry, order.new of menuqr: The event is on its way again. If it fails again, it comes back in Activity.',
+      )
+      .waitFor();
+    await link(visited, 'Activity').click();
+    await visited.page.unroute('**/customers/*/failed-events');
+    await inRow(rowOf(visited, 'order.ready'), 'Retry').click();
+    await saysAfterwards(visited, /on its way again/);
+    expect(await kept(visited).innerText()).toBe('');
+  });
+
+  it('by closing the tab: the browser asks, as long as it works', async () => {
+    await seedBistro();
+    await seedFailed(admin, 'menuqr', [{ type: 'order.new' }]);
+    const visited = await start();
+    const { page } = visited;
+    const asked: string[] = [];
+    page.on('dialog', (question) => {
+      asked.push(question.type());
+      void question.dismiss();
+    });
+    const { arrived, answer } = await holdStep(visited);
+    await inRow(rowOf(visited, 'order.new'), 'Retry').click();
+    await arrived.opened;
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => asked).toEqual(['beforeunload']);
+    answer.release();
+    await saysAfterwards(visited, /on its way again/);
+    const closed = page.waitForEvent('close');
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    expect(asked).toHaveLength(1);
+  });
+
+  it('losing the right half way: what was done is still said, but not to the next person', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const bistro = await seedBistro();
+    await putOnList(bistro, DRITA, 'manager');
+    await seedMany();
+    const drita = await loginOf(DRITA);
+    const visited = await start('/activity', { token: drita });
+    visited.expected.add('403');
+    const { arrived, answer, steps } = await holdStep(visited);
+    await button(visited, 'Discard all 510').click();
+    await inDialog(visited, 'Discard 510 events').click();
+    await arrived.opened;
+    await database.db.update(members).set({ role: 'viewer' });
+    answer.release();
+    await failedEvents(visited).getByText('Someone who can change settings').waitFor();
+    await kept(visited)
+      .getByText(/500 events were discarded\. 10 were not touched\./)
+      .waitFor();
+    expect(steps).toEqual([500, 10]);
+    await visited.looksRight();
+
+    // Someone else signs in, in another tab.
+    visited.login.token = owner;
+    await link(visited, 'History').click();
+    await link(visited, 'Customers').waitFor();
+    expect(await kept(visited).innerText()).toBe('');
+    visited.login.token = drita;
+    await link(visited, 'Dashboard').click();
+    await link(visited, 'Settings').waitFor();
+    expect(await kept(visited).innerText()).toBe('');
+  });
+});
+
 describe('discard', () => {
   it('asks first and says what it means, and can be left', async () => {
     await seedBistro();
@@ -386,7 +606,7 @@ describe('discard', () => {
     await dialog(visited).getByRole('heading', { name: 'Discard this event?' }).waitFor();
     const text = await dialog(visited).innerText();
     expect(text).toContain('order.new of menuqr, for 12 people');
-    expect(text).toContain("They will never get this news. That can't be undone.");
+    expect(text).toContain("People who don't have it yet will never get it. That can't be undone.");
     await visited.looksRight();
     // The key that opened it, held a moment too long, must not answer it.
     await visited.page.keyboard.press('Enter');
@@ -407,6 +627,13 @@ describe('discard', () => {
     expect(await types(visited)).toEqual(['order.ready']);
     await expect.poll(() => hasFocus(rowOf(visited, 'order.ready'))).toBe(true);
     expect(await eventsLeft(admin)).toMatchObject({ failed: [expect.any(String)], again: [] });
+
+    // The same words again are read out only when they were taken away before.
+    await inRow(rowOf(visited, 'order.ready'), 'Discard').click();
+    await dialog(visited).waitFor();
+    expect(await visited.page.locator('section [role=status]').first().textContent()).toBe('');
+    await inDialog(visited, 'Discard').click();
+    await saysAfterwards(visited, 'The event was discarded.');
   });
 
   it('works by touch on a phone, where the buttons are below the text', async () => {
@@ -416,7 +643,7 @@ describe('discard', () => {
     const row = rowOf(visited, 'order.new');
     await row.waitFor();
     const [why, retry] = [
-      (await row.getByText('An event could not be put').boundingBox())!,
+      (await row.getByText('For 1 person').boundingBox())!,
       (await inRow(row, 'Retry').boundingBox())!,
     ];
     expect(retry.y).toBeGreaterThanOrEqual(why.y + why.height);
@@ -473,7 +700,9 @@ describe('all at once', () => {
     await button(visited, 'Discard all 2').click();
     expect(addressOf(visited)).toBe(`/activity?customer=${bistro}&app=menuqr&type=order.new`);
     await dialog(visited).getByText('2 events of menuqr').waitFor();
-    expect(await dialog(visited).innerText()).toContain("will never get this news. That can't be undone.");
+    expect(await dialog(visited).innerText()).toContain(
+      "People who don't have this news yet will never get it. That can't be undone.",
+    );
     await visited.looksRight();
     await inDialog(visited, 'Discard 2 events').click();
     await saysAfterwards(visited, '2 events were discarded.');
@@ -707,6 +936,8 @@ describe('finding a person', () => {
     expect(today).toContain('All emails');
     expect(today).toContain('Pushes about order.new, in old-town');
     expect(await main(visited).innerText()).not.toMatch(/SECRET|DeviceNotRegistered|mail-login|undefined/);
+    await history(visited).getByText('What do these mean?').click();
+    expect(await history(visited).innerText()).toContain('sent again after more than an hour');
     await visited.looksRight();
   });
 
@@ -792,7 +1023,7 @@ describe('finding a person', () => {
     await seedPerson(database, 'menuqr', 'cleo-2', { addresses: [{ email, seenAt: minutesAgo(2 * 1440) }] });
     const visited = await start('/activity?app=menuqr');
     await find(visited, email);
-    const people = section(visited, '2 people have this address').getByRole('listitem');
+    const people = section(visited, '2 people have this address in menuqr').getByRole('listitem');
     await people.first().waitFor();
     expect(await people.count()).toBe(2);
     expect(await people.nth(0).innerText()).toMatch(/^ben-1[^]*Last seen .+, in old-town and harbour/);
@@ -805,6 +1036,64 @@ describe('finding a person', () => {
     await expect.poll(() => hasFocus(visited.page.getByRole('heading', { name: 'Last 30 days' }))).toBe(true);
     // Not in the field: they entered the address.
     expect(await personField(visited).inputValue()).toBe(email);
+  });
+
+  it('older lines that come too late are not put under the next search', async () => {
+    await seedBistro();
+    await seedPerson(database, 'menuqr', ANA, {
+      news: Array.from({ length: 60 }, (_, index) => ({ at: minutesAgo(index), type: `type-${index}` })),
+    });
+    await seedPerson(database, 'menuqr', 'ben-1', { news: [{ at: minutesAgo(5), type: 'order.ready' }] });
+    const visited = await start('/activity?app=menuqr');
+    const [asked, late, arrived] = [gate(), gate(), gate()];
+    await visited.page.route('**/lookups', async (route: Route) => {
+      if (!(route.request().postDataJSON() as { before?: string }).before) return route.fallback();
+      const response = await fetchAs(visited, route);
+      asked.release();
+      await late.opened;
+      // The page has stopped waiting for it.
+      await route.fulfill({ response }).catch(() => {});
+      return arrived.release();
+    });
+    await find(visited, ANA);
+    await button(visited, 'Show older').click();
+    await asked.opened;
+    await find(visited, 'ben-1');
+    await now(visited).getByText('ben-1').waitFor();
+    late.release();
+    await arrived.opened;
+    // Asked after it, so the page has had both by then.
+    await visited.page.evaluate("fetch('/admin/api/me').then((answer) => answer.text())");
+    expect(await now(visited).innerText()).toContain('ben-1');
+    expect(await linesOf(visited).count()).toBe(1);
+
+    // Nor under a new search for the same person.
+    await find(visited, ANA);
+    await history(visited).getByText('type-0').waitFor();
+    expect(await linesOf(visited).count()).toBe(50);
+  });
+
+  it('another app or customer: the person and what was entered go', async () => {
+    await seedBistro();
+    await seedSalon();
+    await seedAna();
+    const visited = await start();
+    // What was entered before the first app was chosen stays.
+    await personField(visited).fill(ANA);
+    await appField(visited).selectOption('menuqr');
+    expect(await personField(visited).inputValue()).toBe(ANA);
+    await find(visited, ANA);
+    await now(visited).waitFor();
+    await appField(visited).selectOption('bookings');
+    await now(visited).waitFor({ state: 'detached' });
+    expect(await personField(visited).inputValue()).toBe('');
+
+    await appField(visited).selectOption('menuqr');
+    await find(visited, ANA);
+    await now(visited).waitFor();
+    await filter(visited, 'Customer').selectOption('Bistro Group');
+    await now(visited).waitFor({ state: 'detached' });
+    expect(await personField(visited).inputValue()).toBe('');
   });
 
   it('nobody: says what it can mean, and lets them try again', async () => {
@@ -1002,7 +1291,7 @@ it('the longest names stay inside the page and cover nothing', async () => {
   await visited.looksRight();
   await inDialog(visited, 'Cancel').click();
   await find(visited, email);
-  await section(visited, '2 people have this address').waitFor();
+  await section(visited, `2 people have this address in ${app}`).waitFor();
   await visited.looksRight();
   await button(visited, `Show ${'x'.repeat(200)}`).click();
   await history(visited).waitFor();

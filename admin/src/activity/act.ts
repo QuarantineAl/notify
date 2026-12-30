@@ -14,23 +14,38 @@ export interface Outcome extends FailedEventsDone {
   untouched: number;
   // For the reader: why it stopped half way. Null: it didn't.
   problem: string | null;
+  // The reader left the list before the last step.
+  isLeft: boolean;
 }
 
 type Post = (customerId: string, body: PostFailedEvents) => Promise<FailedEventsDone>;
 
 // Sends the events again or discards them, step by step, and stops at the first
-// step that fails. `onProgress`: how many were asked for and answered.
+// step that fails, or once `left` says that the reader is gone. `onProgress`: how
+// many were asked for and answered.
 export async function act(
   action: Action,
   events: FailedEvent[],
   post: Post,
   onProgress: (finished: number) => void = () => {},
+  left?: AbortSignal,
 ): Promise<Outcome> {
-  const outcome: Outcome = { done: 0, gone: 0, tooOld: 0, unknown: 0, untouched: events.length, problem: null };
+  const outcome: Outcome = {
+    done: 0,
+    quiet: 0,
+    gone: 0,
+    tooOld: 0,
+    unknown: 0,
+    untouched: events.length,
+    problem: null,
+    isLeft: false,
+  };
   for (const { customerId, ids } of stepsOf(events)) {
+    if (left?.aborted) return { ...outcome, isLeft: true };
     try {
-      const { done, gone, tooOld } = await post(customerId, { action, ids });
+      const { done, quiet, gone, tooOld } = await post(customerId, { action, ids });
       outcome.done += done;
+      outcome.quiet += quiet;
       outcome.gone += gone;
       outcome.tooOld += tooOld;
       outcome.untouched -= ids.length;

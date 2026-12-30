@@ -9,15 +9,17 @@ import type { EventFilters } from '../filters.js';
 import { mayManage } from '../rights.js';
 import { useAnswer } from '../use-answer.js';
 import { counted, number } from '../words.js';
-import { act, type Action, type Outcome, STEP } from './act.js';
+import { type Action, type Outcome, STEP } from './act.js';
 import { aboutEvents } from './event-words.js';
+import { useRetryNow } from './use-retry-now.js';
+import { work } from './work.js';
 
 interface AskDialogProps {
   action: Action;
   // The one it is about, or null for all.
   event: FailedEvent | null;
   // The list as the reader sees it, and where it goes on.
-  listed: { events: FailedEvent[]; next: string | null; total: number };
+  listed: { events: FailedEvent[]; next: string | null; total: number; aheadMs: number };
   filters: EventFilters;
   me: MeView;
   onClose: () => void;
@@ -55,12 +57,15 @@ export function AskDialog({ action, event, listed, filters, me, onClose, onDone 
   );
   const { data, problem, busy: isReading, reload } = useAnswer(readAll);
   const known = list.next ? data : list.events;
-  const all = event ? [event] : (known?.filter(({ customerId }) => mayManage(reader, customerId)) ?? null);
+  const mine = event ? [event] : (known?.filter(({ customerId }) => mayManage(reader, customerId)) ?? null);
+  // While it is open, the hour of some can pass.
+  const now = useRetryNow(mine ?? [], list.aheadMs);
+  const all = mine && now;
   const events = all && (action === 'retry' ? all.filter(({ retry }) => retry !== 'no') : all);
 
   const start = async (asked: FailedEvent[]) => {
     setFinished(0);
-    const outcome = await act(action, asked, api.actOnFailedEvents, setFinished);
+    const outcome = await work(action, asked, setFinished);
     // It closes first: the page behind it can't have the focus before.
     flushSync(onClose);
     await onDone(asked, outcome);
@@ -111,14 +116,13 @@ interface QuestionProps {
 }
 
 function Question({ action, event, all, events }: QuestionProps) {
-  const NEVER = "They will never get this news. That can't be undone.";
   if (event) {
     return (
       <>
         <p>
           {event.type} of {event.app}, for {counted(event.people, 'person', 'people')}.
         </p>
-        <p>{NEVER}</p>
+        <p>People who don't have it yet will never get it. That can't be undone.</p>
       </>
     );
   }
@@ -126,7 +130,7 @@ function Question({ action, event, all, events }: QuestionProps) {
     return (
       <>
         <p>{aboutEvents(events)}.</p>
-        <p>The people they were for will never get this news. That can't be undone.</p>
+        <p>People who don't have this news yet will never get it. That can't be undone.</p>
       </>
     );
   }
@@ -138,7 +142,8 @@ function Question({ action, event, all, events }: QuestionProps) {
       {quiet > 0 && (
         <p>
           {quiet === events.length ? 'All' : number(quiet)} {quiet === 1 ? 'is' : 'are'} more than an hour old: phones
-          stay quiet for {quiet === 1 ? 'it' : 'them'}, and only the bell gets {quiet === 1 ? 'it' : 'them'}.
+          stay quiet for {quiet === 1 ? 'it' : 'them'}. The bell and the daily email get {quiet === 1 ? 'it' : 'them'}{' '}
+          as usual.
         </p>
       )}
       {tooOld > 0 && (

@@ -28,7 +28,7 @@ describe('what became of a push', () => {
     expect(OUTCOMES.map((outcome) => pushTexts([push(outcome)])[0]!.text)).toEqual([
       'Push accepted: Google or Apple took it',
       'Push failed: notify does not know why',
-      'Push held back: nobody needed it any more, or push was off by then',
+      'Push held back: it was no longer wanted, or could not be sent any more',
       'Push without an answer: Expo took it, but has not said what became of it',
       'Push waiting: it was not sent yet',
     ]);
@@ -39,7 +39,7 @@ describe('what became of a push', () => {
       { text: 'Push failed: the app was removed from the phone', isBad: true },
     ]);
     expect(pushTexts([push('waiting', 'http-503')])).toEqual([
-      { text: 'Push waiting: Expo did not answer, so notify tries again', isBad: false },
+      { text: 'Push waiting: Expo did not answer. notify tries again', isBad: false },
     ]);
   });
 
@@ -61,10 +61,13 @@ describe('what became of the rest', () => {
     expect(OUTCOMES.map((outcome) => emailText(outcome, null).text)).toEqual([
       'Email sent: the mail server took it',
       'Email failed: notify does not know why',
-      'Email held back: nothing was left to say, or email was off by then',
+      'Email held back: it was no longer wanted, or could not be sent any more',
       'Email without an answer: nobody has said what became of it',
       'Email waiting: it was not sent yet',
     ]);
+    expect(emailText('waiting', 'mail-unconfirmed').text).toBe(
+      'Email waiting: the mail server did not confirm it in time, so it may have arrived. notify tries again',
+    );
     expect(emailText('failed', 'no-such-address')).toEqual({
       text: 'Email failed: the mail server says that the address does not exist',
       isBad: true,

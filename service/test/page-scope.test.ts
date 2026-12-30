@@ -384,7 +384,7 @@ describe('who may see what on the page', () => {
       send('POST', `/customers/${alpha.id}/failed-events`, bearer, { action, ids: [id] });
     for (const action of ['retry', 'discard']) {
       const answer = await act(action, beta.failedId);
-      expect(answer).toStrictEqual({ status: 200, body: { done: 0, gone: 1, tooOld: 0 } });
+      expect(answer).toStrictEqual({ status: 200, body: { done: 0, quiet: 0, gone: 1, tooOld: 0 } });
       expect(answer).toStrictEqual(await act(action, nobody.failedId));
     }
     expect(await rowsOf(beta)).toEqual(before);

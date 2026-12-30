@@ -111,8 +111,8 @@ export const api = {
     (await request('POST', `customers/${customerId}/failed-events`, { body })).body as FailedEventsDone,
 
   // In the body: an address must not get into an access log.
-  findPerson: async (customerId: string, app: string, body: PostLookup) =>
-    (await request('POST', `customers/${customerId}/apps/${app}/lookups`, { body })).body as LookupView,
+  findPerson: async (customerId: string, app: string, body: PostLookup, signal?: AbortSignal) =>
+    (await request('POST', `customers/${customerId}/apps/${app}/lookups`, { body, signal })).body as LookupView,
 
   customers: async (signal?: AbortSignal, inBackground?: boolean): Promise<Customers> => {
     const { body, date } = await request('GET', 'customers', { signal, inBackground });

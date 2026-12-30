@@ -320,6 +320,10 @@ export const failedEventsQuerySchema = z
 
 export type FailedEventsQuery = z.infer<typeof failedEventsQuerySchema>;
 
+// no-push: phones stay quiet, the bell and the daily email get it as usual.
+// no: it was only for phones and is too old, so it can only be discarded.
+export type Retry = 'yes' | 'no-push' | 'no';
+
 export interface FailedEvent {
   // Of this failure. If it is sent again and fails again, it has another.
   id: string;
@@ -331,9 +335,10 @@ export interface FailedEvent {
   failedAt: string;
   // One of common/failures.ts, never the saved error: that can hold names.
   code: string;
-  // no-push: older than an hour, so phones stay quiet. no: push only and too
-  // old, so it can only be discarded.
-  retry: 'yes' | 'no-push' | 'no';
+  // What a retry would do now, and once the event is more than an hour old
+  // (common/retry.ts).
+  retry: Retry;
+  retryOnceOld: Retry;
 }
 
 export interface FailedEventsPage {
@@ -354,6 +359,8 @@ export type PostFailedEvents = z.infer<typeof postFailedEventsSchema>;
 
 export interface FailedEventsDone {
   done: number;
+  // Of those, for how many phones stay quiet, since they were too old.
+  quiet: number;
   // Not there any more, never there, or something else is working on it at this
   // moment, and then it can still be there: the list shows which.
   gone: number;

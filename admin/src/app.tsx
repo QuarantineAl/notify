@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { MeView } from '../../service/src/admin/admin.contract.js';
 import { ActivityPage } from './activity/activity.js';
+import { KeptResult } from './activity/kept-result.js';
 import { address, goTo, listFor, navAddress, type Path, type Place } from './address.js';
 import { access } from './api.js';
 import { AnswerProblem } from './components/answer-problem.js';
@@ -25,7 +26,7 @@ interface PageLink {
 }
 const HISTORY: PageLink = { href: '/history', name: 'History', icon: 'history' };
 const DASHBOARD: PageLink = { href: '/', name: 'Dashboard', icon: 'dashboard' };
-const ACTIVITY: PageLink = { href: '/activity', name: 'Activity', icon: 'person' };
+const ACTIVITY: PageLink = { href: '/activity', name: 'Activity', icon: 'activity' };
 const CUSTOMERS: PageLink = { href: '/customers', name: 'Customers', icon: 'customers' };
 const SETTINGS: PageLink = { href: '/settings', name: 'Settings', icon: 'settings' };
 const OWNER_PAGES = [DASHBOARD, ACTIVITY, CUSTOMERS, HISTORY];
@@ -76,6 +77,7 @@ export function App() {
           </span>
         </div>
       </header>
+      <KeptResult me={mine} />
       <main>
         {state === 'role-needed' && <RoleNeeded />}
         {state !== 'role-needed' && !mine && <NotKnownYet answer={answer} />}

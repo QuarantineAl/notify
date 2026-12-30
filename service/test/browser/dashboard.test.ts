@@ -26,6 +26,7 @@ import { BOSS, FAN_OUT_DEAD } from '../../src/jobs/jobs.module.js';
 import {
   button,
   DESKTOP,
+  fetchAs,
   gate,
   hasFocus,
   heading,
@@ -124,7 +125,7 @@ const buttons = async (visited: Visit) =>
       .locator('a, button, [role=button], [role=link], [onclick]')
       .allTextContents()
   ).map((text) => text.trim());
-const status = ({ page }: Visit) => page.getByRole('status').first();
+const status = ({ page }: Visit) => page.getByRole('main').getByRole('status').first();
 const rangeOf = (from: number, to: number) => {
   const [first, last] = [dayName(from), dayName(to)];
   return `${first.split(' ')[1] === last.split(' ')[1] ? first.split(' ')[0] : first} to ${last}`;
@@ -250,7 +251,7 @@ describe('the numbers', () => {
     expect(await table.getByRole('row').allInnerTexts()).toEqual([
       expect.stringMatching(/^Customer\s+Push\s+Email\s+Failed\s+State$/),
       expect.stringMatching(/^Bistro Group\s+1,200\s+450\s+5\.7%\s+Email failing$/),
-      expect.stringMatching(/^Salon Arta\s+40\s+0\s+0%\s+Nothing failing$/),
+      expect.stringMatching(/^Salon Arta\s+40\s+0\s+0%\s+No account failing$/),
     ]);
     // What is broken comes first.
     const { y } = (await section(visited, 'Email is failing for Bistro Group').boundingBox())!;
@@ -522,7 +523,7 @@ describe('the numbers', () => {
     await section(visited, 'Push').getByText("7 pushes wait for Expo's answer").waitFor();
     expect(await main(visited).innerText()).not.toMatch(/No push was sent|Nothing was sent/);
     expect(await tile(visited, 'Sent').innerText()).toBe("Sent\n0\n7 pushes wait for Expo's answer");
-    expect(await row(visited, 'menuqr').innerText()).toMatch(/Nothing failing$/);
+    expect(await row(visited, 'menuqr').innerText()).toMatch(/No account failing$/);
     await visited.looksRight();
   });
 
@@ -540,7 +541,7 @@ describe('the numbers', () => {
     const visited = await start('/');
     await settled(visited);
     expect(await row(visited, 'bell-only').innerText()).toMatch(/^bell-only\s+0\s+0\s+None\s+Nothing sent$/);
-    expect(await row(visited, 'no-account').innerText()).toMatch(/^no-account\s+5\s+0\s+0%\s+Nothing failing$/);
+    expect(await row(visited, 'no-account').innerText()).toMatch(/^no-account\s+5\s+0\s+0%\s+No account failing$/);
     expect(await main(visited).innerText()).not.toMatch(/Not used|Working/);
   });
 
@@ -918,7 +919,7 @@ describe('while numbers load', () => {
     await settled(visited);
     const [asked, late, arrived] = [gate(), gate(), gate()];
     await page.route('**/admin/api/dashboard?days=7', async (route: Route) => {
-      const response = await route.fetch();
+      const response = await fetchAs(visited, route);
       asked.release();
       await late.opened;
       // The page has stopped waiting for it.
@@ -1038,7 +1039,7 @@ describe('what is broken', () => {
       'Enter a new token for Expo of Bistro Group',
       'See failed events of Bistro Group',
     ]);
-    expect(await visited.page.getByRole('status').first().textContent()).toContain('Email is failing for Bistro Group');
+    expect(await status(visited).textContent()).toContain('Email is failing for Bistro Group');
     await visited.looksRight();
 
     // It follows the filters.
