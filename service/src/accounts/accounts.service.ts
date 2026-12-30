@@ -21,7 +21,7 @@ import { SecretBox } from './secret-box.js';
 export type Sender<T> = { accountId: string; customerId: string; settingsAt: Date; value: T };
 
 // off: no account is chosen. paused: its customer is. unreadable: no key
-// opens the secret. None of them ever falls back to another account.
+// opens the secret, or the saved settings are damaged. None of them ever falls back to another account.
 export type SenderState<T> = { state: 'on'; sender: Sender<T> } | { state: 'off' | 'paused' | 'unreadable' };
 
 const OFF = { state: 'off' } as const;
@@ -82,7 +82,9 @@ export class AccountsService implements OnModuleInit {
 
   private mail(account: AccountRow | undefined): SenderState<EmailConfig> {
     if (account?.provider !== 'smtp') return OFF;
-    const { host, port, user, from } = smtpSettings.parse(account.settings);
+    const settings = smtpSettings.safeParse(account.settings).data;
+    if (!settings) return { state: 'unreadable' };
+    const { host, port, user, from } = settings;
     const security = savedMailSecurity(host, port, this.config.smtpSecurity);
     return this.sender(account, (password) => ({ host, port, security, login: { user, password }, from }));
   }
@@ -156,32 +158,37 @@ export class AccountsService implements OnModuleInit {
       const account = await this.lock(db, customerId, id);
       if (account.provider !== body.provider) throw wrongChannel('provider');
       const { settings: schema, secretField, loginFields, secretNeeded, secretOf } = PROVIDERS[body.provider];
-      const before = schema.parse(account.settings);
+      // Damaged ones are like none: all is new, and the secret is needed.
+      const before = schema.safeParse(account.settings).data;
       const settings = schema.parse(body);
       const savedSecret = this.open(account);
-      const sameLogin = loginFields.every((field) => before[field] === settings[field]);
+      const sameLogin = loginFields.every((field) => before?.[field] === settings[field]);
       const secret = secretIn(body) || (sameLogin ? savedSecret : null);
       if (!secret) {
         throw new NotifyError('invalid', 'password-needed', 'The password or token is needed', [
           { path: secretField, message: secretNeeded },
         ]);
       }
+      const changed = [
+        ...Object.keys(settings).filter((field) => before?.[field] !== settings[field]),
+        ...(savedSecret === secret ? [] : [secretField]),
+      ];
+      const fields = [...(account.name === body.name ? [] : ['name']), ...changed];
+      if (!fields.length) return;
       await db
         .update(accounts)
         .set({
           name: body.name,
-          settings,
-          ...this.seal(secretOf(id, settings), secret),
-          // By the database's clock, and always after the last change, since
-          // what is newer is told by it.
-          changedAt: sql`greatest(now(), ${accounts.changedAt} + interval '1 millisecond')`,
+          // Not for a new name alone: how the account is doing still counts.
+          ...(changed.length && {
+            settings,
+            ...this.seal(secretOf(id, settings), secret),
+            // By the database's clock, and always after the last change, since
+            // what is newer is told by it.
+            changedAt: sql`greatest(now(), ${accounts.changedAt} + interval '1 millisecond')`,
+          }),
         })
         .where(eq(accounts.id, id));
-      const fields = [
-        ...(account.name === body.name ? [] : ['name']),
-        ...Object.keys(settings).filter((field) => before[field] !== settings[field]),
-        ...(savedSecret === secret ? [] : [secretField]),
-      ];
       await this.log.add(db, { ...by, customerId, subject: body.name, action: 'changed', object: 'account', fields });
     });
   }
@@ -200,12 +207,17 @@ export class AccountsService implements OnModuleInit {
   }
 
   // All of it or nothing. What is left out stays as it is.
-  async changeApp(by: By, customerId: string, app: string, { publisherId, accounts = {} }: PatchApp): Promise<void> {
+  async changeApp(
+    by: By,
+    customerId: string,
+    app: string,
+    { publisherId, accounts: chosen = {} }: PatchApp,
+  ): Promise<void> {
     await this.save(async ({ db }) => {
       await this.apps.requireOf(customerId, app, db);
       if (publisherId !== undefined) await this.customers.changePublisher(db, by, customerId, app, publisherId);
       for (const channel of ['email', 'push'] as const) {
-        const accountId = accounts[channel];
+        const accountId = chosen[channel];
         if (accountId === undefined) continue;
         const changed = accountId
           ? await this.choose(db, customerId, app, channel, accountId)
@@ -272,26 +284,42 @@ export class AccountsService implements OnModuleInit {
 
   // After the key changed: encrypts what the previous key still opens with
   // the current one, so that the previous can go. The settings themselves
-  // stay the same, so their time does too.
+  // stay the same, so their time does too. One account at a time: locking
+  // several could block an admin who also needs two (TXN-07), and one that
+  // fails doesn't stop the rest.
   async resealAll(): Promise<void> {
-    const resealed = await this.database.transaction(async ({ db }) => {
-      let count = 0;
-      for (const account of await db.select().from(accounts).orderBy(accounts.id).for('update')) {
-        if (this.box.isCurrent(account.keyMark)) continue;
-        const plain = this.open(account);
-        if (plain === null) continue;
-        const secret = PROVIDERS[account.provider].secretOf(account.id, account.settings);
-        await db.update(accounts).set(this.seal(secret, plain)).where(eq(accounts.id, account.id));
-        count++;
+    const all = await this.database.db.select({ id: accounts.id, keyMark: accounts.keyMark }).from(accounts);
+    let count = 0;
+    for (const { id } of all.filter(({ keyMark }) => !this.box.isCurrent(keyMark))) {
+      try {
+        if (await this.reseal(id)) count++;
+      } catch (error) {
+        this.logger.error(`The secret of account ${id} could not be encrypted with the new key: ${errorText(error)}`);
       }
-      return count;
-    });
-    if (resealed) this.logger.log(`Encrypted ${resealed} secret(s) of accounts again, with the current key`);
+    }
+    if (count) this.logger.log(`Encrypted ${count} secret(s) of accounts again, with the current key`);
   }
 
-  // Null when no key opens it.
-  private open({ id, provider, settings, secretSealed, keyMark }: AccountRow): string | null {
-    return this.box.open(PROVIDERS[provider].secretOf(id, settings), secretSealed, keyMark);
+  // Whether it did. Not when an admin just changed or removed the account.
+  private async reseal(id: string): Promise<boolean> {
+    return this.database.transaction(async ({ db }) => {
+      const [account] = await db.select().from(accounts).where(eq(accounts.id, id)).for('update');
+      if (!account || this.box.isCurrent(account.keyMark)) return false;
+      const plain = this.open(account);
+      if (plain === null) {
+        this.logger.warn(`Account ${id} can not be read, so its secret keeps its old key. Enter it again on the page`);
+        return false;
+      }
+      const secret = PROVIDERS[account.provider].secretOf(id, account.settings);
+      await db.update(accounts).set(this.seal(secret, plain)).where(eq(accounts.id, id));
+      return true;
+    });
+  }
+
+  // Null when no key opens it, or when the settings it is bound to are damaged.
+  private open({ id, provider, settings: saved, secretSealed, keyMark }: AccountRow): string | null {
+    const settings = PROVIDERS[provider].settings.safeParse(saved).data;
+    return settings ? this.box.open(PROVIDERS[provider].secretOf(id, settings), secretSealed, keyMark) : null;
   }
 
   private seal(...secret: Parameters<SecretBox['seal']>): { secretSealed: string; keyMark: string } {

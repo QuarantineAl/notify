@@ -1,6 +1,6 @@
 import type { AccountState, AccountView } from '../admin/admin.contract.js';
 import type { accounts, accountStatus } from '../db/schema.js';
-import { smtpSettings } from './providers.js';
+import { PROVIDERS, smtpSettings } from './providers.js';
 
 export type AccountRow = typeof accounts.$inferSelect;
 type StatusRow = typeof accountStatus.$inferSelect;
@@ -11,13 +11,14 @@ export function toView(account: AccountRow, status: StatusRow | null, usedBy: st
   const { id, channel, provider, name, changedAt } = account;
   // Results from before the last change are of other settings.
   const results = status && status.settingsAt >= changedAt ? status : null;
-  const state = stateOf(changedAt, status, results);
+  const damaged = !PROVIDERS[provider].settings.safeParse(account.settings).success;
+  const state = damaged ? 'unreadable' : stateOf(changedAt, status, results);
   return {
     id,
     channel,
     provider,
     name,
-    smtp: provider === 'smtp' ? smtpSettings.parse(account.settings) : null,
+    smtp: (provider === 'smtp' && smtpSettings.safeParse(account.settings).data) || null,
     changedAt: changedAt.toISOString(),
     state,
     failure:

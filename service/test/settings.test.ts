@@ -1084,7 +1084,7 @@ describe('all answers of /admin/api', () => {
       [`PUT ${CUSTOMER}/accounts/:accountId`]: async () => {
         const route = `PUT ${CUSTOMER}/accounts/:accountId`;
         const at = { id: customer, accountId: accountIds[0]! };
-        const body = { ...mail, provider: 'smtp', name: 'Mail' };
+        const body = { ...mail, provider: 'smtp', name: 'Renamed' };
         expect((await send(route, { ...at, body })).status).toBe(204);
         expect((await send(route, { ...at, body: { ...body, user: 'other', password: '' } })).status).toBe(422);
       },

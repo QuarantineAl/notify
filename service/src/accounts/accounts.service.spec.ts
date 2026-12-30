@@ -277,6 +277,46 @@ describe('AccountsService', () => {
     });
   });
 
+  // Only by hand or by a mistake of ours: saving checks the settings.
+  describe('a damaged account', () => {
+    const DAMAGED = { host: 'smtp.example.test', port: 'none' };
+    let damaged: string;
+    let good: string;
+
+    beforeEach(async () => {
+      [damaged, good] = [await add(one, MAIL), await add(two, MAIL)];
+      await set(damaged, { settings: DAMAGED });
+    });
+
+    it('is unreadable in the list, and the others are as before', async () => {
+      expect(await view(damaged)).toMatchObject({ name: 'Mail server', smtp: null, state: 'unreadable' });
+      expect(await view(good)).toMatchObject({ smtp: { host: saved.host }, state: 'untested' });
+    });
+
+    it('is unreadable for sending, and the others still send', async () => {
+      expect(await service.mailOf(damaged)).toEqual({ state: 'unreadable' });
+      expect(await service.mailOf(good)).toMatchObject({ state: 'on' });
+    });
+
+    it('is repaired by saving it again, with its password', async () => {
+      await expect(change(damaged, saved)).rejects.toMatchObject(passwordNeeded);
+      await change(damaged, MAIL);
+      expect(await service.mailOf(damaged)).toMatchObject({ state: 'on' });
+      expect(await view(damaged)).toMatchObject({ smtp: { host: saved.host, port: 587 }, state: 'untested' });
+    });
+
+    it('does not stop the others from being encrypted again, and is named in the log', async () => {
+      const before = await row(damaged);
+      const warned = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      vi.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+      await withConfig({ settingsKeys: { current: OTHER_KEY, previous: KEY } }).resealAll();
+      expect(await row(damaged)).toEqual(before);
+      const onlyNew = withConfig({ settingsKeys: { current: OTHER_KEY, previous: null } });
+      expect(await onlyNew.mailOf(good)).toMatchObject({ state: 'on' });
+      expect(warned.mock.calls).toEqual([[expect.stringContaining(damaged)]]);
+    });
+  });
+
   describe('changing the key', () => {
     const settingsKeys = { current: OTHER_KEY, previous: KEY };
 
@@ -302,6 +342,7 @@ describe('AccountsService', () => {
     it('leaves alone what is sealed with the current key, and what no key opens', async () => {
       const ids = [await add(one, MAIL), await add(one, EXPO)] as const;
       const before = [await row(ids[0]), await row(ids[1])];
+      vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
       for (const keys of [{ current: KEY, previous: null }, { current: OTHER_KEY, previous: null }, null]) {
         await withConfig({ settingsKeys: keys }).resealAll();
       }
@@ -322,6 +363,30 @@ describe('AccountsService', () => {
       await worker.onModuleInit();
       expect(logged.mock.calls.join()).toContain('no connection');
       expect(await worker.mailOf(id)).toMatchObject({ state: 'on' });
+    });
+
+    it('one that fails does not stop the others', async () => {
+      const ids = [await add(one, MAIL), await add(two, MAIL)];
+      const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      vi.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+      let calls = 0;
+      const failsOnce: Database = {
+        db: database.db,
+        transaction: (work) => (calls++ ? database.transaction(work) : Promise.reject(new Error('no connection'))),
+      };
+      await withConfig({ settingsKeys }, failsOnce).resealAll();
+      const onlyNew = withConfig({ settingsKeys: { current: OTHER_KEY, previous: null } });
+      const states = await Promise.all(ids.map(async (id) => (await onlyNew.mailOf(id)).state));
+      expect(states.sort()).toEqual(['on', 'unreadable']);
+      expect(logged.mock.calls).toEqual([[expect.stringContaining('no connection')]]);
+      expect(ids.some((id) => String(logged.mock.calls[0]).includes(id))).toBe(true);
+    });
+
+    it('locks nothing when nothing has to be encrypted again', async () => {
+      await add(one, MAIL);
+      const transaction = vi.spyOn(database, 'transaction');
+      await service.resealAll();
+      expect(transaction).not.toHaveBeenCalled();
     });
 
     it('is the worker’s to do', async () => {
@@ -350,10 +415,32 @@ describe('AccountsService', () => {
       expect(await row(id)).toEqual(before);
     });
 
+    it('a new name alone keeps how it is doing, and anything else does not', async () => {
+      const id = await add(one, MAIL);
+      const { changedAt } = await row(id);
+      await database.db
+        .insert(accountStatus)
+        .values({ accountId: id, settingsAt: changedAt, lastSuccessAt: changedAt });
+      await change(id, { ...saved, name: 'Renamed' });
+      expect(await row(id)).toMatchObject({ name: 'Renamed', changedAt });
+      expect(await view(id)).toMatchObject({ state: 'working' });
+      await change(id, { ...saved, name: 'Renamed', password: 'fake-new-password' });
+      expect(await view(id)).toMatchObject({ state: 'untested' });
+    });
+
+    it('a change of nothing writes nothing', async () => {
+      const [mail, push] = [await add(one, MAIL), await add(one, EXPO)];
+      const before = [await row(mail), await row(push), await history()];
+      await change(mail, saved);
+      await change(mail, MAIL);
+      await change(push, EXPO);
+      expect([await row(mail), await row(push), await history()]).toEqual(before);
+    });
+
     it('moves its time forward also when the clock went back, in whole milliseconds', async () => {
       const id = await add(one, MAIL);
       const first = (await row(id)).changedAt;
-      await change(id, saved);
+      await change(id, { ...saved, from: other.from });
       expect((await row(id)).changedAt.getTime()).toBeGreaterThan(first.getTime());
       // So a Date finds its row again.
       expect(await database.db.$count(accounts, eq(accounts.changedAt, (await row(id)).changedAt))).toBe(1);
@@ -378,7 +465,6 @@ describe('AccountsService', () => {
       expect(await history()).toEqual([
         { ...mail, action: 'added', fields: [] },
         { ...mail, action: 'changed', fields: ['from'] },
-        { ...mail, action: 'changed', fields: [] },
         { ...mail, action: 'changed', fields: ['password'] },
         {
           ...mail,

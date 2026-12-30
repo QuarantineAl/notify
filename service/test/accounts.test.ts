@@ -3,8 +3,11 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service.js';
 import type { CustomersView, CustomerView } from '../src/admin/admin.contract.js';
+import { AdminLog } from '../src/admin/admin-log.service.js';
+import { AppsService } from '../src/apps/apps.service.js';
 import type { Config } from '../src/config.js';
-import type { Database } from '../src/db/database.js';
+import { CustomersService } from '../src/customers/customers.service.js';
+import type { Database, Db } from '../src/db/database.js';
 import { CONFIG, DATABASE } from '../src/db/db.module.js';
 import { accounts, adminLog, appAccounts, apps, customers } from '../src/db/schema.js';
 import { seedCustomer } from './support/customers.js';
@@ -70,6 +73,14 @@ describe('customers and their accounts on the admin page', () => {
   const patchApp = (customer: string, app: string, body: unknown) =>
     send('PATCH', `${CUSTOMERS}/${customer}/apps/${app}`, body);
   const list = async () => ((await send('GET', CUSTOMERS)).body as CustomersView).customers;
+
+  const someoneWaits = () =>
+    eventually(async () => {
+      const { rows } = (await database.db.execute(
+        sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      )) as unknown as { rows: unknown[] };
+      return rows.length > 0;
+    });
 
   it('add a customer, its app and its accounts, and choose them', async () => {
     const created = await send('POST', CUSTOMERS, { name: ' MenuQR ' });
@@ -323,14 +334,6 @@ describe('customers and their accounts on the admin page', () => {
   });
 
   describe('two admins at once', () => {
-    const someoneWaits = () =>
-      eventually(async () => {
-        const { rows } = (await database.db.execute(
-          sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
-        )) as unknown as { rows: unknown[] };
-        return rows.length > 0;
-      });
-
     it('add the same name: one succeeds', async () => {
       const answers = await Promise.all([1, 2, 3, 4].map(() => post(one, MAIL)));
       expect(answers.map(({ status }) => status).sort((a, b) => a - b)).toEqual([201, 422, 422, 422]);
@@ -372,6 +375,50 @@ describe('customers and their accounts on the admin page', () => {
       });
       expect(await removed).toMatchObject({ status: 422, body: { code: 'account-in-use' } });
     });
+  });
+
+  // It locked every account at once, and changing an app locks two.
+  it('encrypting again does not get stuck with an admin who needs two accounts', async () => {
+    const [first, second] = [await add(one, MAIL), await add(one, EXPO)].sort() as [string, string];
+    const { current: previous } = service.app.get<Config>(CONFIG).settingsKeys!;
+    const config = { ...service.app.get<Config>(CONFIG), settingsKeys: { current: 'o'.repeat(32), previous } };
+    const worker = new AccountsService(
+      config,
+      database,
+      service.app.get(CustomersService),
+      service.app.get(AppsService),
+      service.app.get(AdminLog),
+    );
+    const lock = (db: Db, id: string) => db.select().from(accounts).where(eq(accounts.id, id)).for('key share');
+    let resealed: Promise<void> | undefined;
+    await database.transaction(async ({ db }) => {
+      await lock(db, second);
+      resealed = worker.resealAll();
+      resealed.catch(() => {});
+      await someoneWaits();
+      await lock(db, first);
+    });
+    await resealed;
+    const marks = await database.db.selectDistinct({ mark: accounts.keyMark }).from(accounts);
+    expect(marks).toHaveLength(1);
+    expect(
+      await worker.mailOf((await list())[0]!.accounts.find(({ channel }) => channel === 'email')!.id),
+    ).toMatchObject({ state: 'on' });
+  });
+
+  it('one damaged account does not break the page, and can be repaired on it', async () => {
+    const [id, good] = [await add(one, MAIL), await add(two, MAIL)];
+    await database.db
+      .update(accounts)
+      .set({ settings: { host: 1 } })
+      .where(eq(accounts.id, id));
+    const both = (await list()).map((customer) => customer.accounts[0]);
+    expect(both).toMatchObject([
+      { id, state: 'unreadable', smtp: null },
+      { id: good, state: 'untested', smtp: { host: saved.host } },
+    ]);
+    expect((await send('PUT', `${CUSTOMERS}/${one}/accounts/${id}`, MAIL)).status).toBe(204);
+    expect((await list())[0]!.accounts).toMatchObject([{ state: 'untested', smtp: { host: saved.host } }]);
   });
 
   it('the worker’s start encrypts again after the key changed, and it serves none of this', async () => {

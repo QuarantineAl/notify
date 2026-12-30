@@ -157,7 +157,7 @@ export interface AccountView {
   channel: AccountChannel;
   provider: AccountProvider;
   name: string;
-  // Null for Expo, which has only a secret.
+  // Null for Expo, which has only a secret, and when what is saved is damaged.
   smtp: { host: string; port: number; user: string; from: string } | null;
   changedAt: string;
   state: AccountState;
