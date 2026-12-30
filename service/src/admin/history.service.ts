@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { CustomersService } from '../customers/customers.service.js';
 import type { HistoryPage, HistoryQuery } from './admin.contract.js';
-import { AdminLog } from './admin-log.service.js';
+import { AdminLog } from '../admin-log/admin-log.service.js';
 
 // The history as the page shows it, with the customers' names. Not in
 // AdminLog: CustomersService writes to that, so it can't ask it back.

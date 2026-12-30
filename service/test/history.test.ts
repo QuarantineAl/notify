@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AdminLog } from '../src/admin/admin-log.service.js';
+import { AdminLog } from '../src/admin-log/admin-log.service.js';
 import type { Database } from '../src/db/database.js';
 import { DATABASE } from '../src/db/db.module.js';
 import { customers } from '../src/db/schema.js';

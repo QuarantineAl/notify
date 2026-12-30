@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Job, PgBoss } from 'pg-boss';
-import { AdminLog } from '../admin/admin-log.service.js';
+import { AdminLog } from '../admin-log/admin-log.service.js';
 import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import { ExpoError, ExpoPush } from '../channels/expo.js';
 import { errorText } from '../common/error-text.js';

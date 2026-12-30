@@ -4,6 +4,8 @@ import { APP_FILTER, APP_PIPE, NestFactory } from '@nestjs/core';
 import { decodeJwt, exportSPKI, SignJWT } from 'jose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { putKeysSchema } from '../src/apps/apps.contract.js';
+import { AppsService } from '../src/apps/apps.service.js';
 import { type Admin, Allow, CurrentAdmin } from '../src/auth/access.js';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { ErrorFilter } from '../src/common/error.filter.js';
@@ -446,8 +448,7 @@ describe('the guard, on routes of a test', () => {
     const api = await probe('api');
     const key = await AppKey.create();
     const bearer = service.publisher('wishora');
-    const saved = await call(new URL(api).origin, 'PUT', '/v1/keys', { bearer, body: { keys: [key.publicJwk] } });
-    expect(saved.status).toBe(200);
+    await service.app.get(AppsService).putKeys('wishora', putKeysSchema.parse({ keys: [key.publicJwk] }));
     const headers = {
       authorization: `Bearer ${bearer}`,
       'x-notify-token': await key.sign({ sub: 'p1', app: 'wishora' }),

@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
-import { AdminLog, type By } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { NotifyError } from '../common/notify-error.js';
 import { DATABASE } from '../db/db.module.js';

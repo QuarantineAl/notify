@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import pg from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AdminLog } from '../src/admin/admin-log.service.js';
+import { AdminLog } from '../src/admin-log/admin-log.service.js';
 import { ChannelStatus } from '../src/channel-status/channel-status.service.js';
 import { ExpoError, ExpoPush } from '../src/channels/expo.js';
 import { PushWorker } from '../src/channels/push.worker.js';

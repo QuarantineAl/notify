@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { PostTest, TestAsked, TestView } from '../admin/admin.contract.js';
-import { AdminLog, type By } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import type { Admin } from '../auth/access.js';
 import { ChannelStatus } from '../channel-status/channel-status.service.js';
 import { failureMeaning } from '../common/failures.js';

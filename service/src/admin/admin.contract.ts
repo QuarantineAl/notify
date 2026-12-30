@@ -187,7 +187,7 @@ export const patchCustomerSchema = z.object({ name: nameSchema.optional(), pause
 
 export type PatchCustomer = z.infer<typeof patchCustomerSchema>;
 
-// Also what POST /v1/events takes.
+// POST /v1/events takes the same: events.contract.spec.ts keeps it as it is.
 export const APP_NAME = /^[a-z][a-z0-9-]{0,62}$/;
 export const appNameSchema = z.string().regex(APP_NAME, 'Small letters, digits and dashes, starting with a letter');
 const publisherIdSchema = z.string().regex(/^[0-9]{1,30}$/, 'The id of a machine user (digits)');

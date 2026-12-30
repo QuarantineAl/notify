@@ -1,14 +1,14 @@
 import { Module } from '@nestjs/common';
-import { AdminLog } from '../admin/admin-log.service.js';
-import { AppsService } from '../apps/apps.service.js';
-import { CustomersService } from '../customers/customers.service.js';
+import { AdminLogModule } from '../admin-log/admin-log.module.js';
+import { AppsModule } from '../apps/apps.module.js';
+import { CustomersModule } from '../customers/customers.module.js';
 import { AccountsService } from './accounts.service.js';
 
-// What customers send with: admin changes it, the worker sends with it. The
-// others come by themselves, not with their modules: those have routes, and
-// the worker serves none.
+// What customers send with: admin changes it, the worker sends with it.
+// Their routes are in admin/.
 @Module({
-  providers: [AccountsService, CustomersService, AppsService, AdminLog],
+  imports: [CustomersModule, AppsModule, AdminLogModule],
+  providers: [AccountsService],
   exports: [AccountsService],
 })
 export class AccountsModule {}

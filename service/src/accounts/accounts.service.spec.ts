@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedCustomer } from '../../test/support/customers.js';
 import type { PostAccount, PutAccount } from '../admin/admin.contract.js';
-import { AdminLog, type By } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { type Config, loadConfig } from '../config.js';
 import { CustomersService } from '../customers/customers.service.js';

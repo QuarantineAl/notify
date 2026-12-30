@@ -19,11 +19,11 @@ import {
   postCustomerSchema,
   type PutAccount,
   putAccountSchema,
-} from '../admin/admin.contract.js';
+} from './admin.contract.js';
 import { AppsService } from '../apps/apps.service.js';
 import { type Admin, Allow, CurrentAdmin } from '../auth/access.js';
 import { RequestId } from '../common/request-id.js';
-import { CustomersService } from './customers.service.js';
+import { CustomersService } from '../customers/customers.service.js';
 
 // The customers with their apps and accounts, for the owner.
 @Controller('admin/api/customers')

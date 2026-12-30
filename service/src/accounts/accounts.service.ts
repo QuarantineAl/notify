@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { and, eq, getTableColumns, sql } from 'drizzle-orm';
 import type { AccountChannel, AccountView, PatchApp, PostAccount, PutAccount } from '../admin/admin.contract.js';
-import { AdminLog, type By } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { AppsService } from '../apps/apps.service.js';
 import { errorText } from '../common/error-text.js';
 import { NotifyError } from '../common/notify-error.js';

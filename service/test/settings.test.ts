@@ -5,7 +5,7 @@ import { eq, is, sql } from 'drizzle-orm';
 import { PgTable } from 'drizzle-orm/pg-core';
 import type { PgBoss } from 'pg-boss';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AdminLog } from '../src/admin/admin-log.service.js';
+import { AdminLog } from '../src/admin-log/admin-log.service.js';
 import { ChannelStatus } from '../src/channel-status/channel-status.service.js';
 import { ChannelTestWorker } from '../src/channel-tests/channel-tests.worker.js';
 import type { Config } from '../src/config.js';

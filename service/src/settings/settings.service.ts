@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import type { PutEmail, PutPush, SettingsView } from '../admin/admin.contract.js';
-import { AdminLog, type By } from '../admin/admin-log.service.js';
+import { AdminLog, type By } from '../admin-log/admin-log.service.js';
 import { errorText } from '../common/error-text.js';
 import { NotifyError } from '../common/notify-error.js';
 import { type Config, type EmailConfig, type PushConfig, savedMailSecurity, works } from '../config.js';

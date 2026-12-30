@@ -4,7 +4,6 @@ import type { Admin } from '../auth/access.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
 import { adminLog } from '../db/schema.js';
-import type { HistoryEntry, HistoryPage } from './admin.contract.js';
 
 export type AdminAction = 'saved' | 'removed' | 'tested' | 'added' | 'changed' | 'paused' | 'resumed';
 
@@ -24,10 +23,20 @@ export interface AdminLogEntry {
 // Who does it: what every change on the page is given.
 export type By = Pick<AdminLogEntry, 'admin' | 'requestId'>;
 
-// As the page shows it, but with only the customer's id (HistoryService).
-interface LogPage {
-  entries: (Omit<HistoryEntry, 'customer'> & Pick<AdminLogEntry, 'customerId'>)[];
-  next: HistoryPage['next'];
+// For the page, which adds the customers' names (HistoryService).
+export interface LogPage {
+  entries: {
+    // In UTC.
+    at: string;
+    email: string | null;
+    action: string;
+    object: string;
+    customerId: string | null;
+    subject: string | null;
+    fields: string[];
+  }[];
+  // Null when there is nothing older.
+  next: number | null;
 }
 
 const PAGE = 20;
