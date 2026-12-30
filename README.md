@@ -91,7 +91,9 @@ Everything here is done on the owner's page, by someone with the role
 1. **Add a customer**: the organization the apps belong to.
 2. Open it and choose **Add an app**. Best before the app starts for the first
    time.
-   - *App* is the name the app itself uses. It can't be changed later.
+   - *App* is the name the app itself uses. It can't be changed later. Under
+     another name its types and keys still arrive, but its events are refused
+     (403 `app-mismatch`) and given up.
    - *Machine user* is the id of the login the app sends with. On the platform,
      `quarantine machine list --json` shows it. That login needs the role
      `notify:publish` in notify's project in Zitadel.
@@ -194,12 +196,13 @@ could send one.
 1. Make a new key, for example with `openssl rand -hex 32`. For both `admin`
    and `worker`, put it in `NOTIFY_SETTINGS_KEY` and the old one in
    `NOTIFY_SETTINGS_KEY_PREVIOUS`. Keep a copy of the old key until you are done.
-2. Start both again with the new values. Only restarting a container keeps its
-   old variables: it has to be made anew. The worker then encrypts every
-   password and token again, with the new key.
-3. If something was saved on the page in between, restart the worker once
-   more. Not sure? Do it, it does no harm.
-4. Look at what the worker logged at its starts since step 2. If an account has
+2. Stop `admin` and every worker first, then start them all with the new
+   values. A worker that still has the old key can't read what another one has
+   encrypted with the new key: it treats those accounts as off, and their pushes
+   are lost. Only restarting a container keeps its old variables: it has to be
+   made anew. The worker then encrypts every password and token again, with the
+   new key.
+3. Look at what the worker logged at its starts since step 2. If an account has
    a password or token, one start must say `Encrypted 3 secret(s) of accounts
    again, with the current key`. If none does, the worker doesn't have the new
    key: go back to step 2. A later start without a line is fine: nothing was
@@ -209,7 +212,7 @@ could send one.
      it and go back to step 2. Otherwise enter its password or token again.
    - `could not be encrypted with the new key`: solve what the line says and
      start the worker again.
-5. Only when the last start logged neither of the two, and no account is
+4. Only when the last start logged neither of the two, and no account is
    *Unreadable*, remove `NOTIFY_SETTINGS_KEY_PREVIOUS`. Start both again with
    the new values. If no account is *Unreadable* a minute later, delete the copy.
 
@@ -257,7 +260,12 @@ A worker that is stopped normally has 20 seconds to finish its jobs.
 
 **When the database is away** for more than about 20 seconds during a push, the
 push can arrive twice: a job that can't report counts as dead, and is started
-again.
+again. Right after a push or an email was sent, a short failure is enough:
+notify can't note that it went out, and sends it once more.
+
+**An event that can't be put in the bell** is tried eight more times, for 20 to
+30 minutes, and then given up. The page says *The bell is failing* only until
+the app's next event works.
 
 ### Known limits
 

@@ -109,6 +109,7 @@ What the relay does with an event, or what your own code should do without it:
 |---|---|---|
 | 202 | Taken, or taken before (`duplicate`) | is sent |
 | 401 | The app isn't added on notify's page, or its login is wrong | waits |
+| 403 `app-mismatch` | The app was added on notify's page under another name than the `app` in its events | is given up |
 | 503 `no-types-yet` | The app has sent no types yet | waits |
 | No answer, 408, 425, 429, other 5xx | notify is away or busy | waits |
 | Other 4xx, such as 422 `unknown-type` or `invalid-params` | It would be refused each time | is given up |

@@ -198,7 +198,7 @@ function Overview({ customer: { id, name, pausedAt, apps }, view, heading, reloa
           </p>
           <p>
             Pushes that are missed are not sent later. What is still unread when you resume comes with the next daily
-            email.
+            email, except news older than a week.
           </p>
           <div className="actions">
             <Button look="main" onClick={() => pause(true)}>

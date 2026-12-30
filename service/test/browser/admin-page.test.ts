@@ -579,6 +579,7 @@ describe('a customer', () => {
     const text = await dialog.innerText();
     expect(text).toContain('bookings and menuqr');
     expect(text).toContain('shown in the bell');
+    expect(text).toContain('older than a week');
     await visited.looksRight();
     await visited.page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
