@@ -14,20 +14,12 @@ import type { Database } from '../db/database.js';
 import { dailyCounts, deliveries, digests, idempotencyKeys } from '../db/schema.js';
 import { FailedEvents } from '../events/failed-events.service.js';
 import { waitingEvents } from '../jobs/jobs.module.js';
+import { MEANING, WAITING } from './outcomes.js';
 import { period } from './period.js';
 
 const CHANNELS: Channel[] = ['push', 'email'];
 // The worker says every minute that it is there.
 const WORKER_GONE_MS = 5 * 60_000;
-
-// What the outcomes in daily_counts mean on the page. A push is sent once
-// Google or Apple took it (`delivered`). One that only Expo took (`sent`) is
-// unanswered, for good if no receipt ever comes. An email is sent once the
-// mail server took it.
-const MEANING: Record<Channel, Record<string, keyof Counts>> = {
-  push: { delivered: 'sent', failed: 'failed', skipped: 'skipped', sent: 'unanswered' },
-  email: { sent: 'sent', failed: 'failed', skipped: 'skipped' },
-};
 
 // Of one day. `name`: the app, or with an app chosen the type.
 interface Count {
@@ -183,7 +175,7 @@ export class DashboardService {
       const pushes = db
         .select({ number: count(), oldestSince: min(deliveries.createdAt) })
         .from(deliveries)
-        .where(and(inArray(deliveries.app, names), eq(deliveries.status, 'pending')))
+        .where(and(inArray(deliveries.app, names), eq(deliveries.status, WAITING)))
         .$dynamic();
       // Only the event knows its type.
       const ofType = and(eq(idempotencyKeys.id, deliveries.eventId), eq(idempotencyKeys.type, type ?? ''));
@@ -194,7 +186,7 @@ export class DashboardService {
         ...(await db
           .select({ number: count(), oldestSince: min(digests.createdAt) })
           .from(digests)
-          .where(and(inArray(digests.app, names), eq(digests.status, 'pending')))),
+          .where(and(inArray(digests.app, names), eq(digests.status, WAITING)))),
       );
     }
     const since = parts.flatMap(({ oldestSince }) => oldestSince?.toISOString() ?? []).sort();

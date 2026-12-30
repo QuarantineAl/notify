@@ -41,8 +41,8 @@ export class PushQueue {
       sql`, `,
     );
     const { rows } = (await db.execute(sql`
-      insert into deliveries (event_id, notification_id, app, recipient, channel, token)
-      select ${eventId}::uuid, n.id, d.app, d.recipient, 'push', d.token
+      insert into deliveries (event_id, notification_id, app, tenant, recipient, channel, token)
+      select ${eventId}::uuid, n.id, d.app, ${tenant}, d.recipient, 'push', d.token
       from devices d
       left join notifications n on n.event_id = ${eventId}::uuid and n.recipient = d.recipient
       where d.app = ${app} and d.recipient in (${people})

@@ -211,6 +211,7 @@ describe('the history', () => {
     ['Refused PATCH /customers/:id', { action: 'refused', object: 'request', subject: 'PATCH /customers/:id' }],
     ['Sent 1 failed event of Bistro again', { action: 'retried', object: 'event', number: 1 }],
     ['Discarded 80 failed events of Bistro', { action: 'discarded', object: 'event', number: 80 }],
+    ['Looked someone up in Bistro', { action: 'looked-up', object: 'person' }],
     // One from a later version, or from before the customers.
     ['exported key', { action: 'exported', object: 'key', subject: null }],
   ])('%s', (text, changes) => {

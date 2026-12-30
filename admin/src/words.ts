@@ -229,6 +229,8 @@ export function historyText({ action, object, subject, fields, number }: History
       return `Sent ${failedEvents(number)} of ${subject} again`;
     case 'discarded event':
       return `Discarded ${failedEvents(number)} of ${subject}`;
+    case 'looked-up person':
+      return `Looked someone up in ${subject}`;
     case 'refused request':
       return `Refused ${subject}`;
     default:

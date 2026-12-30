@@ -6,8 +6,9 @@ import type { Person } from '../auth/access.js';
 import { signal } from '../common/signals.js';
 import { DATABASE } from '../db/db.module.js';
 import type { Database, Db } from '../db/database.js';
-import { deliveries, devices, digests, emailAddresses, notifications, preferences } from '../db/schema.js';
+import { notifications } from '../db/schema.js';
 import { BOSS, type Boss, forgetEvents, forgetRecipient } from '../jobs/jobs.module.js';
+import { OF_A_PERSON } from './person.js';
 import type { DeleteNotifications, ListQuery, MarkRead, NotificationPage, NotificationView } from './inbox.contract.js';
 
 type Row = typeof notifications.$inferSelect;
@@ -113,7 +114,7 @@ export class InboxService {
   async forget(app: string, sub: string): Promise<void> {
     await this.database.transaction(async ({ db, sql: executor }) => {
       await forgetRecipient(this.boss, executor, app, sub);
-      for (const table of [notifications, devices, deliveries, emailAddresses, preferences, digests]) {
+      for (const table of OF_A_PERSON) {
         await db.delete(table).where(and(eq(table.app, app), eq(table.recipient, sub)));
       }
     });
