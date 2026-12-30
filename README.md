@@ -270,8 +270,9 @@ again.
   seconds.
 - When two admins save the same account at once, the last one wins, and nobody
   is told.
-- After an app's machine user was changed, the old one can still send for up to
-  a minute.
+- After you correct the machine user of an app, restart the back ends of both
+  apps. The keys and types that came in under the wrong app stay there until the
+  right back end sends its own.
 - When an account is removed, notify no longer asks what became of the pushes
   it sent.
 - Apps can't be removed or renamed yet, and customers can't be removed.
